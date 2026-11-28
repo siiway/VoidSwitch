@@ -100,7 +100,9 @@ func RegisterMeRoutes(r *gin.RouterGroup, a *App) {
 	m.GET("/tokens/usage", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{}) })
 }
 
-// announcementsList returns announcements visible to the caller.
+// announcementsList returns announcements visible to the caller. Staff see every
+// announcement (they manage them); everyone else only sees the ones addressed to
+// everyone or to at least one of their role groups.
 func (a *App) announcementsList(c *gin.Context) {
 	uv := core.GetUser(c)
 	q := a.GDB.Order("id DESC")
@@ -112,6 +114,11 @@ func (a *App) announcementsList(c *gin.Context) {
 		a.internal(c, err)
 		return
 	}
+	staff := uv.IsStaff()
+	member := make(map[int]bool, len(uv.GroupIDs))
+	for _, id := range uv.GroupIDs {
+		member[id] = true
+	}
 	out := make([]services.AnnouncementView, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -120,15 +127,32 @@ func (a *App) announcementsList(c *gin.Context) {
 		if targets == nil {
 			targets = []int{}
 		}
+		if !staff && !announcementTargetsUser(targets, member) {
+			continue
+		}
 		out = append(out, services.AnnouncementView{
 			ID: r.ID, Title: r.Title, Body: r.Body, CreatedBy: r.CreatedBy,
 			CreatedByName: r.CreatedByName, CreatedByRole: r.CreatedByRole,
 			Edited: r.Edited, TargetRoleGroupIDs: targets,
 			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-			CanManage: uv.IsStaff(),
+			CanManage: staff,
 		})
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// announcementTargetsUser reports whether a member with these role groups may
+// read an announcement. Empty targets mean everyone.
+func announcementTargetsUser(targets []int, member map[int]bool) bool {
+	if len(targets) == 0 {
+		return true
+	}
+	for _, id := range targets {
+		if member[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // RegisterAnnouncementRoutes wires announcements (mounted under any authed group).
