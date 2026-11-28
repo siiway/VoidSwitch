@@ -4,7 +4,15 @@
  * pipeline, whose invocations are durable user prompts by design.
  */
 import { Plugin } from "@opencode/plugin/tui";
-import { GatewayInfo, McpStatusInfo, SyncResult, VoidSwitchRpc } from "./rpc";
+import {
+  callRpc,
+  describeRpcError,
+  DIALOG_RETRY_DELAYS_MS,
+  GatewayInfo,
+  McpStatusInfo,
+  SyncResult,
+  VoidSwitchRpc,
+} from "./rpc";
 
 type ToastVariant = "info" | "success" | "warning" | "error";
 
@@ -19,9 +27,6 @@ const MCP_STATE_LABEL: Record<string, string> = {
   failed: "failed",
   needs_auth: "needs sign-in",
 };
-
-const describe = (e: unknown): string =>
-  e instanceof Error ? e.message : String(e);
 
 export default Plugin.define({
   id: "voidswitch-tui",
@@ -74,7 +79,7 @@ export default Plugin.define({
     /** Drive one management action and report the server part's own wording. */
     const runMcp = async (action: McpAction, key = ""): Promise<void> => {
       try {
-        const request =
+        const request = () =>
           action === "setup"
             ? rpc.mcpSetup({ key })
             : action === "enable"
@@ -82,10 +87,13 @@ export default Plugin.define({
               : action === "disable"
                 ? rpc.mcpDisable({})
                 : rpc.mcpUninstall({});
-        const result = (await request) as SyncResult;
+        const result = (await callRpc(request)) as SyncResult;
         await report(result.note, result.ok);
       } catch (e) {
-        toast(`couldn't reach the OpenCode server: ${describe(e)}`, "error");
+        toast(
+          `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
+          "error",
+        );
       }
     };
 
@@ -115,9 +123,15 @@ export default Plugin.define({
     const configureMcp = async (): Promise<void> => {
       let status: McpStatusInfo;
       try {
-        status = (await rpc.mcpStatus({})) as McpStatusInfo;
+        status = (await callRpc(
+          () => rpc.mcpStatus({}),
+          DIALOG_RETRY_DELAYS_MS,
+        )) as McpStatusInfo;
       } catch (e) {
-        toast(`couldn't reach the OpenCode server: ${describe(e)}`, "error");
+        toast(
+          `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
+          "error",
+        );
         return;
       }
       const live = await connectionState(status.name);
@@ -229,11 +243,13 @@ export default Plugin.define({
           suggested: true,
           async run() {
             try {
-              const result = (await rpc.syncModels({})) as SyncResult;
+              const result = (await callRpc(() =>
+                rpc.syncModels({}),
+              )) as SyncResult;
               toast(result.note, result.ok ? "success" : "error");
             } catch (e) {
               toast(
-                `couldn't reach the OpenCode server: ${describe(e)}`,
+                `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
                 "error",
               );
             }
@@ -247,7 +263,10 @@ export default Plugin.define({
           async run() {
             let current = "";
             try {
-              const info = (await rpc.gateway({})) as GatewayInfo;
+              const info = (await callRpc(
+                () => rpc.gateway({}),
+                DIALOG_RETRY_DELAYS_MS,
+              )) as GatewayInfo;
               current = info.url;
             } catch {
               // The server part may not be configured yet; start blank.
@@ -261,13 +280,15 @@ export default Plugin.define({
             });
             if (raw === undefined) return;
             try {
-              const result = (await rpc.setGateway({
-                url: raw.trim(),
-              })) as SyncResult;
+              const result = (await callRpc(() =>
+                rpc.setGateway({
+                  url: raw.trim(),
+                }),
+              )) as SyncResult;
               toast(result.note, result.ok ? "success" : "error");
             } catch (e) {
               toast(
-                `couldn't reach the OpenCode server: ${describe(e)}`,
+                `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
                 "error",
               );
             }

@@ -154,6 +154,11 @@ Two paths exist outside the palette: run `opencode auth login`, pick VoidSwitch 
 refreshes automatically), or run **VoidSwitch: set gateway URL** from the palette to switch gateways (it refreshes and
 migrates the model cache automatically).
 
+Right after `opencode` starts, a palette command may run before the plugin's server part is ready; the plugin then
+retries instead of failing at once — up to about 3.8 s, and only about 0.8 s for the commands that open a dialog right
+away (**set gateway URL**, **configure mcp server**). If it still fails, the palette shows the concrete reason, such as
+`RPC is unavailable: voidswitch`.
+
 This is distinct from **Sync from providers**: the latter (a button on the **Models** page) reshapes the *shared*
 catalog, registering catalog rows for models newly served by providers, and is a **staff-only** action. The palette
 refresh does not touch the shared catalog.

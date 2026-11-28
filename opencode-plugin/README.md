@@ -206,6 +206,13 @@ Palette commands (`Ctrl+P`, no session message) and external paths:
 | **VoidSwitch: configure mcp server** (palette)                 | Setup / enable / disable / uninstall the MCP server        |
 | `opencode auth login` → VoidSwitch                             | Re-paste the token; refreshes the list on success          |
 
+Right after `opencode` starts a palette command can reach the server before the
+plugin's server part has registered its RPC surface. The command retries instead
+of failing at once — up to about 3.8 s, and only about 0.8 s for the commands that
+open a dialog right away (**set gateway URL**, **configure mcp server**). If the
+server is still unreachable it reports the reason
+(`RPC is unavailable: voidswitch`).
+
 Precedence: a per-turn model-variant pick (e.g. `…:low`) overrides the session
 command, which overrides the `effort` plugin option.
 
