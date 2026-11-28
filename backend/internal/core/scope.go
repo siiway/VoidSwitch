@@ -63,7 +63,7 @@ func actionTable() []Action {
 		{Name: "model.get", Tier: TierRead, Category: "model", Summary: "Read one exposed model's metadata and route."},
 		{Name: "model.edit", Tier: TierAdmin, Category: "model", Summary: "Create or update an exposed model's metadata."},
 		{Name: "model.batch", Tier: TierAdmin, Category: "model", Summary: "Apply one metadata change to several models."},
-		{Name: "model.delete", Tier: TierAdmin, Category: "model", Summary: "Delete an exposed model and its route."},
+		{Name: "model.delete", Tier: TierAdmin, Category: "model", Summary: "Delete an exposed model's metadata, and its passthrough whitelist entry when it has one."},
 		{Name: "model.route.get", Tier: TierRead, Category: "model", Summary: "Read a model's routing plan."},
 		{Name: "model.route.edit", Tier: TierAdmin, Category: "model", Summary: "Replace a model's routing plan."},
 		{Name: "model.route.clear-cooldown", Tier: TierAdmin, Category: "model", Summary: "Clear an upstream cooldown.", OwnerOnly: true},

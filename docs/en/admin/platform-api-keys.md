@@ -109,6 +109,10 @@ JSON text verbatim, and `structuredContent` holds it as an object. MCP types
 `vs_node_list`, …) wrap theirs as `{"items": [...]}` and single-value tools as
 `{"result": …}`. Clients that parse `content` are unaffected.
 
+`vs_model_delete` matches the Models page: an id may be a model card, a provider
+passthrough whitelist entry, or both, and both are removed together. A pure
+passthrough id can be deleted directly without creating metadata first.
+
 ### REST
 
 ```bash

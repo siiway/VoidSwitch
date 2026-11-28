@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/siiway/voidswitch/internal/core"
 	"github.com/siiway/voidswitch/internal/database"
@@ -64,19 +66,39 @@ func setParam(params gin.Params, key, value string) gin.Params {
 
 // ---- model id adapter ------------------------------------------------------
 
-// modelDeleteByPublicID resolves a public model id to its primary key and then
-// calls the dashboard handler, which deletes by id. Passing the public id
-// straight through would treat "fast-coder" as id 0 and, worse, let a numeric
-// public id delete an unrelated model.
+// modelDeleteByPublicID deletes one public model id with the same semantics as
+// the dashboard: an id may be a metadata row, a passthrough whitelist entry, or
+// (once its metadata has been edited) both at once, and every part it has must
+// go. Resolving to the row and deleting by primary key alone answered 404 for a
+// pure passthrough id, which the UI deletes through the passthrough route.
 func (a *App) modelDeleteByPublicID(c *gin.Context) {
 	modelID := c.Param("model_id")
+	removedEntries, err := a.deletePassthroughEntries([]string{modelID})
+	if err != nil {
+		a.internal(c, err)
+		return
+	}
 	var m database.ExposedModel
-	if err := a.GDB.Select("id").Where("model_id = ?", modelID).First(&m).Error; err != nil {
+	rowErr := a.GDB.Select("id").Where("model_id = ?", modelID).First(&m).Error
+	if rowErr != nil && !errors.Is(rowErr, gorm.ErrRecordNotFound) {
+		a.internal(c, rowErr)
+		return
+	}
+	if rowErr == nil {
+		if err := a.GDB.Delete(&database.ExposedModel{}, m.ID).Error; err != nil {
+			a.internal(c, err)
+			return
+		}
+	}
+	if rowErr != nil && !removedEntries[modelID] {
 		a.fail(c, http.StatusNotFound, "Model not found.")
 		return
 	}
-	c.Params = setParam(c.Params, "id", strconv.Itoa(m.ID))
-	a.modelDelete(c)
+	a.auditModel(c, "model.delete", "model", nil, map[string]any{
+		"model_id":            modelID,
+		"passthrough_removed": len(removedEntries),
+	})
+	c.Status(http.StatusNoContent)
 }
 
 // ---- by-slug adapters ------------------------------------------------------
