@@ -1,6 +1,8 @@
 package services
 
 import (
+	"context"
+
 	"gorm.io/gorm"
 
 	"github.com/siiway/voidswitch/internal/constants"
@@ -9,7 +11,7 @@ import (
 
 // ResolveAccessToken is a hook assigned by oauth_tokens to resolve a key's
 // usable upstream credential (refreshing OAuth bundles as needed).
-var ResolveAccessToken func(db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error)
+var ResolveAccessToken func(ctx context.Context, db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error)
 
 // ActiveProxies returns enabled, active nodes. Retained for the OAuth flow which
 // prefers the pooled egress path before falling back to direct.

@@ -72,9 +72,11 @@ func (a *App) meTokens(c *gin.Context) {
 func (a *App) meUsage(c *gin.Context) {
 	uv := core.GetUser(c)
 	var requests, tokens int64
-	a.GDB.Model(&database.RequestLog{}).Where("user_sub = ?", uv.User.Sub).
+	a.GDB.Model(&database.RequestLog{}).
+		Where("user_sub = ? AND "+services.InternalLevelExclude, uv.User.Sub).
 		Select("COALESCE(COUNT(*),0)").Scan(&requests)
-	a.GDB.Model(&database.RequestLog{}).Where("user_sub = ?", uv.User.Sub).
+	a.GDB.Model(&database.RequestLog{}).
+		Where("user_sub = ? AND "+services.InternalLevelExclude, uv.User.Sub).
 		Select("COALESCE(SUM(total_tokens),0)").Scan(&tokens)
 	var tokenCount int64
 	a.GDB.Model(&database.VoidToken{}).Where("user_id = ? AND deleted = ?", uv.User.ID, false).Count(&tokenCount)

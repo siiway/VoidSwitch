@@ -138,7 +138,7 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
     // A single pseudo-key renders the two policy objects as dropdowns: one per
     // source and one per log level. The real keys are listed so they are not
     // collected into the "Other" card.
-    keys: ["log_capture_policy", "log_access_policy"],
+    keys: ["log_capture_policy", "log_access_policy", "log_internal_access"],
   },
   {
     titleKey: "settings.sectionOpencode",
@@ -358,6 +358,9 @@ export function Settings() {
       log_body_capture_max_bytes: t("settings.logBodyCaptureMaxBytes" as TK),
       heatmap_retention_days: t("settings.heatmapRetentionDays" as TK),
       log_cleanup_enabled: t("settings.logCleanupEnabled" as TK),
+      log_capture_policy: t("settings.logPolicyCapture" as TK),
+      log_access_policy: t("settings.logPolicyAccess" as TK),
+      log_internal_access: t("settings.logPolicyInternal" as TK),
       log_cleanup_interval_seconds: t("settings.logCleanupInterval" as TK),
       logs_page_size: t("settings.logsPageSize" as TK),
       sse_max_connections_per_user: t("settings.sseMaxConnectionsPerUser" as TK),
@@ -422,7 +425,7 @@ export function Settings() {
 
   function renderField(key: string) {
     if (!(key in values)) return null;
-    if (key === "log_access_policy") return null;
+    if (key === "log_access_policy" || key === "log_internal_access") return null;
     if (key === "log_capture_policy") return renderLogPolicy();
     // Hide proxy-pool settings that don't apply when switching is off,
     // and the static-proxy URL that only applies when switching is off.
@@ -608,11 +611,13 @@ export function Settings() {
     return null;
   }
 
-  // The two log policies render as one block of dropdowns: sources → level, then
-  // levels → the least privileged viewer allowed to read them.
+  // The log policies render as one block of dropdowns: sources → level, levels →
+  // the least privileged viewer allowed to read them, then the two tiers that
+  // govern operator-side rows (OAuth calls, provider catalog fetches).
   function renderLogPolicy() {
     const capture = (values.log_capture_policy ?? {}) as Record<string, unknown>;
     const access = (values.log_access_policy ?? {}) as Record<string, unknown>;
+    const internal = (values.log_internal_access ?? {}) as Record<string, unknown>;
     const sources: { key: string; labelKey: string }[] = [
       { key: "success", labelKey: "settings.logSourceSuccess" },
       { key: "debug", labelKey: "settings.logSourceDebug" },
@@ -678,6 +683,40 @@ export function Settings() {
                 onOptionSelect={(_, d) =>
                   d.optionValue &&
                   set("log_access_policy", { ...access, [level.value]: d.optionValue })
+                }
+              >
+                {tiers.map((tier) => (
+                  <Option key={tier.value} value={tier.value}>
+                    {t(tier.labelKey as TK)}
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
+          );
+        })}
+
+        <Text weight="semibold" size={300} style={{ marginTop: 4 }}>
+          {t("settings.logPolicyInternal" as TK)}
+        </Text>
+        {[
+          { key: "read", labelKey: "settings.logInternalRead", fallback: "C" },
+          { key: "debug", labelKey: "settings.logInternalDebug", fallback: "D" },
+        ].map((field) => {
+          const current = String(internal[field.key] ?? field.fallback);
+          return (
+            <Field key={`internal-${field.key}`} label={t(field.labelKey as TK)}>
+              <Dropdown
+                value={t(
+                  (tiers.find((x) => x.value === current)?.labelKey ??
+                    (field.fallback === "D"
+                      ? "settings.logAccessOwner"
+                      : "settings.logAccessAdmin")) as TK,
+                )}
+                selectedOptions={[current]}
+                disabled={!isOwner}
+                onOptionSelect={(_, d) =>
+                  d.optionValue &&
+                  set("log_internal_access", { ...internal, [field.key]: d.optionValue })
                 }
               >
                 {tiers.map((tier) => (

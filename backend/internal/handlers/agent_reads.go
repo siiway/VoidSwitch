@@ -128,7 +128,7 @@ func (a *App) logsRequestSummary(c *gin.Context) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
-	if !a.requestLogVisible(core.GetUser(c), r.UserSub) {
+	if !a.visibleRequestLog(&r, core.GetUser(c)) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}

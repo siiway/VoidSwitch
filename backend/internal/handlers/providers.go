@@ -294,6 +294,9 @@ func (a *App) providerFetchModels(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
+	// Attribution for the request-log row FetchUpstreamModels writes: a saved key
+	// names its provider, a bare token only names a base URL.
+	providerID, providerName := 0, ""
 	baseURL, token := in.BaseURL, in.Token
 	if in.KeyID != nil {
 		// A saved key is decrypted server-side so the plaintext never travels to
@@ -316,6 +319,7 @@ func (a *App) providerFetchModels(c *gin.Context) {
 			return
 		}
 		baseURL, token = p.BaseURL, raw
+		providerID, providerName = p.ID, p.Name
 	}
 	if token == "" {
 		a.fail(c, http.StatusBadRequest, "Either token or key_id is required.")
@@ -326,7 +330,8 @@ func (a *App) providerFetchModels(c *gin.Context) {
 		return
 	}
 
-	models, err := services.FetchUpstreamModels(c.Request.Context(), baseURL, in.Method, in.Path, token, "")
+	ctx := services.WithInternalScope(c.Request.Context(), providerID, providerName, keyIDOf(in.KeyID), core.GetUser(c).User.Sub)
+	models, err := services.FetchUpstreamModels(ctx, baseURL, in.Method, in.Path, token, "")
 	if err != nil {
 		// Surface the upstream's own status (it is the actionable part) and the
 		// full diagnostic, rather than flattening everything into a bare 502.

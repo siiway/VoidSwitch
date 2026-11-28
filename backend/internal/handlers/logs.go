@@ -427,10 +427,19 @@ type logVisibility struct {
 
 // logVisibilityFor applies the level → access mapping: the row's level decides
 // which groups it *holds*, and the mapping decides who may *read* each group.
+// An operator-side row (an OAuth call, a provider catalog fetch) has its own two
+// tiers: the row itself, and its captured headers/bodies.
 func (a *App) logVisibilityFor(r *database.RequestLog, uv *core.UserView) logVisibility {
 	level := rowLogLevel(r)
 	viewer := services.LogAccessRank(a.logViewerTier(uv))
 	out := logVisibility{}
+	if services.IsInternalLevel(level) {
+		readTier, debugTier := services.InternalAccessTiers()
+		visible := viewer >= services.LogAccessRank(readTier)
+		out.headers = visible && viewer >= services.LogAccessRank(debugTier)
+		out.bodies = out.headers
+		return out
+	}
 	// Headers are part of levels 2 and 3 only; level 4 deliberately drops them.
 	if level == services.LogLevelHeaders || level == services.LogLevelBodies {
 		out.headers = viewer >= services.LogAccessRank(services.LogAccessTier(services.LogLevelHeaders))
@@ -504,7 +513,7 @@ func (a *App) logsRequestDetail(c *gin.Context) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
-	if !a.requestLogVisible(uv, r.UserSub) {
+	if !a.visibleRequestLog(&r, uv) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
@@ -522,7 +531,7 @@ func (a *App) logsRequestDownload(c *gin.Context) {
 		return
 	}
 	uv := core.GetUser(c)
-	if !a.requestLogVisible(uv, r.UserSub) {
+	if !a.visibleRequestLog(&r, uv) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
@@ -1101,6 +1110,7 @@ func (a *App) visibleUserSubs(groupIDs []int) []string {
 // staff see everything; role-group admins see their own traffic plus that of
 // members of their managed groups; everyone else sees only their own.
 func (a *App) requestLogScope(q *gorm.DB, uv *core.UserView) *gorm.DB {
+	q = a.internalLogScope(q, uv)
 	if uv.IsStaff() {
 		return q
 	}
@@ -1110,6 +1120,30 @@ func (a *App) requestLogScope(q *gorm.DB, uv *core.UserView) *gorm.DB {
 		return q.Where("user_sub IN ?", own)
 	}
 	return q.Where("user_sub = ?", uv.User.Sub)
+}
+
+// internalLogScope hides operator-side rows from a viewer below their read tier.
+// Those rows belong to whoever triggered the OAuth login or the catalog fetch, so
+// a member's own traffic scope would otherwise expose them.
+func (a *App) internalLogScope(q *gorm.DB, uv *core.UserView) *gorm.DB {
+	readTier, _ := services.InternalAccessTiers()
+	if services.LogAccessRank(a.logViewerTier(uv)) >= services.LogAccessRank(readTier) {
+		return q
+	}
+	return q.Where(services.InternalLevelExclude)
+}
+
+// visibleRequestLog is requestLogVisible plus the operator-side read tier: an
+// OAuth or catalog row is only readable by a viewer the policy allows.
+func (a *App) visibleRequestLog(r *database.RequestLog, uv *core.UserView) bool {
+	if !a.requestLogVisible(uv, r.UserSub) {
+		return false
+	}
+	if !services.IsInternalLevel(rowLogLevel(r)) {
+		return true
+	}
+	readTier, _ := services.InternalAccessTiers()
+	return services.LogAccessRank(a.logViewerTier(uv)) >= services.LogAccessRank(readTier)
 }
 
 // requestLogVisible reports whether the caller may see a single request row.

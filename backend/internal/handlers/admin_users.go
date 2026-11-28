@@ -855,17 +855,20 @@ func (a *App) roleGroupStats(c *gin.Context) {
 	if len(subs) > 0 {
 		since := time.Now().UTC().Add(-24 * time.Hour)
 		var reqs, succ, tokens24 int64
-		base := a.GDB.Model(&database.RequestLog{}).Where("ts >= ? AND user_sub IN ?", since, subs)
+		// Operator-side rows (OAuth, provider catalog fetches) are attributed to
+		// whoever triggered them but are not that person's traffic.
+		base := a.GDB.Model(&database.RequestLog{}).
+			Where("ts >= ? AND user_sub IN ? AND "+services.InternalLevelExclude, since, subs)
 		base.Count(&reqs)
 		a.GDB.Model(&database.RequestLog{}).
-			Where("ts >= ? AND user_sub IN ? AND success = ?", since, subs, true).Count(&succ)
+			Where("ts >= ? AND user_sub IN ? AND success = ? AND "+services.InternalLevelExclude, since, subs, true).Count(&succ)
 		a.GDB.Model(&database.RequestLog{}).
-			Where("ts >= ? AND user_sub IN ?", since, subs).
+			Where("ts >= ? AND user_sub IN ? AND "+services.InternalLevelExclude, since, subs).
 			Select("COALESCE(SUM(total_tokens),0)").Scan(&tokens24)
 		var avgTTFT *float64
 		a.GDB.Model(&database.RequestLog{}).
-			Where("ts >= ? AND user_sub IN ? AND success = ? AND stream = ? AND first_token_ms IS NOT NULL",
-				since, subs, true, true).
+			Where("ts >= ? AND user_sub IN ? AND success = ? AND stream = ? AND first_token_ms IS NOT NULL AND "+
+				services.InternalLevelExclude, since, subs, true, true).
 			Select("AVG(first_token_ms)").Scan(&avgTTFT)
 
 		out["requests_24h"] = reqs

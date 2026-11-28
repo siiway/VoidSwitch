@@ -104,7 +104,7 @@ func (a *App) modelHealth() []gin.H {
 	for i := range models {
 		m := &models[i]
 		var rows []database.RequestLog
-		a.GDB.Where("model = ? AND ts >= ?", m.ModelID, since).
+		a.GDB.Where("model = ? AND ts >= ? AND "+services.InternalLevelExclude, m.ModelID, since).
 			Order("id DESC").Limit(recentCount).Find(&rows)
 		var total, success int
 		var ttftSum float64
@@ -190,7 +190,7 @@ func (a *App) modelHealthIndex(now time.Time) map[string]gin.H {
 
 	var rows []database.RequestLog
 	a.GDB.Select("model", "success", "first_token_ms", "completion_tokens", "stream", "started_at", "finished_at", "ts").
-		Where("ts >= ? AND model IS NOT NULL", since).Order("ts").Find(&rows)
+		Where("ts >= ? AND model IS NOT NULL AND "+services.InternalLevelExclude, since).Order("ts").Find(&rows)
 	return aggregateModelHealth(rows, recentCount, minSamples)
 }
 

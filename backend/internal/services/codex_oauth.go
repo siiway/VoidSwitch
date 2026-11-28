@@ -155,7 +155,7 @@ func CodexCompleteLogin(ctx context.Context, codeInput, state string, providerID
 		codexStates.discard(state)
 		return nil, errors.New("state mismatch")
 	}
-	data, status, _, err := postOAuth(ctx, codexTokenURL, codexHeaders(), map[string]string{
+	data, status, _, err := postOAuth(ctx, InternalModelOAuthLogin, codexTokenURL, codexHeaders(), map[string]string{
 		"grant_type":    "authorization_code",
 		"client_id":     codexClientID,
 		"code":          code,
@@ -175,7 +175,7 @@ func CodexCompleteLogin(ctx context.Context, codeInput, state string, providerID
 
 // CodexDeviceStart begins the device-code flow.
 func CodexDeviceStart(ctx context.Context) (map[string]any, error) {
-	data, status, _, err := postOAuth(ctx, codexDeviceCode, codexHeaders(), nil,
+	data, status, _, err := postOAuth(ctx, InternalModelOAuthDeviceLogin, codexDeviceCode, codexHeaders(), nil,
 		map[string]any{"client_id": codexClientID})
 	if err != nil {
 		return nil, ErrOAuthUpstream
@@ -206,7 +206,7 @@ func CodexDeviceStart(ctx context.Context) (map[string]any, error) {
 
 // CodexDeviceComplete polls the device grant once; returns nil until approved.
 func CodexDeviceComplete(ctx context.Context, deviceAuthID, userCode string) (map[string]any, error) {
-	data, status, raw, err := postOAuth(ctx, codexDeviceToken, codexHeaders(), nil,
+	data, status, raw, err := postOAuth(ctx, InternalModelOAuthDeviceToken, codexDeviceToken, codexHeaders(), nil,
 		map[string]any{"device_auth_id": deviceAuthID, "user_code": userCode})
 	if err != nil {
 		return nil, ErrOAuthUpstream
@@ -222,7 +222,7 @@ func CodexDeviceComplete(ctx context.Context, deviceAuthID, userCode string) (ma
 	if code == "" || verifier == "" {
 		return nil, ErrOAuthLogin
 	}
-	tok, tstatus, _, err := postOAuth(ctx, codexTokenURL, codexHeaders(), map[string]string{
+	tok, tstatus, _, err := postOAuth(ctx, InternalModelOAuthLogin, codexTokenURL, codexHeaders(), map[string]string{
 		"grant_type":    "authorization_code",
 		"client_id":     codexClientID,
 		"code":          code,
@@ -259,7 +259,7 @@ func bundleNearExpiry(bundle map[string]any) bool {
 }
 
 // CodexResolveAccessToken returns a valid access token, refreshing if needed.
-func CodexResolveAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error) {
+func CodexResolveAccessToken(ctx context.Context, db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error) {
 	plain, err := cryptoutil.DecryptSecret(key.KeyCiphertext, secretKey)
 	if err != nil {
 		return "", err
@@ -306,7 +306,7 @@ func CodexResolveAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string
 		}
 		return a, nil
 	}
-	data, status, _, err := postOAuth(context.Background(), codexTokenURL, codexHeaders(), map[string]string{
+	data, status, _, err := postOAuth(ctx, InternalModelOAuthRefresh, codexTokenURL, codexHeaders(), map[string]string{
 		"grant_type":    "refresh_token",
 		"client_id":     codexClientID,
 		"refresh_token": rf,

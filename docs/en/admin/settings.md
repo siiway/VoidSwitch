@@ -40,8 +40,8 @@ Settings are rendered generically by type: booleans appear as toggles, numbers a
   JWT stays valid. `0` (empty) = **follow the `expires_in` Prism returns at login**; a value of at least
   **60** minutes is used as-is; when Prism sends none and nothing is configured, the server config's
   `session_ttl_minutes` is used. A non-zero value below 60 is rejected on save.
-- **Log granularity** — two dropdown-only mappings: which requests keep what, and who may read
-  each level. The first maps the three sources (a **successful request**, a **debug-enabled token**, a
+- **Log granularity** — three dropdown groups: which requests keep what, who may read each
+  level, and the two tiers that govern operator-side rows. The first maps the three sources (a **successful request**, a **debug-enabled token**, a
   **failed request**) onto a retention level: `1` routing chain only, `2` request/response headers
   (secrets redacted), `3` request body + response body (SSE included), `4` response body only (no SSE)
   plus the error message. Defaults are `1 / 3 / 4`: a successful call keeps only the chain, a debug
@@ -49,6 +49,19 @@ Settings are rendered generically by type: booleans appear as toggles, numbers a
   least privileged viewer that may read it: `A` the user themself, `B` role-group admin, `C` admin,
   `D` owner / co-owner; defaults `A / C / D / C`. Together they decide what a row stores and who can
   read each group, instead of the old hard-coded behaviour.
+
+  A third group covers **operator-side requests**: an OAuth provider's login, code exchange and token
+  refresh, plus "fetch models from API". These are not client calls, so they appear in the Logs table
+  under synthetic model names (`<oauth-login>`, `<oauth-refresh>`, `<oauth-device-login>`,
+  `<oauth-device-token>`, `<fetch-provider-models>`) and their token column reads `-`. They always keep
+  their request/response headers and body — `Authorization`, `access_token`, `refresh_token`,
+  `id_token`, the authorization code and the PKCE verifier are all replaced with `<redacted>` — and the
+  source → level mapping never applies to them. Instead two tiers decide who reads them: **who may see
+  these rows** (default `C` admin) and **who may see their request/response detail** (default
+  `D` owner / co-owner). A viewer below the first tier does not see the rows in the list, and opening one
+  by id answers 404. They are excluded from the dashboard and Statistics request counts, success rates,
+  tokens and latency. Past the **debug log retention window** they are stripped of their headers, bodies and
+  egress address like any other row, leaving the chain summary.
 - **Logs & Retention** — page size, the auto-cleanup toggle and interval, and the retention windows for request / audit / debug logs
   (`0` = keep forever). Owners can also **clean up now**. The **body capture cap**
   (`log_body_capture_max_bytes`, bytes, default 262144, `0` = uncapped) bounds the request body, response

@@ -82,7 +82,7 @@ func XAICompleteLogin(ctx context.Context, codeInput, state string, providerID i
 		xaiStates.discard(state)
 		return nil, errors.New("state mismatch")
 	}
-	data, status, _, perr := postOAuth(ctx, xaiTokenURL, xaiHeaders(), map[string]string{
+	data, status, _, perr := postOAuth(ctx, InternalModelOAuthLogin, xaiTokenURL, xaiHeaders(), map[string]string{
 		"grant_type":    "authorization_code",
 		"code":          code,
 		"redirect_uri":  xaiRedirectURI,
@@ -121,7 +121,7 @@ func XAICompleteLogin(ctx context.Context, codeInput, state string, providerID i
 
 // XAIResolveAccessToken returns a usable xAI access token (refreshing if needed).
 // A plain non-JSON secret (a static xai- API key) is returned as-is.
-func XAIResolveAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error) {
+func XAIResolveAccessToken(ctx context.Context, db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error) {
 	plain, err := cryptoutil.DecryptSecret(key.KeyCiphertext, secretKey)
 	if err != nil {
 		return "", err
@@ -171,7 +171,7 @@ func XAIResolveAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string, 
 		}
 		return a2, nil
 	}
-	data, status, _, perr := postOAuth(context.Background(), xaiTokenURL, xaiHeaders(), map[string]string{
+	data, status, _, perr := postOAuth(ctx, InternalModelOAuthRefresh, xaiTokenURL, xaiHeaders(), map[string]string{
 		"grant_type":    "refresh_token",
 		"refresh_token": rf,
 		"client_id":     xaiClientID,

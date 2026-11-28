@@ -26,16 +26,16 @@ func (a *App) statsSummary(c *gin.Context) {
 	since := time.Now().UTC().Add(-24 * time.Hour)
 	var reqs, succ int64
 	var tokens24 int64
-	a.GDB.Model(&database.RequestLog{}).Where("ts >= ?", since).Count(&reqs)
-	a.GDB.Model(&database.RequestLog{}).Where("ts >= ? AND success = ?", since, true).Count(&succ)
-	a.GDB.Model(&database.RequestLog{}).Where("ts >= ?", since).Select("COALESCE(SUM(total_tokens),0)").Scan(&tokens24)
+	a.GDB.Model(&database.RequestLog{}).Where("ts >= ? AND "+services.InternalLevelExclude, since).Count(&reqs)
+	a.GDB.Model(&database.RequestLog{}).Where("ts >= ? AND success = ? AND "+services.InternalLevelExclude, since, true).Count(&succ)
+	a.GDB.Model(&database.RequestLog{}).Where("ts >= ? AND "+services.InternalLevelExclude, since).Select("COALESCE(SUM(total_tokens),0)").Scan(&tokens24)
 
 	// Average time-to-first-token over the same 24h window. Only streaming
 	// requests record first_token_ms, and AVG ignores NULL, so a window with no
 	// streamed request leaves this nil for the dashboard to render as "—".
 	var avgTTFT *float64
 	a.GDB.Model(&database.RequestLog{}).
-		Where("ts >= ? AND first_token_ms IS NOT NULL", since).
+		Where("ts >= ? AND first_token_ms IS NOT NULL AND "+services.InternalLevelExclude, since).
 		Select("AVG(first_token_ms)").Scan(&avgTTFT)
 
 	successRate := 0.0

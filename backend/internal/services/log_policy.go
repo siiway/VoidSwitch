@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -13,6 +14,12 @@ const (
 	LogLevelHeaders = 2 // chain + redacted request/response headers
 	LogLevelBodies  = 3 // chain + headers + request body + response body (SSE included)
 	LogLevelError   = 4 // chain + non-SSE response body + the error message
+	// LogLevelInternal marks an operator-side call the gateway makes on its own
+	// behalf (an OAuth login/refresh, a provider model-list fetch) rather than a
+	// client request. It always keeps headers and bodies, no capture setting
+	// applies, and it is read at its own access tier — never as one of the four
+	// client levels, which are keyed 1–4 in log_access_policy.
+	LogLevelInternal = 5
 )
 
 // Viewer tiers, ordered by increasing privilege.
@@ -41,11 +48,11 @@ func (p CapturePolicy) LevelFor(debugEnabled, failed bool) int {
 	}
 	switch {
 	case debugEnabled:
-		return ClampLogLevel(p.Debug)
+		return ClampCaptureLevel(p.Debug)
 	case failed:
-		return ClampLogLevel(p.Error)
+		return ClampCaptureLevel(p.Error)
 	default:
-		return ClampLogLevel(p.Success)
+		return ClampCaptureLevel(p.Success)
 	}
 }
 
@@ -53,8 +60,11 @@ func (p CapturePolicy) isZero() bool {
 	return p.Success == 0 && p.Debug == 0 && p.Error == 0
 }
 
-// ClampLogLevel keeps a stored/configured level inside the supported range.
-func ClampLogLevel(level int) int {
+// ClampCaptureLevel keeps a *configured* capture level inside the four client
+// levels. Operator-side rows use LogLevelInternal, which a capture setting must
+// never be able to produce: a misconfigured source would otherwise hide client
+// traffic from the log list and the statistics.
+func ClampCaptureLevel(level int) int {
 	if level < LogLevelNone {
 		return LogLevelNone
 	}
@@ -63,6 +73,25 @@ func ClampLogLevel(level int) int {
 	}
 	return level
 }
+
+// ClampLogLevel keeps a stored row level inside the supported range, including
+// the operator-side level a capture setting cannot produce.
+func ClampLogLevel(level int) int {
+	if level < LogLevelNone {
+		return LogLevelNone
+	}
+	if level == LogLevelInternal {
+		return LogLevelInternal
+	}
+	if level > LogLevelError {
+		return LogLevelError
+	}
+	return level
+}
+
+// IsInternalLevel reports whether a row records an operator-side call rather
+// than a client request.
+func IsInternalLevel(level int) bool { return level == LogLevelInternal }
 
 // CapturePolicyFromSettings reads the source → level mapping, falling back to the
 // behaviour the backend had before the mapping existed: successful requests keep
@@ -77,8 +106,18 @@ func CapturePolicyFromSettings() CapturePolicy {
 	return p
 }
 
+// InternalLevelExclude is the SQL predicate that keeps operator-side rows out of
+// client-traffic aggregates: request counts, tokens and success rates on the
+// dashboard and the Statistics page describe what clients asked for, not what the
+// gateway did on its own behalf.
+var InternalLevelExclude = fmt.Sprintf("log_level <> %d", LogLevelInternal)
+
 // LogAccessTier returns the minimum viewer tier for a capture level.
 func LogAccessTier(level int) string {
+	if level == LogLevelInternal {
+		read, _ := InternalAccessTiers()
+		return read
+	}
 	def := defaultAccessFor(level)
 	m, ok := GetSetting("log_access_policy").(map[string]any)
 	if !ok {
@@ -89,6 +128,37 @@ func LogAccessTier(level int) string {
 		return def
 	}
 	s, ok := raw.(string)
+	if !ok {
+		return def
+	}
+	s = strings.ToUpper(strings.TrimSpace(s))
+	switch s {
+	case LogAccessUser, LogAccessRoleGroupAdmin, LogAccessAdmin, LogAccessOwner:
+		return s
+	}
+	return def
+}
+
+// InternalAccessTiers returns the two tiers an operator-side row is shown at:
+// who may read it at all, and who may read its captured bodies. They are
+// separate because an admin needs the failure reason ("the provider rejected the
+// refresh token") while the headers and bodies on those rows carry OAuth
+// request detail a co-owner should keep to themselves.
+//
+// Defaults: admin for the row, (co-)owner for its debug detail.
+func InternalAccessTiers() (read, debug string) {
+	read, debug = LogAccessAdmin, LogAccessOwner
+	m, ok := GetSetting("log_internal_access").(map[string]any)
+	if !ok {
+		return read, debug
+	}
+	read = tierFromAny(m["read"], read)
+	debug = tierFromAny(m["debug"], debug)
+	return read, debug
+}
+
+func tierFromAny(v any, def string) string {
+	s, ok := v.(string)
 	if !ok {
 		return def
 	}

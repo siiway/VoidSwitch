@@ -383,14 +383,15 @@ func (a *App) keysRefreshToken(c *gin.Context) {
 	}
 	var p database.Provider
 	_ = a.GDB.First(&p, pid).Error
+	ctx := services.WithInternalScope(c.Request.Context(), p.ID, p.Name, k.ID, core.GetUser(c).User.Sub)
 	var rerr error
 	switch p.Type {
 	case "codex":
-		_, rerr = services.CodexResolveAccessToken(a.GDB, &k, a.Cfg.Server.SecretKey, true)
+		_, rerr = services.CodexResolveAccessToken(ctx, a.GDB, &k, a.Cfg.Server.SecretKey, true)
 	case "xai", "grok-build":
-		_, rerr = services.XAIResolveAccessToken(a.GDB, &k, a.Cfg.Server.SecretKey, true)
+		_, rerr = services.XAIResolveAccessToken(ctx, a.GDB, &k, a.Cfg.Server.SecretKey, true)
 	default:
-		rerr = services.RefreshKeyToken(a.GDB, &k, a.Cfg.Server.SecretKey)
+		rerr = services.RefreshKeyToken(ctx, a.GDB, &k, a.Cfg.Server.SecretKey)
 	}
 	if rerr != nil {
 		a.fail(c, http.StatusBadRequest, rerr.Error())
@@ -467,12 +468,12 @@ func (a *App) keysOAuthComplete(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
-	ctx := c.Request.Context()
+	ctx := services.WithInternalScope(c.Request.Context(), p.ID, p.Name, 0, uv.User.Sub)
 	var bundle map[string]any
 	var err error
 	switch oauthModuleType(p.Type) {
 	case "claude-code":
-		bundle, err = services.CompleteOAuthLogin(in.Code, in.State, pid, a.GDB)
+		bundle, err = services.CompleteOAuthLogin(ctx, in.Code, in.State, pid, a.GDB)
 	case "codex":
 		bundle, err = services.CodexCompleteLogin(ctx, in.Code, in.State, pid)
 	case "grok-build":
@@ -529,7 +530,7 @@ func (a *App) keysOAuthDeviceStart(c *gin.Context) {
 		a.fail(c, http.StatusBadRequest, "Device flow is only supported for the codex provider.")
 		return
 	}
-	res, err := services.CodexDeviceStart(c.Request.Context())
+	res, err := services.CodexDeviceStart(services.WithInternalScope(c.Request.Context(), p.ID, p.Name, 0, core.GetUser(c).User.Sub))
 	if err != nil {
 		a.fail(c, http.StatusBadGateway, err.Error())
 		return
@@ -558,7 +559,7 @@ func (a *App) keysOAuthDeviceComplete(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
-	bundle, err := services.CodexDeviceComplete(c.Request.Context(), in.DeviceAuthID, in.UserCode)
+	bundle, err := services.CodexDeviceComplete(services.WithInternalScope(c.Request.Context(), p.ID, p.Name, 0, uv.User.Sub), in.DeviceAuthID, in.UserCode)
 	if err != nil {
 		a.fail(c, http.StatusBadGateway, err.Error())
 		return

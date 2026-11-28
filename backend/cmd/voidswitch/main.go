@@ -93,6 +93,9 @@ func main() {
 
 	handlers.SetClientIPHeader(cfg.Server.ClientIPHeader)
 	app := &handlers.App{DB: db, GDB: db.Gorm, Cfg: cfg, RDB: rdb, Tasks: taskMgr}
+	// Operator-side upstream calls (OAuth login/refresh, provider catalog fetch)
+	// are written to request_logs through the same connection.
+	services.RecordInternalCall = app.RecordInternalCall
 	router := buildRouter(app, cfg)
 
 	addr := cfg.Server.Host + ":" + itoa(cfg.Server.Port)

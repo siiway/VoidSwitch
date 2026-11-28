@@ -12,6 +12,7 @@ import (
 
 	"github.com/siiway/voidswitch/internal/core"
 	"github.com/siiway/voidswitch/internal/database"
+	"github.com/siiway/voidswitch/internal/services"
 )
 
 type UsageTotals struct {
@@ -285,7 +286,9 @@ func (a *App) usageAnalytics(c *gin.Context) {
 		return
 	}
 
-	where := "1=1"
+	// Operator-side rows (OAuth, provider catalog fetches) are not client traffic:
+	// they never carry tokens or latency worth aggregating.
+	where := services.InternalLevelExclude
 	args := []any{}
 	if scoped {
 		where += " AND user_sub IN ?"

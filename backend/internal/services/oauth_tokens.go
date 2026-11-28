@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -186,7 +187,9 @@ func ExtractCode(raw string) (code string, embeddedState *string) {
 	return raw, nil
 }
 
-func CompleteLogin(codeInput string, state string, providerID int, db *gorm.DB) (map[string]any, error) {
+// CompleteLogin finishes the interactive login and returns the bundle. The
+// context carries the caller's identity for the request-log row.
+func CompleteLogin(ctx context.Context, codeInput, state string, providerID int, db *gorm.DB) (map[string]any, error) {
 	pending := loginStates.peek(state)
 	if pending == nil {
 		return nil, &LoginError{Message: "Unknown or expired login. Start the sign-in again."}
@@ -211,7 +214,7 @@ func CompleteLogin(codeInput string, state string, providerID int, db *gorm.DB) 
 		return nil, &LoginUpstreamError{Message: "Failed to resolve outbound routes: " + err.Error()}
 	}
 
-	bundle, err := exchangeCode(code, pending.Verifier, state, routes)
+	bundle, err := exchangeCode(ctx, code, pending.Verifier, state, routes)
 	if err != nil {
 		if _, ok := err.(*LoginError); ok {
 			loginStates.discard(state)
@@ -223,8 +226,8 @@ func CompleteLogin(codeInput string, state string, providerID int, db *gorm.DB) 
 	return bundle, nil
 }
 
-func exchangeCode(code, verifier, state string, routes []Route) (map[string]any, error) {
-	data, err := postToken(map[string]any{
+func exchangeCode(ctx context.Context, code, verifier, state string, routes []Route) (map[string]any, error) {
+	data, err := postToken(ctx, map[string]any{
 		"grant_type":    "authorization_code",
 		"code":          code,
 		"redirect_uri":  claudeManualRedirectURL,
@@ -281,7 +284,7 @@ func nearExpiry(bundle map[string]any) bool {
 	return float64(time.Now().Unix())+float64(refreshNearExpirySeconds) >= expiresAt
 }
 
-func resolveOAuthAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error) {
+func resolveOAuthAccessToken(ctx context.Context, db *gorm.DB, key *database.ApiKey, secretKey string, forceRefresh bool) (string, error) {
 	plaintext, _ := cryptoutil.DecryptSecret(key.KeyCiphertext, secretKey)
 	bundle := ParseBundle(plaintext)
 
@@ -344,7 +347,7 @@ func resolveOAuthAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string
 		return "", &LoginUpstreamError{Message: "Failed to resolve outbound routes: " + err.Error()}
 	}
 
-	newBundle, err := refreshTokenCall(rt, routes)
+	newBundle, err := refreshTokenCall(ctx, rt, routes)
 	if err != nil {
 		return "", err
 	}
@@ -371,8 +374,8 @@ func resolveOAuthAccessToken(db *gorm.DB, key *database.ApiKey, secretKey string
 	return accessToken, nil
 }
 
-func refreshTokenCall(refreshToken string, routes []Route) (map[string]any, error) {
-	data, err := postToken(map[string]any{
+func refreshTokenCall(ctx context.Context, refreshToken string, routes []Route) (map[string]any, error) {
+	data, err := postToken(ctx, map[string]any{
 		"grant_type":    "refresh_token",
 		"refresh_token": refreshToken,
 		"client_id":     claudeClientID,
@@ -418,7 +421,7 @@ func selectOAuthRoutes(db *gorm.DB) ([]Route, error) {
 	return routes, nil
 }
 
-func postToken(payload map[string]any, routes []Route, op string) (map[string]any, error) {
+func postToken(ctx context.Context, payload map[string]any, routes []Route, op string) (map[string]any, error) {
 	form := url.Values{}
 	for k, v := range payload {
 		form.Set(k, fmt.Sprint(v))
@@ -427,6 +430,32 @@ func postToken(payload map[string]any, routes []Route, op string) (map[string]an
 
 	lastStatus := -1
 	lastReason := "no outbound route available"
+	// Every failed route is worth a log row; only the successful one (or the final
+	// failure) returns, so a helper keeps the reporting in one place. The error
+	// text is scrubbed of the egress address: a transport error reads
+	// "dial tcp 10.0.0.5:8080", and an admin sees these rows while the egress
+	// detail stays owner-only elsewhere in the log view.
+	report := func(route Route, status int, body map[string]any, errText string, start time.Time) {
+		proxy := ""
+		if route.ProxyURL != nil {
+			proxy = *route.ProxyURL
+		}
+		egress := Egress{ProxyURL: route.ProxyURL, LocalAddress: route.LocalAddress}
+		recordInternal(ctx, InternalCall{
+			Model:         oauthModelName(op),
+			UpstreamStyle: "oauth",
+			Method:        http.MethodPost,
+			URL:           claudeTokenURL,
+			ProxyURL:      proxy,
+			StatusCode:    status,
+			ReqHeaders:    map[string]string{"content-type": "application/x-www-form-urlencoded", "user-agent": oauthUserAgent},
+			ReqBody:       redactedOAuthBody(payload),
+			RespBody:      body,
+			Error:         redactEgressText(errText, egress),
+			DurationMs:    float64(time.Since(start).Milliseconds()),
+			Start:         start,
+		})
+	}
 
 	if len(routes) == 0 {
 		routes = []Route{NewRoute(nil, nil)}
@@ -437,20 +466,23 @@ func postToken(payload map[string]any, routes []Route, op string) (map[string]an
 		if route.ProxyURL != nil {
 			label = *route.ProxyURL
 		}
+		start := time.Now()
 
 		client, err := GetPool().Get(route, 15*time.Second, 30*time.Second)
 		if err != nil {
 			lastStatus = -1
 			lastReason = fmt.Sprintf("client error: %v", err)
 			log.Printf("oauth: token_network_error op=%s route=%s error=%v", op, label, err)
+			report(route, 0, nil, lastReason, start)
 			continue
 		}
 
-		req, err := http.NewRequest("POST", claudeTokenURL, strings.NewReader(bodyStr))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, claudeTokenURL, strings.NewReader(bodyStr))
 		if err != nil {
 			lastStatus = -1
 			lastReason = fmt.Sprintf("request build error: %v", err)
 			log.Printf("oauth: token_network_error op=%s route=%s error=%v", op, label, err)
+			report(route, 0, nil, lastReason, start)
 			continue
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -461,6 +493,7 @@ func postToken(payload map[string]any, routes []Route, op string) (map[string]an
 			lastStatus = -1
 			lastReason = fmt.Sprintf("network error: %v", err)
 			log.Printf("oauth: token_network_error op=%s route=%s error=%v", op, label, err)
+			report(route, 0, nil, lastReason, start)
 			continue
 		}
 
@@ -472,8 +505,10 @@ func postToken(payload map[string]any, routes []Route, op string) (map[string]an
 			if err := json.Unmarshal(respBody, &data); err != nil {
 				lastStatus = -1
 				lastReason = "json parse error"
+				report(route, resp.StatusCode, nil, lastReason, start)
 				continue
 			}
+			report(route, resp.StatusCode, redactedOAuthResponse(resp.StatusCode, data), "", start)
 			return data, nil
 		}
 
@@ -485,6 +520,7 @@ func postToken(payload map[string]any, routes []Route, op string) (map[string]an
 			truncated = truncated[:300]
 		}
 		log.Printf("oauth: token_http_error op=%s route=%s status=%d body=%s", op, label, resp.StatusCode, truncated)
+		report(route, resp.StatusCode, nil, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, lastReason), start)
 
 		if resp.StatusCode == 403 || resp.StatusCode == 408 || resp.StatusCode == 425 || resp.StatusCode == 429 || resp.StatusCode >= 500 {
 			continue
@@ -499,6 +535,21 @@ func postToken(payload map[string]any, routes []Route, op string) (map[string]an
 	return nil, &LoginUpstreamError{Message: fmt.Sprintf(
 		"Could not reach Claude's token endpoint via any route (last: %s). Check the provider's proxies and retry.", detail,
 	)}
+}
+
+// oauthModelName is the synthetic model a token call is logged under, so OAuth
+// rows are recognisable in the Logs table instead of stealing a model name.
+func oauthModelName(op string) string {
+	switch op {
+	case "refresh":
+		return InternalModelOAuthRefresh
+	case "device-auth":
+		return InternalModelOAuthDeviceLogin
+	case "device-poll":
+		return InternalModelOAuthDeviceToken
+	default:
+		return InternalModelOAuthLogin
+	}
 }
 
 func shortReason(body []byte) string {
@@ -528,8 +579,8 @@ func shortReason(body []byte) string {
 
 // RefreshKeyToken force-refreshes an OAuth key's credential bundle and
 // re-enables the key. Returns an error when the key is not refreshable.
-func RefreshKeyToken(db *gorm.DB, key *database.ApiKey, secretKey string) error {
-	_, err := resolveOAuthAccessToken(db, key, secretKey, true)
+func RefreshKeyToken(ctx context.Context, db *gorm.DB, key *database.ApiKey, secretKey string) error {
+	_, err := resolveOAuthAccessToken(ctx, db, key, secretKey, true)
 	return err
 }
 
@@ -540,8 +591,8 @@ func BeginOAuthLogin(providerID int) (string, string) {
 }
 
 // CompleteOAuthLogin finishes an interactive OAuth login and returns the bundle.
-func CompleteOAuthLogin(codeInput, state string, providerID int, db *gorm.DB) (map[string]any, error) {
-	return CompleteLogin(codeInput, state, providerID, db)
+func CompleteOAuthLogin(ctx context.Context, codeInput, state string, providerID int, db *gorm.DB) (map[string]any, error) {
+	return CompleteLogin(ctx, codeInput, state, providerID, db)
 }
 
 // DeviceOAuthStart is a placeholder for the device-code flow; providers that do

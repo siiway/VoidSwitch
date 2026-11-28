@@ -1401,7 +1401,13 @@ function RequestLogs({
                           {r.token_name ?? `#${r.token_id}`}
                         </button>
                       </Text>
-                    ) : null}
+                    ) : (
+                      // An operator-side row (OAuth, provider catalog fetch) runs
+                      // on the gateway's own behalf, so it has no Void-Token.
+                      <Text size={100} block style={{ color: tokens.colorNeutralForeground3 }}>
+                        —
+                      </Text>
+                    )}
                   </div>
                 ) : (
                   "—"
@@ -1657,8 +1663,12 @@ function RequestLogs({
                       same rows. */}
                   {(() => {
                     const isDebug = detailMode === "debug";
+                    // A row whose debug detail is withheld (an operator-side row
+                    // an admin may see, or a level-1 client row) still has the
+                    // always-visible chain, so fall back to it rather than
+                    // claiming there is nothing.
                     const attempts = isDebug
-                      ? detailLog.debug_attempts
+                      ? (detailLog.debug_attempts ?? detailLog.attempts_summary)
                       : detailLog.attempts_summary;
                     if (!attempts || attempts.length === 0) {
                       return isDebug ? (

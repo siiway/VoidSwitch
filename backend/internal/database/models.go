@@ -574,7 +574,9 @@ type RequestLog struct {
 	OpenCodePlugin *string `gorm:"column:opencode_plugin;type:varchar(8)"`
 	Debug          bool    `gorm:"column:debug;index;not null"`
 	// LogLevel records how much detail the row kept (1 chain only … 4 response
-	// body + error message). 0 = legacy row, gated by the pre-policy rules.
+	// body + error message). 5 marks an operator-side call (an OAuth login or
+	// refresh, a provider model-list fetch) that the client capture settings do
+	// not describe. 0 = legacy row, gated by the pre-policy rules.
 	LogLevel        int16   `gorm:"column:log_level;not null;default:0"`
 	ReqMethod       *string `gorm:"column:req_method;type:varchar(16)"`
 	ReqHeaders      JSON    `gorm:"column:req_headers;type:json"`

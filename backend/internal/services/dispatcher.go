@@ -436,7 +436,7 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 		}
 	}
 
-	plainKey, err := ResolveCredential(d.req.DB, cand.Provider, cand.Key, d.req.Cfg.Server.SecretKey)
+	plainKey, err := ResolveCredential(d.req.Ctx, d.req.DB, cand.Provider, cand.Key, d.req.Cfg.Server.SecretKey)
 	if err != nil {
 		recordDuration()
 		rec.Error = strPtr("resolve credential: " + err.Error())

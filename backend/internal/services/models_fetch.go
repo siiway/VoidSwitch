@@ -167,6 +167,10 @@ func isSensitiveResponseHeader(name string) bool {
 // FetchUpstreamModels calls a provider's models endpoint and extracts model ids.
 // Used by the "fetch models from API" admin flow. Failures return a
 // *ModelsFetchError carrying the upstream status, headers and body.
+//
+// Every attempt is recorded as a request-log row under the synthetic model
+// "<fetch-provider-models>": these calls never carry a Void-Token, so without a
+// row an operator could not tell why a provider's catalog came back empty.
 func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyRef string) ([]string, error) {
 	if path == "" {
 		path = "/models"
@@ -174,14 +178,39 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 	if method == "" {
 		method = http.MethodGet
 	}
+	start := time.Now()
+	// report logs one attempt. The Authorization header is projected, never
+	// stored: the token is the provider's own credential.
+	report := func(endpoint string, status int, respHeaders map[string]string, respBody any, errText string) {
+		reqHeaders := map[string]string{"accept": "application/json"}
+		if token != "" {
+			reqHeaders["authorization"] = "<redacted>"
+		}
+		recordInternal(ctx, InternalCall{
+			Model:         InternalModelFetchModels,
+			UpstreamStyle: "models",
+			Method:        method,
+			URL:           endpoint,
+			ReqHeaders:    reqHeaders,
+			RespHeaders:   respHeaders,
+			RespBody:      respBody,
+			StatusCode:    status,
+			Error:         errText,
+			DurationMs:    float64(time.Since(start).Milliseconds()),
+			Start:         start,
+		})
+	}
+
 	endpoint, err := resolveFetchEndpoint(baseURL, path)
 	if err != nil {
+		report(endpoint, 0, nil, nil, err.Error())
 		return nil, &ModelsFetchError{
 			Endpoint: endpoint, Method: method, Reason: err.Error(), Err: err,
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
+		report(endpoint, 0, nil, nil, "cannot build the request")
 		return nil, &ModelsFetchError{
 			Endpoint: endpoint, Method: method, Reason: "cannot build the request", Err: err,
 		}
@@ -192,6 +221,7 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		report(endpoint, 0, nil, nil, err.Error())
 		return nil, &ModelsFetchError{
 			Endpoint: endpoint, Method: method,
 			Reason: "the gateway could not reach the upstream", Err: err,
@@ -200,12 +230,15 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	bodyText := redactSecrets(string(body), token)
+	headers := redactedHeaders(resp.Header)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		report(endpoint, resp.StatusCode, headers,
+			modelListProjection(nil, truncateBody(bodyText)), "")
 		return nil, &ModelsFetchError{
 			Endpoint: endpoint, Method: method,
 			Status: resp.StatusCode, StatusText: resp.Status,
-			Headers: redactedHeaders(resp.Header),
+			Headers: headers,
 			Body:    truncateBody(bodyText),
 			Reason:  fmt.Sprintf("upstream returned %d", resp.StatusCode),
 			Err:     readErr,
@@ -213,24 +246,28 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 	}
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
+		reason := "the response is not the expected JSON model list"
+		report(endpoint, resp.StatusCode, headers, modelListProjection(nil, truncateBody(bodyText)), reason)
 		// The most common cause is an HTML error/login page served with 200.
 		return nil, &ModelsFetchError{
 			Endpoint: endpoint, Method: method,
 			Status: resp.StatusCode, StatusText: resp.Status,
-			Headers: redactedHeaders(resp.Header),
+			Headers: headers,
 			Body:    truncateBody(bodyText),
-			Reason:  "the response is not the expected JSON model list",
+			Reason:  reason,
 			Err:     err,
 		}
 	}
 	items, ok := modelListItems(payload)
 	if !ok {
+		reason := "the response has no data/models/result model list"
+		report(endpoint, resp.StatusCode, headers, modelListProjection(nil, truncateBody(bodyText)), reason)
 		return nil, &ModelsFetchError{
 			Endpoint: endpoint, Method: method,
 			Status: resp.StatusCode, StatusText: resp.Status,
-			Headers: redactedHeaders(resp.Header),
+			Headers: headers,
 			Body:    truncateBody(bodyText),
-			Reason:  "the response has no data/models/result model list",
+			Reason:  reason,
 		}
 	}
 	seen := map[string]bool{}
@@ -242,6 +279,7 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 			out = append(out, id)
 		}
 	}
+	report(endpoint, resp.StatusCode, headers, modelListProjection(out, ""), "")
 	return out, nil
 }
 
