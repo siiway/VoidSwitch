@@ -118,12 +118,33 @@ func resultText(body []byte) string {
 }
 
 // jsonValue decodes a handler's JSON response for the structured channel.
+// Non-JSON output (never produced by a handler, but harmless to guard) passes
+// through as text.
 func jsonValue(body []byte) any {
 	var v any
 	if err := json.Unmarshal(body, &v); err != nil {
 		return string(body)
 	}
 	return v
+}
+
+// structuredContent projects a handler response onto the structured channel.
+// MCP declares structuredContent a JSON object, so a handler that answers with a
+// top-level array — every list endpoint does — or a scalar is nested instead of
+// being sent raw: clients that validate the field (the TypeScript SDK's
+// `z.record`) otherwise reject the whole call as an invalid result.
+func structuredContent(body []byte) any {
+	if len(body) == 0 {
+		return map[string]any{}
+	}
+	switch v := jsonValue(body).(type) {
+	case map[string]any:
+		return v
+	case []any:
+		return map[string]any{"items": v}
+	default:
+		return map[string]any{"result": v}
+	}
 }
 
 // platformMCPServer builds the MCP server for one credential: only the tools its
@@ -229,7 +250,7 @@ func (a *App) callPlatformToolByAction(ctx context.Context, action string, in ma
 	}
 	out := any(map[string]any{})
 	if len(res.Body) > 0 {
-		out = jsonValue(res.Body)
+		out = structuredContent(res.Body)
 	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: resultText(res.Body)}},

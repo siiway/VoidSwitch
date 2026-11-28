@@ -331,6 +331,51 @@ func toolErrorText(res *mcp.CallToolResult) string {
 	return b.String()
 }
 
+// TestPlatformMCPStructuredContentIsAnObject is the regression test for list
+// tools answering with a top-level JSON array: MCP types structuredContent as an
+// object, so a validating client (the TypeScript SDK's `z.record`) rejected the
+// call as an invalid result even though the text channel was fine.
+func TestPlatformMCPStructuredContentIsAnObject(t *testing.T) {
+	app, raw := platformTestApp(t, "owner", []string{"read", "announcement.list"})
+	cat := database.ModelCategory{Name: "prod", Slug: "prod"}
+	if err := app.GDB.Create(&cat).Error; err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	ts := httptest.NewServer(platformRouter(app))
+	defer ts.Close()
+
+	ctx := context.Background()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL + "/api/v1/mcp",
+		HTTPClient: &http.Client{Transport: bearerTransport{token: raw}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer session.Close()
+
+	for _, name := range []string{"vs_category_list", "vs_announcement_list", "vs_model_list"} {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+		if err != nil {
+			t.Fatalf("%s call: %v", name, err)
+		}
+		if res.IsError {
+			t.Fatalf("%s failed: %s", name, toolErrorText(res))
+		}
+		obj, ok := res.StructuredContent.(map[string]any)
+		if !ok {
+			t.Fatalf("%s structuredContent is %T, want an object", name, res.StructuredContent)
+		}
+		if _, ok := obj["items"].([]any); !ok {
+			t.Fatalf("%s structuredContent has no items array: %v", name, obj)
+		}
+		if !strings.Contains(toolErrorText(res), "prod") && name == "vs_category_list" {
+			t.Fatalf("%s text channel lost the payload: %s", name, toolErrorText(res))
+		}
+	}
+}
+
 func toolResultJSON(res *mcp.CallToolResult) string {
 	enc, err := json.Marshal(res.StructuredContent)
 	if err != nil {

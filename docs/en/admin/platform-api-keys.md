@@ -103,6 +103,12 @@ shrinks, and that effective set is what `/api/v1`, MCP and `/whoami` enforce.
 `vs_` plus the scope with dots turned into underscores (`model.edit` →
 `vs_model_edit`). A tool outside the scopes is not listed at all.
 
+A result carries the same payload on two channels: `content` holds the handler's
+JSON text verbatim, and `structuredContent` holds it as an object. MCP types
+`structuredContent` as an object, so list tools (`vs_model_list`,
+`vs_node_list`, …) wrap theirs as `{"items": [...]}` and single-value tools as
+`{"result": …}`. Clients that parse `content` are unaffected.
+
 ### REST
 
 ```bash

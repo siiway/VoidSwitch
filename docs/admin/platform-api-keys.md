@@ -91,6 +91,12 @@ Void-Token 明文都无法通过平台 API Key 获取。上游密钥列表也不
 把点换成下划线（`model.edit` → `vs_model_edit`）。不在 scope 内的工具根本不出现在
 列表里。
 
+结果同时走两条通道：`content` 里是该处理函数原样输出的 JSON 文本，
+`structuredContent` 是同一份数据的对象形式。MCP 规定 `structuredContent` 必须是
+对象，所以列表类工具（`vs_model_list`、`vs_node_list` 等）把它包一层
+`{"items": [...]}`；只有一个值的工具包成 `{"result": …}`。按 `content` 解析的客户端
+不受影响。
+
 ### REST
 
 ```bash
