@@ -12,13 +12,30 @@ Each node has a **type** that determines how it makes its egress connection:
 - **socks5** — a SOCKS5 proxy.
 - **agent** — a voidswitch-agent relay, authenticated by token.
 
+## Adding nodes
+
+One node per line; an inline `#` adds a comment:
+
+```text
+http://user:pass@host:port
+socks5://host:port # Tokyo line
+http+agent://host:port?token
+direct
+```
+
+Whatever follows `#` becomes the node's note. Unrecognised schemes are rejected.
+
+## Manual probe
+
+The probe button on a node requests the probe URL **through that node's own egress** (the node group's
+`probe_url`, else the global `node_default_probe_url`). Any HTTP response, including 401, counts as
+reachable; the result shows the HTTP status, latency, or the failure reason. A passing probe restores a
+disabled node; a failing one records the reason without changing the node's status.
+
 ## Node groups
 
 A **node group** is a freely-created set of nodes that decides which egress paths a request can take.
-A group can:
-
-- pick nodes from the global pool, and/or
-- **inherit** other groups (a live reference, like Python class inheritance; cycles are resolved safely).
+A group picks nodes from the global pool; groups do not inherit from one another.
 
 Each group can set its own `probe_url` and `probe_interval_seconds` for idle health checks.
 

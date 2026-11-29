@@ -72,7 +72,7 @@ SSO Token 过期会被识别为密钥失效（401/403），匿名配额耗尽（
 添加或编辑供应商时，**从 API 获取模型列表**会直接向该供应商的模型端点发起请求，把返回的
 模型 ID 列出来供你勾选，免去手工逐行填写。
 
-- **Method / Path** — 默认 `GET /models`。`Path` 可以是相对路径（按 URL 规则拼接到 Base URL
+- **Method / Path** — 默认 `GET /models`（Anthropic 风格的供应商默认 `/v1/models`，并以 `x-api-key` 认证）。`Path` 可以是相对路径（按 URL 规则拼接到 Base URL
   的**目录**上，因此 `../models` 会向上层跳转），也可以填完整 URL。个别上游的端点不在 `/models`
   （例如 Cloudflare Workers AI 用 `../models`），按需调整。
 - **凭证** — 直接填入 token，或点**使用已有密钥**从该供应商已保存的[密钥](/admin/keys)中选择

@@ -152,8 +152,7 @@ export interface Node {
 }
 
 export interface NodeGroupMember {
-  node_id?: number | null;
-  source_group_id?: number | null;
+  node_id: number;
   weight: number;
   pinned?: boolean;
   node_url?: string | null;
@@ -161,9 +160,15 @@ export interface NodeGroupMember {
   node_status?: string | null;
   node_latency_ms?: number | null;
   node_latency_ewma?: number | null;
-  source_group_name?: string | null;
-  source_group_is_system?: boolean;
   rank?: number | null;
+}
+
+export interface NodeProbe {
+  ok: boolean;
+  url: string;
+  status_code: number | null;
+  latency_ms: number | null;
+  error: string | null;
 }
 
 export interface NodeGroup {

@@ -102,7 +102,7 @@ func TestFetchUpstreamModelsRecordsCall(t *testing.T) {
 	t.Cleanup(func() { RecordInternalCall = previous })
 
 	ctx := WithInternalScope(context.Background(), 7, "acme", 3, "sub-owner")
-	ids, err := FetchUpstreamModels(ctx, srv.URL, http.MethodGet, "/models", "secret-key", "")
+	ids, err := FetchUpstreamModels(ctx, srv.URL, http.MethodGet, "/models", "secret-key", "", "")
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestFetchUpstreamModelsRecordsFailure(t *testing.T) {
 	RecordInternalCall = func(c InternalCall) { calls = append(calls, c) }
 	t.Cleanup(func() { RecordInternalCall = previous })
 
-	if _, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "secret-key", ""); err == nil {
+	if _, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "secret-key", "", ""); err == nil {
 		t.Fatal("a 401 must fail")
 	}
 	if len(calls) != 1 {

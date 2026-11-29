@@ -45,7 +45,7 @@ import { useNavigate } from "react-router-dom";
 import type { Translations } from "../i18n/locales/en";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import type { Node, NodeGroup, NodeGroupMember, NodeHealth, NodeHealthSample } from "../api/types";
+import type { Node, NodeGroup, NodeGroupMember, NodeHealth, NodeHealthSample, NodeProbe } from "../api/types";
 import {
   DataTable,
   ErrorText,
@@ -215,8 +215,21 @@ export function Nodes() {
 
   async function probe(n: Node) {
     try {
-      await api.post(`/api/admin/nodes/${n.id}/probe`);
-      notify(t("nodes.probed" as TK), n.url, "success");
+      const { probe: p } = await api.post<Node & { probe: NodeProbe }>(
+        `/api/admin/nodes/${n.id}/probe`,
+      );
+      const detail = [
+        p.status_code != null ? `HTTP ${p.status_code}` : null,
+        p.latency_ms != null ? `${Math.round(p.latency_ms)} ms` : null,
+        p.error,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      notify(
+        p.ok ? t("nodes.probed" as TK) : t("nodes.probeFailed" as TK),
+        `${n.url || "(direct)"} → ${p.url}${detail ? `\n${detail}` : ""}`,
+        p.ok ? "success" : "error",
+      );
       reload();
     } catch (e) {
       notify(
@@ -379,10 +392,7 @@ export function Nodes() {
   // The member list is edited directly against the group's live members: every
   // add / remove / pin persists immediately (no draft + save flow).
   function memberBody(m: NodeGroupMember): Record<string, unknown> {
-    if (m.node_id != null) {
-      return { node_id: m.node_id, pinned: !!m.pinned };
-    }
-    return { source_group_id: m.source_group_id, pinned: false };
+    return { node_id: m.node_id, weight: m.weight, pinned: !!m.pinned };
   }
 
   async function persistMembers(g: NodeGroup, members: NodeGroupMember[]) {
@@ -407,13 +417,9 @@ export function Nodes() {
     return (nodes.data ?? []).find((n) => n.id === m.node_id);
   }
 
-  function groupInfoOf(m: NodeGroupMember): NodeGroup | undefined {
-    return (groups.data ?? []).find((g) => g.id === m.source_group_id);
-  }
-
   function addNodeMembers(g: NodeGroup, refs: number[]) {
     const members = [...g.members];
-    const existing = new Set(g.members.map((m) => m.node_id).filter((id) => id != null));
+    const existing = new Set(g.members.map((m) => m.node_id));
     for (const ref of refs) {
       if (existing.has(ref)) continue;
       members.push({ node_id: ref, pinned: false, weight: 1 });
@@ -422,23 +428,11 @@ export function Nodes() {
     if (members.length !== g.members.length) void persistMembers(g, members);
   }
 
-  function addInheritedGroup(g: NodeGroup, ref: number) {
-    const members = [...g.members];
-    if (members.some((m) => m.source_group_id === ref)) return;
-    members.push({ source_group_id: ref, weight: 1 });
-    void persistMembers(g, members);
-  }
-
   function removeMember(g: NodeGroup, m: NodeGroupMember) {
-    const members = g.members.filter(
-      (x) => !(x.node_id != null && x.node_id === m.node_id) &&
-        !(x.source_group_id != null && x.source_group_id === m.source_group_id),
-    );
-    void persistMembers(g, members);
+    void persistMembers(g, g.members.filter((x) => x.node_id !== m.node_id));
   }
 
   function togglePin(g: NodeGroup, m: NodeGroupMember) {
-    if (m.node_id == null) return;
     const members = g.members.map((x) =>
       x.node_id === m.node_id ? { ...x, pinned: !x.pinned } : x,
     );
@@ -456,16 +450,6 @@ export function Nodes() {
     if (!group) return;
     const refs = d.selectedOptions.map(Number).filter((n) => Number.isFinite(n));
     addNodeMembers(group, refs);
-  }
-
-  function handleAddGroup(
-    gId: number,
-    _e: SelectionEvents,
-    d: OptionOnSelectData,
-  ) {
-    const group = (groups.data ?? []).find((g) => g.id === gId);
-    if (!group || !d.optionValue) return;
-    addInheritedGroup(group, Number(d.optionValue));
   }
 
   // Proxy switching disabled
@@ -716,7 +700,6 @@ export function Nodes() {
               <TableHeaderCell>{t("nodes.groupName" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.groupProbeUrl" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.groupMembers" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.groupInherits" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.actions" as TK)}</TableHeaderCell>
             </TableRow>
           </TableHeader>
@@ -724,25 +707,10 @@ export function Nodes() {
             {(groups.data ?? []).map((g) => {
               const isExpanded = !collapsedIds.has(g.id);
               const canEdit = canEditMembers(g);
-              const addedNodeIds = new Set(
-                g.members
-                  .map((m) => m.node_id)
-                  .filter((id): id is number => id != null),
-              );
-              const addedGroupIds = new Set(
-                g.members
-                  .map((m) => m.source_group_id)
-                  .filter((id): id is number => id != null),
-              );
+              const addedNodeIds = new Set(g.members.map((m) => m.node_id));
               const availableNodes = (nodes.data ?? []).filter(
                 (n) => !addedNodeIds.has(n.id),
               );
-              const availableGroups = (groups.data ?? []).filter(
-                (grp) => grp.id !== g.id && !addedGroupIds.has(grp.id),
-              );
-              const inheritCount = g.members.filter(
-                (m) => m.source_group_id != null,
-              ).length;
               return (
                 <Fragment key={g.id}>
                   <TableRow>
@@ -785,7 +753,6 @@ export function Nodes() {
                       {g.probe_url || "—"}
                     </TableCell>
                     <TableCell>{g.member_count}</TableCell>
-                    <TableCell>{inheritCount}</TableCell>
                     <TableCell>
                       <Tooltip content={t("common.edit" as TK)} relationship="label">
                         <Button
@@ -812,7 +779,7 @@ export function Nodes() {
                   {isExpanded && (
                     <TableRow key={`${g.id}-expanded`}>
                       <TableCell
-                        colSpan={5}
+                        colSpan={4}
                         style={{
                           backgroundColor: tokens.colorNeutralBackground1Pressed,
                           padding: "12px 16px",
@@ -842,15 +809,11 @@ export function Nodes() {
                               </Text>
                             )}
                             {g.members.map((m) => {
-                              const isNode = m.node_id != null;
-                              const nodeInfo = isNode ? nodeInfoOf(m) : undefined;
-                              const groupInfo = !isNode
-                                ? groupInfoOf(m)
-                                : undefined;
+                              const nodeInfo = nodeInfoOf(m);
                               const paused = savingGroupId === g.id;
                               return (
                                 <div
-                                  key={isNode ? `n-${m.node_id}` : `g-${m.source_group_id}`}
+                                  key={`n-${m.node_id}`}
                                   style={{
                                     display: "flex",
                                     alignItems: "center",
@@ -860,7 +823,7 @@ export function Nodes() {
                                     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
                                   }}
                                 >
-                                  {isNode && nodeInfo ? (
+                                  {nodeInfo ? (
                                     <>
                                       <span
                                         style={{
@@ -948,43 +911,6 @@ export function Nodes() {
                                         </>
                                       )}
                                     </>
-                                  ) : !isNode && groupInfo ? (
-                                    <>
-                                      <span style={{ width: 24, flexShrink: 0 }} />
-                                      <span
-                                        style={{
-                                          flex: 1,
-                                          fontSize: 13,
-                                          fontWeight: 600,
-                                        }}
-                                      >
-                                        {groupInfo.name}
-                                      </span>
-                                      {groupInfo.is_system && (
-                                        <Badge
-                                          appearance="filled"
-                                          color="brand"
-                                        >
-                                          {t("nodes.systemBadge" as TK)}
-                                        </Badge>
-                                      )}
-                                      {canEdit && (
-                                        <Tooltip
-                                          content={t("nodes.removeMember" as TK)}
-                                          relationship="label"
-                                        >
-                                          <Button
-                                            size="small"
-                                            appearance="subtle"
-                                            icon={<DeleteRegular />}
-                                            aria-label={t(
-                                              "nodes.removeMember" as TK,
-                                            )}
-                                            onClick={() => removeMember(g, m)}
-                                          />
-                                        </Tooltip>
-                                      )}
-                                    </>
                                   ) : (
                                     <Text
                                       size={200}
@@ -1037,30 +963,6 @@ export function Nodes() {
                                     </Option>
                                   ))}
                                 </Combobox>
-                              </Field>
-                              <Field
-                                label={t("nodes.inheritGroup" as TK)}
-                                style={{ minWidth: 200 }}
-                              >
-                                <Dropdown
-                                  placeholder={t(
-                                    "nodes.inheritGroupPlaceholder" as TK,
-                                  )}
-                                  onOptionSelect={(e, d) => handleAddGroup(g.id, e, d)}
-                                >
-                                  {availableGroups.map((grp) => (
-                                    <Option
-                                      key={grp.id}
-                                      value={String(grp.id)}
-                                      text={grp.name}
-                                    >
-                                      {grp.name}
-                                      {grp.is_system
-                                        ? ` (${t("nodes.systemBadge")})`
-                                        : ""}
-                                    </Option>
-                                  ))}
-                                </Dropdown>
                               </Field>
                             </div>
                           )}

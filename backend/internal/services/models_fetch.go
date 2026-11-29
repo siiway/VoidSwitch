@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/siiway/voidswitch/internal/constants"
 )
 
 // ModelsFetchError explains why "fetch models from API" failed, in enough detail
@@ -164,6 +166,18 @@ func isSensitiveResponseHeader(name string) bool {
 	return false
 }
 
+// anthropicVersion is the API version header Anthropic's models endpoint demands.
+const anthropicVersion = "2023-06-01"
+
+// DefaultModelsPath is the models endpoint relative to a provider's base URL.
+// Anthropic keeps its API under /v1 while the base URL is the bare host.
+func DefaultModelsPath(style constants.ApiStyle) string {
+	if style == constants.ApiStyleAnthropic {
+		return "/v1/models"
+	}
+	return "/models"
+}
+
 // FetchUpstreamModels calls a provider's models endpoint and extracts model ids.
 // Used by the "fetch models from API" admin flow. Failures return a
 // *ModelsFetchError carrying the upstream status, headers and body.
@@ -171,9 +185,9 @@ func isSensitiveResponseHeader(name string) bool {
 // Every attempt is recorded as a request-log row under the synthetic model
 // "<fetch-provider-models>": these calls never carry a Void-Token, so without a
 // row an operator could not tell why a provider's catalog came back empty.
-func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyRef string) ([]string, error) {
+func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyRef string, style constants.ApiStyle) ([]string, error) {
 	if path == "" {
-		path = "/models"
+		path = DefaultModelsPath(style)
 	}
 	if method == "" {
 		method = http.MethodGet
@@ -184,7 +198,11 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 	report := func(endpoint string, status int, respHeaders map[string]string, respBody any, errText string) {
 		reqHeaders := map[string]string{"accept": "application/json"}
 		if token != "" {
-			reqHeaders["authorization"] = "<redacted>"
+			if style == constants.ApiStyleAnthropic {
+				reqHeaders["x-api-key"] = "<redacted>"
+			} else {
+				reqHeaders["authorization"] = "<redacted>"
+			}
 		}
 		recordInternal(ctx, InternalCall{
 			Model:         InternalModelFetchModels,
@@ -216,7 +234,12 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 		}
 	}
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		if style == constants.ApiStyleAnthropic {
+			req.Header.Set("x-api-key", token)
+			req.Header.Set("anthropic-version", anthropicVersion)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)

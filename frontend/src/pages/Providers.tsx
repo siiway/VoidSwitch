@@ -42,7 +42,7 @@ import {
   EyeRegular,
   KeyRegular,
 } from "@fluentui/react-icons";
-import { useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -412,6 +412,11 @@ export function Providers() {
   const [placeholderVals, setPlaceholderVals] = useState<Record<string, string>>({});
   const [fetchMethod, setFetchMethod] = useState("GET");
   const [fetchPath, setFetchPath] = useState("/models");
+  const formType = form?.type;
+  const formStyle = catalog.data?.find((a) => a.type === formType)?.style;
+  useEffect(() => {
+    setFetchPath(formStyle === "anthropic" ? "/v1/models" : "/models");
+  }, [formType, formStyle]);
   // Whether the "fetch models from API" panel is expanded. Uses controlled
   // React state instead of the native ``<details>`` element — a native details
   // inside Fluent UI's focus-trapped dialog kept stealing focus back to the
@@ -503,7 +508,12 @@ export function Providers() {
       const url = form.base_url.replace(/\{(\w+)\}/g, (_, k: string) =>
         placeholderVals[k]?.trim() || `{${k}}`,
       );
-      const body: Record<string, unknown> = { base_url: url, method: fetchMethod, path: fetchPath };
+      const body: Record<string, unknown> = {
+        base_url: url,
+        method: fetchMethod,
+        path: fetchPath,
+        type: form.type,
+      };
       const kp = fetchToken.match(/^key_id:(\d+)$/);
       if (kp) {
         body.key_id = Number(kp[1]);

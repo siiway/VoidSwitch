@@ -285,7 +285,7 @@ func (a *App) nodeHealth(window string) []gin.H {
 	var groups []database.NodeGroup
 	a.GDB.Find(&groups)
 	for i := range groups {
-		for _, n := range services.ExpandGroupNodes(a.GDB, groups[i].ID) {
+		for _, n := range services.ExpandGroupNodesAll(a.GDB, groups[i].ID) {
 			memberships[n.ID] = append(memberships[n.ID], groups[i].Name)
 		}
 	}
@@ -297,27 +297,10 @@ func (a *App) nodeHealth(window string) []gin.H {
 		byNode[s.NodeID] = append(byNode[s.NodeID], s)
 	}
 
-	alpha := services.GetFloat("node_rank_alpha", 1.0)
-	beta := services.GetFloat("node_rank_beta", 100.0)
-	gamma := services.GetFloat("node_rank_gamma", 1000.0)
-	threshold := float64(services.GetInt("max_proxy_failures", 3))
-	if threshold < 1 {
-		threshold = 1
-	}
-
 	out := make([]gin.H, 0, len(nodes))
 	for i := range nodes {
 		n := &nodes[i]
-		latency := 0.0
-		if n.LatencyEWMA != nil {
-			latency = *n.LatencyEWMA
-		}
-		score := alpha*latency + beta*float64(n.FailedCount)
-		fc := float64(n.FailedCount) / threshold
-		if fc > 1 {
-			fc = 1
-		}
-		score += gamma * fc
+		score := services.NodeScore(n)
 
 		grpNames := memberships[n.ID]
 		if grpNames == nil {

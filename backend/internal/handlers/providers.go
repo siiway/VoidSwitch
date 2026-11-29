@@ -253,7 +253,15 @@ func (a *App) providerDelete(c *gin.Context) {
 		a.fail(c, http.StatusNotFound, "Provider not found.")
 		return
 	}
-	if err := a.GDB.Delete(&p).Error; err != nil {
+	// The route_upstreams FK only nulls provider_id, which would leave blank
+	// upstreams (and upstream groups) behind on every model that used it.
+	err := a.GDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("provider_id = ?", p.ID).Delete(&database.RouteUpstream{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&p).Error
+	})
+	if err != nil {
 		a.internal(c, err)
 		return
 	}
@@ -289,11 +297,13 @@ func (a *App) providerFetchModels(c *gin.Context) {
 		Path    string `json:"path"`
 		Token   string `json:"token"`
 		KeyID   *int   `json:"key_id"`
+		Type    string `json:"type"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
+	adapterType := in.Type
 	// Attribution for the request-log row FetchUpstreamModels writes: a saved key
 	// names its provider, a bare token only names a base URL.
 	providerID, providerName := 0, ""
@@ -320,6 +330,7 @@ func (a *App) providerFetchModels(c *gin.Context) {
 		}
 		baseURL, token = p.BaseURL, raw
 		providerID, providerName = p.ID, p.Name
+		adapterType = p.Type
 	}
 	if token == "" {
 		a.fail(c, http.StatusBadRequest, "Either token or key_id is required.")
@@ -331,7 +342,8 @@ func (a *App) providerFetchModels(c *gin.Context) {
 	}
 
 	ctx := services.WithInternalScope(c.Request.Context(), providerID, providerName, keyIDOf(in.KeyID), core.GetUser(c).User.Sub)
-	models, err := services.FetchUpstreamModels(ctx, baseURL, in.Method, in.Path, token, "")
+	models, err := services.FetchUpstreamModels(ctx, baseURL, in.Method, in.Path, token, "",
+		providers.GetAdapter(&database.Provider{Type: adapterType}).GetStyle())
 	if err != nil {
 		// Surface the upstream's own status (it is the actionable part) and the
 		// full diagnostic, rather than flattening everything into a bare 502.

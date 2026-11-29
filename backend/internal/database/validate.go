@@ -24,7 +24,7 @@ var requiredColumns = map[string][]string{
 	"upstream_cooldowns":     {"id", "provider_id", "upstream_model", "key_pool", "until", "triggered_at"},
 	"nodes":                  {"id", "url", "type", "status", "latency_ewma", "token_ciphertext"},
 	"node_groups":            {"id", "slug", "name", "is_system", "probe_interval_seconds"},
-	"node_group_members":     {"id", "group_id", "node_id", "source_group_id", "pinned"},
+	"node_group_members":     {"id", "group_id", "node_id", "pinned"},
 	"node_health_samples":    {"id", "node_id", "ts", "success", "source"},
 	"role_groups":            {"id", "slug", "name", "builtin", "call_rate_limit_window_seconds", "call_rate_limit_max_requests"},
 	"role_group_mappings":    {"id", "role_group_id", "team_id", "min_role", "grants"},
@@ -58,7 +58,6 @@ var requiredUniqueKeys = [][]string{
 	{"role_group_memberships", "user_id", "role_group_id"},
 	{"role_group_adminships", "user_id", "role_group_id"},
 	{"node_group_members", "group_id", "node_id"},
-	{"node_group_members", "group_id", "source_group_id"},
 }
 
 // ValidateSchema verifies an existing database matches the expected structure.

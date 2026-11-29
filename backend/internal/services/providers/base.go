@@ -99,12 +99,37 @@ func (p *BaseProvider) Headers(apiKey string, extra map[string]string) map[strin
 	for k, v := range extraHdr {
 		base[k] = fmt.Sprintf("%v", v)
 	}
-	if extra != nil {
-		for k, v := range extra {
-			base[k] = v
+	for k, v := range extra {
+		if strings.EqualFold(k, "anthropic-beta") {
+			v = mergeBetas(base, v)
+			k = "anthropic-beta"
 		}
+		base[k] = v
 	}
 	return base
+}
+
+// mergeBetas unions an incoming anthropic-beta list with one the provider's own
+// extra headers already set (any key casing), so neither side is lost.
+func mergeBetas(base map[string]string, incoming string) string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(list string) {
+		for _, b := range strings.Split(list, ",") {
+			if b = strings.TrimSpace(b); b != "" && !seen[b] {
+				seen[b] = true
+				out = append(out, b)
+			}
+		}
+	}
+	for k, v := range base {
+		if strings.EqualFold(k, "anthropic-beta") {
+			add(v)
+			delete(base, k)
+		}
+	}
+	add(incoming)
+	return strings.Join(out, ",")
 }
 
 func (p *BaseProvider) MapModel(model string) string {

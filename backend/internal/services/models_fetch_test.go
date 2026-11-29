@@ -22,7 +22,7 @@ func TestFetchUpstreamModelsErrorDetail(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := FetchUpstreamModels(context.Background(), srv.URL, http.MethodGet, "/models", token, "")
+	_, err := FetchUpstreamModels(context.Background(), srv.URL, http.MethodGet, "/models", token, "", "")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -70,7 +70,7 @@ func TestFetchUpstreamModelsRedactsHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "")
+	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "", "")
 	var fe *ModelsFetchError
 	if !errors.As(err, &fe) {
 		t.Fatalf("want *ModelsFetchError, got %T", err)
@@ -89,7 +89,7 @@ func TestFetchUpstreamModelsNonJSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "")
+	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "", "")
 	var fe *ModelsFetchError
 	if !errors.As(err, &fe) {
 		t.Fatalf("want *ModelsFetchError, got %T", err)
@@ -105,7 +105,7 @@ func TestFetchUpstreamModelsNonJSON(t *testing.T) {
 
 // A transport failure reports that specifically, and still names the target.
 func TestFetchUpstreamModelsUnreachable(t *testing.T) {
-	_, err := FetchUpstreamModels(context.Background(), "http://127.0.0.1:1", "", "", "", "")
+	_, err := FetchUpstreamModels(context.Background(), "http://127.0.0.1:1", "", "", "", "", "")
 	var fe *ModelsFetchError
 	if !errors.As(err, &fe) {
 		t.Fatalf("want *ModelsFetchError, got %T", err)
@@ -126,7 +126,7 @@ func TestFetchUpstreamModelsTruncatesBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "")
+	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "", "")
 	if !strings.Contains(err.Error(), "…(truncated)") {
 		t.Fatalf("a large body should be truncated:\n%.200s", err.Error())
 	}
@@ -187,7 +187,7 @@ func TestFetchUpstreamModelsPayloadShapes(t *testing.T) {
 				w.Write([]byte(c.body))
 			}))
 			defer srv.Close()
-			got, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "")
+			got, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "", "")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -206,7 +206,7 @@ func TestFetchUpstreamModelsUnexpectedShape(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "")
+	_, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "", "", "")
 	if err == nil || !strings.Contains(err.Error(), "no data/models/result") {
 		t.Fatalf("want an envelope diagnostic, got %v", err)
 	}

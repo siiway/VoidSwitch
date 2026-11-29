@@ -55,9 +55,6 @@ func ResolveEgress(db *gorm.DB, provider *database.Provider, secretKey string) E
 	if len(nodes) == 0 {
 		return Egress{NodeKind: "direct"}
 	}
-	sort.SliceStable(nodes, func(i, j int) bool {
-		return nodeScore(&nodes[i]) < nodeScore(&nodes[j])
-	})
 	n := nodes[0]
 	return EgressFromNode(db, &n, secretKey)
 }
@@ -74,7 +71,7 @@ func EgressFromNode(db *gorm.DB, n *database.Node, secretKey string) Egress {
 				token = pt
 			}
 		}
-		return Egress{NodeKind: "agent", AgentURL: n.URL, AgentToken: token, NodeID: n.ID}
+		return Egress{NodeKind: "agent", AgentURL: strings.Replace(n.URL, "+agent://", "://", 1), AgentToken: token, NodeID: n.ID}
 	case constants.NodeTypeSocks5:
 		u := n.URL
 		return Egress{NodeKind: "socks5", ProxyURL: &u, LocalAddress: n.LocalAddress, NodeID: n.ID}
@@ -107,76 +104,77 @@ func nodeKindForURL(raw string) string {
 	}
 }
 
-// nodeScore ranks nodes ascending (lower is better). EWMA latency dominates;
-// failures add a large penalty; weight breaks ties.
-func nodeScore(n *database.Node) float64 {
+// NodeScore ranks nodes ascending (lower is better): EWMA latency, a linear
+// penalty per consecutive failure, and a proximity term that grows as the node
+// nears the auto-disable threshold.
+func NodeScore(n *database.Node) float64 {
 	latency := 0.0
 	if n.LatencyEWMA != nil {
 		latency = *n.LatencyEWMA
-	} else if n.LatencyMs != nil {
-		latency = *n.LatencyMs
 	}
 	alpha := GetFloat("node_rank_alpha", 1.0)
 	beta := GetFloat("node_rank_beta", 100.0)
-	return alpha*latency + beta*float64(n.FailedCount)
+	gamma := GetFloat("node_rank_gamma", 1000.0)
+	threshold := float64(GetInt("max_proxy_failures", 3))
+	if threshold < 1 {
+		threshold = 1
+	}
+	proximity := float64(n.FailedCount) / threshold
+	if proximity > 1 {
+		proximity = 1
+	}
+	return alpha*latency + beta*float64(n.FailedCount) + gamma*proximity
 }
 
-// expandGroupNodes resolves a node group's members to concrete nodes, including
-// inherited groups (flattened), skipping disabled nodes.
+// RankNodes orders nodes the way the dispatcher tries them: pinned first, then
+// by score, then heavier weight, then id.
+func RankNodes(nodes []database.Node, pinned map[int]bool) {
+	sort.SliceStable(nodes, func(i, j int) bool {
+		a, b := &nodes[i], &nodes[j]
+		if pinned[a.ID] != pinned[b.ID] {
+			return pinned[a.ID]
+		}
+		if sa, sb := NodeScore(a), NodeScore(b); sa != sb {
+			return sa < sb
+		}
+		if a.Weight != b.Weight {
+			return a.Weight > b.Weight
+		}
+		return a.ID < b.ID
+	})
+}
+
+// ExpandGroupNodes returns a group's enabled, active nodes in dispatch order.
 func ExpandGroupNodes(db *gorm.DB, groupID int) []database.Node {
-	seenGroups := map[int]bool{}
-	var out []database.Node
-	var walk func(gid int)
-	walk = func(gid int) {
-		if seenGroups[gid] {
-			return
-		}
-		seenGroups[gid] = true
-		var members []database.NodeGroupMember
-		db.Where("group_id = ?", gid).Order("id").Find(&members)
-		for _, m := range members {
-			if m.NodeID != nil {
-				var n database.Node
-				if err := db.Where("id = ? AND enabled = ? AND status = ?", *m.NodeID, true, string(constants.NodeStatusActive)).First(&n).Error; err == nil {
-					out = append(out, n)
-				}
-			}
-			if m.SourceGroupID != nil {
-				walk(*m.SourceGroupID)
-			}
-		}
-	}
-	walk(groupID)
-	return out
+	return groupNodes(db, groupID, true)
 }
 
 // ExpandGroupNodesAll is ExpandGroupNodes without the enabled/active filter: it
 // answers "which nodes belong to this group", which is what probing needs (a
 // disabled node is exactly the one to inspect).
 func ExpandGroupNodesAll(db *gorm.DB, groupID int) []database.Node {
-	seenGroups := map[int]bool{}
-	var out []database.Node
-	var walk func(gid int)
-	walk = func(gid int) {
-		if seenGroups[gid] {
-			return
-		}
-		seenGroups[gid] = true
-		var members []database.NodeGroupMember
-		db.Where("group_id = ?", gid).Order("id").Find(&members)
-		for _, m := range members {
-			if m.NodeID != nil {
-				var n database.Node
-				if err := db.Where("id = ?", *m.NodeID).First(&n).Error; err == nil {
-					out = append(out, n)
-				}
-			}
-			if m.SourceGroupID != nil {
-				walk(*m.SourceGroupID)
-			}
-		}
+	return groupNodes(db, groupID, false)
+}
+
+func groupNodes(db *gorm.DB, groupID int, activeOnly bool) []database.Node {
+	var members []database.NodeGroupMember
+	db.Where("group_id = ?", groupID).Order("id").Find(&members)
+	ids := make([]int, 0, len(members))
+	pinned := map[int]bool{}
+	for _, m := range members {
+		ids = append(ids, m.NodeID)
+		pinned[m.NodeID] = m.Pinned
 	}
-	walk(groupID)
+	if len(ids) == 0 {
+		return nil
+	}
+	q := db.Where("id IN ?", ids)
+	if activeOnly {
+		q = q.Where("enabled = ? AND status = ?", true, string(constants.NodeStatusActive))
+	}
+	var out []database.Node
+	q.Order("id").Find(&out)
+	RankNodes(out, pinned)
 	return out
 }
 

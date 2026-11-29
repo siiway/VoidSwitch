@@ -46,7 +46,7 @@ exhaustion (429) triggers a rate-limit cooldown.
 While adding or editing a provider, **Fetch models from API** calls the upstream's model endpoint
 directly and lists the returned model IDs for you to tick, so you do not have to type them by hand.
 
-- **Method / Path** — defaults to `GET /models`. `Path` may be relative (joined to the base URL's
+- **Method / Path** — defaults to `GET /models` (`/v1/models` for Anthropic-style providers, authenticated with `x-api-key`). `Path` may be relative (joined to the base URL's
   **directory** per URL rules, so `../models` climbs a level) or a full URL. Some upstreams serve
   models elsewhere (Cloudflare Workers AI uses `../models`); adjust as needed.
 - **Credential** — paste a token, or use **Use an existing key** to pick one of the provider's saved

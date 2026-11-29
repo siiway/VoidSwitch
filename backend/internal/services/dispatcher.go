@@ -82,6 +82,10 @@ type DispatchRequest struct {
 	Debug bool
 	// Capture is the source → level mapping from settings.
 	Capture CapturePolicy
+	// AnthropicBeta is the client's anthropic-beta header. Beta body fields such
+	// as thinking.block_binding are rejected upstream unless the matching beta
+	// is announced, so it travels with the body to Anthropic-style upstreams.
+	AnthropicBeta string
 }
 
 // RelayKind is a coarse endpoint kind used for protocol conversion.
@@ -451,7 +455,11 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	if cu, ok := adapter.(credentialURLProvider); ok {
 		url = cu.UpstreamURLFor(plainKey)
 	}
-	headers := adapter.Headers(plainKey, nil)
+	var extraHeaders map[string]string
+	if d.req.AnthropicBeta != "" && adapter.GetStyle() == constants.ApiStyleAnthropic {
+		extraHeaders = map[string]string{"anthropic-beta": d.req.AnthropicBeta}
+	}
+	headers := adapter.Headers(plainKey, extraHeaders)
 	rec.URL = strPtr(url)
 	rec.ReqHeaders = redactRequestHeaders(headers)
 	if d.req.Stream {
@@ -942,40 +950,37 @@ func (s *sseReader) Next() (data, event string, ok bool) {
 }
 
 // recordNodeHealth updates a node's EWMA latency + failure count and appends a
-// health sample (used by the health-history view).
+// health sample (used by the health-history view). Consecutive failures reaching
+// max_proxy_failures take the node out of rotation until the resurrector or an
+// operator's probe revives it.
 func (d *Dispatcher) recordNodeHealth(nodeID int, success bool, latencyMs float64) {
-	if nodeID == 0 {
+	if nodeID == 0 || (!success && d.req.Ctx.Err() != nil) {
 		return
 	}
 	db := d.req.DB
 	now := time.Now().UTC()
 
+	nodes := db.Model(&database.Node{}).Where("id = ?", nodeID)
 	if success {
-		halfLife := GetFloat("node_rank_ewma_half_life_seconds", 300)
-		alpha := 0.3
-		if halfLife > 0 {
-			alpha = 1 - 0.5*(1/(halfLife/60)) // coarse convergence; bounded below
-			if alpha < 0.2 {
-				alpha = 0.2
-			}
-			if alpha > 0.8 {
-				alpha = 0.8
-			}
-		}
 		var node database.Node
 		if err := db.First(&node, nodeID).Error; err == nil {
-			newEWMA := latencyMs
-			if node.LatencyEWMA != nil {
-				newEWMA = alpha*latencyMs + (1-alpha)*(*node.LatencyEWMA)
+			ApplyNodeLatency(&node, latencyMs)
+			updates := map[string]any{
+				"last_checked_at": now, "failed_count": 0,
+				"latency_ms": node.LatencyMs, "latency_ewma": node.LatencyEWMA,
 			}
-			db.Model(&node).Updates(map[string]any{
-				"latency_ewma": newEWMA, "latency_ms": latencyMs, "failed_count": 0,
-				"last_checked_at": now, "status": string(constants.NodeStatusActive),
-			})
+			nodes.Updates(updates)
+			db.Model(&database.Node{}).Where("id = ? AND enabled = ?", nodeID, true).
+				Updates(map[string]any{"status": string(constants.NodeStatusActive), "disabled_reason": nil})
 		}
 	} else {
-		db.Model(&database.Node{}).Where("id = ?", nodeID).
-			Updates(map[string]any{"last_checked_at": now, "failed_count": gorm.Expr("failed_count + 1")})
+		nodes.Updates(map[string]any{"last_checked_at": now, "failed_count": gorm.Expr("failed_count + 1")})
+		if limit := GetInt("max_proxy_failures", 3); limit > 0 {
+			reason := fmt.Sprintf("%d consecutive request failures", limit)
+			db.Model(&database.Node{}).
+				Where("id = ? AND enabled = ? AND failed_count >= ?", nodeID, true, limit).
+				Updates(map[string]any{"status": string(constants.NodeStatusDisabled), "disabled_reason": reason})
+		}
 	}
 
 	sample := database.NodeHealthSample{

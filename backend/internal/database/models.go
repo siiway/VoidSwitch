@@ -366,15 +366,13 @@ func (NodeGroup) TableName() string { return "node_groups" }
 // ---- node_group_members ---------------------------------------------------
 
 type NodeGroupMember struct {
-	ID            int  `gorm:"column:id;primaryKey;autoIncrement"`
-	GroupID       int  `gorm:"column:group_id;index;not null"`
-	NodeID        *int `gorm:"column:node_id;index"`
-	SourceGroupID *int `gorm:"column:source_group_id;index"`
-	Pinned        bool `gorm:"column:pinned;not null"`
-	Weight        int  `gorm:"column:weight;not null"`
+	ID      int  `gorm:"column:id;primaryKey;autoIncrement"`
+	GroupID int  `gorm:"column:group_id;index;not null"`
+	NodeID  int  `gorm:"column:node_id;index;not null"`
+	Pinned  bool `gorm:"column:pinned;not null"`
+	Weight  int  `gorm:"column:weight;not null"`
 
-	Node        *Node      `gorm:"foreignKey:NodeID"`
-	SourceGroup *NodeGroup `gorm:"foreignKey:SourceGroupID"`
+	Node *Node `gorm:"foreignKey:NodeID"`
 }
 
 func (NodeGroupMember) TableName() string { return "node_group_members" }
