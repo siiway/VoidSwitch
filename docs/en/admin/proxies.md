@@ -46,7 +46,7 @@ Nodes within a group are ordered by health/latency:
 - The ordering uses **EWMA latency + failure score**, whose weights are adjustable in Settings
   (`node_rank_alpha/beta/gamma`, with a decay half-life `node_rank_ewma_half_life_seconds`).
 - Requests walk the ordered list front-to-back. They fall back to the next unique egress route only for
-  connection, DNS, TLS, proxy, or protocol failures before response headers arrive.
+  connection, DNS, TLS, proxy, or protocol failures before response headers arrive. A timeout while waiting for response headers (a slow upstream) is not retried on another node, so the upstream is not asked twice.
 - Receiving any HTTP response headers, including for a 5xx response, means node connectivity succeeded.
   HTTP errors are handled by provider/route-upstream policy and do not rotate nodes at this layer.
 - Maximum network attempts per provider request defaults to `3`, including the initial attempt, and is

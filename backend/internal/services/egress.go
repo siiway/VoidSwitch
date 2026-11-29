@@ -29,34 +29,65 @@ type Egress struct {
 	NodeID     int
 }
 
-// ResolveEgress picks an outbound node for the provider's node group.
-// Ordering: when proxy switching is disabled → static proxy or direct. Otherwise
-// choose the healthiest enabled node from the group (EWMA latency + failure
-// penalty), falling back to direct.
+// ResolveEgress picks the first outbound route for the provider.
 func ResolveEgress(db *gorm.DB, provider *database.Provider, secretKey string) Egress {
+	return ResolveEgressRoutes(db, provider, secretKey)[0]
+}
+
+// ResolveEgressRoutes lists the outbound routes a request may try, best first.
+// With proxy switching off there is exactly one: the static proxy or direct.
+// Otherwise it is the provider's node group in dispatch order (pinned first,
+// then by health score), de-duplicated by egress address and capped by
+// network_max_attempts. A group with no usable node degrades to direct so a
+// misconfigured pool can never lock traffic out.
+func ResolveEgressRoutes(db *gorm.DB, provider *database.Provider, secretKey string) []Egress {
 	if !GetBool("proxy_switching_enabled", true) {
 		if static := GetString("static_proxy_url", ""); static != "" {
 			s := static
-			return Egress{NodeKind: nodeKindForURL(static), ProxyURL: &s, LocalAddress: nil}
+			return []Egress{{NodeKind: nodeKindForURL(static), ProxyURL: &s}}
 		}
-		return Egress{NodeKind: "direct"}
+		return []Egress{{NodeKind: "direct"}}
 	}
 
 	groupID := provider.NodeGroupID
 	if groupID == nil {
 		id := DefaultNodeGroupID(db)
 		if id == 0 {
-			return Egress{NodeKind: "direct"}
+			return []Egress{{NodeKind: "direct"}}
 		}
 		groupID = &id
 	}
 
-	nodes := ExpandGroupNodes(db, *groupID)
-	if len(nodes) == 0 {
-		return Egress{NodeKind: "direct"}
+	limit := max(GetInt("network_max_attempts", 3), 1)
+	seen := map[string]bool{}
+	var routes []Egress
+	for _, n := range ExpandGroupNodes(db, *groupID) {
+		e := EgressFromNode(db, &n, secretKey)
+		key := egressKey(e)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		routes = append(routes, e)
+		if len(routes) == limit {
+			break
+		}
 	}
-	n := nodes[0]
-	return EgressFromNode(db, &n, secretKey)
+	if len(routes) == 0 {
+		return []Egress{{NodeKind: "direct"}}
+	}
+	return routes
+}
+
+func egressKey(e Egress) string {
+	proxy, local := "", ""
+	if e.ProxyURL != nil {
+		proxy = *e.ProxyURL
+	}
+	if e.LocalAddress != nil {
+		local = *e.LocalAddress
+	}
+	return strings.Join([]string{e.NodeKind, proxy, local, e.AgentURL}, "\x00")
 }
 
 // EgressFromNode builds an Egress from a node row.

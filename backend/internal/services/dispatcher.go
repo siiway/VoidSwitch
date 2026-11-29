@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -414,6 +415,58 @@ func (d *Dispatcher) Do() (*DispatchResult, error) {
 	return nil, fmt.Errorf("all upstreams failed: %v", lastErr)
 }
 
+// localSendError marks a failure to even build the call; it says nothing about
+// the egress route, so it is neither retried on another route nor held against
+// the node.
+type localSendError struct{ error }
+
+// sendUpstream makes one network call over one egress route and reports the
+// node's health. It returns an error only when no response headers arrived;
+// HTTP status handling stays with the caller.
+func (d *Dispatcher) sendUpstream(egress Egress, url string, headers map[string]string, raw []byte, rec *AttemptRecord, na *NetworkAttempt) (*http.Response, error) {
+	if egress.NodeKind == "agent" {
+		h := make(map[string]string, len(headers)+1)
+		for k, v := range headers {
+			h[k] = v
+		}
+		if d.req.Stream {
+			h["Accept"] = "text/event-stream"
+		}
+		start := time.Now()
+		resp, err := SendThroughAgent(d.req.Ctx, egress, http.MethodPost, url, h, raw, 300*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		d.recordNodeHealth(egress.NodeID, true, float64(time.Since(start).Milliseconds()))
+		return resp, nil
+	}
+	route := NewRoute(egress.ProxyURL, egress.LocalAddress)
+	client, err := d.req.Pool.Get(route, 15*time.Second, 300*time.Second)
+	if err != nil {
+		na.PoolTimeout = true
+		return nil, localSendError{err}
+	}
+	httpReq, err := http.NewRequestWithContext(d.req.Ctx, http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		return nil, localSendError{err}
+	}
+	for k, v := range headers {
+		httpReq.Header.Set(k, v)
+	}
+	if d.req.Stream {
+		httpReq.Header.Set("Accept", "text/event-stream")
+	}
+	start := time.Now()
+	tracker := &connectTrace{start: start}
+	resp, err := client.Do(httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), tracker.trace())))
+	rec.ConnectMs = tracker.elapsed()
+	if err != nil {
+		return nil, err
+	}
+	d.recordNodeHealth(egress.NodeID, true, float64(time.Since(start).Milliseconds()))
+	return resp, nil
+}
+
 func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	n := len(d.attempts) + 1
 	rec := &AttemptRecord{
@@ -435,8 +488,8 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	recordDuration := func() {
 		dur := float64(time.Since(start).Milliseconds())
 		rec.DurationMs = &dur
-		if len(rec.NetworkAttempts) > 0 {
-			rec.NetworkAttempts[0].DurationMs = &dur
+		if last := len(rec.NetworkAttempts) - 1; last >= 0 {
+			rec.NetworkAttempts[last].DurationMs = &dur
 		}
 	}
 
@@ -485,78 +538,55 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 		}
 	}
 
-	egress := ResolveEgress(d.req.DB, cand.Provider, d.req.Cfg.Server.SecretKey)
-	d.egressNodeID = egress.NodeID
-	rec.ProxyURL = egress.ProxyURL
-	rec.LocalAddress = egress.LocalAddress
-	rec.RouteType = strPtr(routeTypeOf(egress))
-	// ConnectMs measures getting a usable upstream connection (DNS + TCP + TLS),
-	// which is what the log's "latency" column means now that "duration" already
-	// covers the whole request. It is recorded even when the dial fails, so a
-	// timeout shows how long it waited instead of a blank cell.
-	var connectTracker *connectTrace
-	rec.NetworkAttempts = []NetworkAttempt{{
-		Attempt:   1,
-		NodeID:    intPtrOrNil(egress.NodeID),
-		RouteType: strPtr(routeTypeOf(egress)),
-	}}
-
+	routes := ResolveEgressRoutes(d.req.DB, cand.Provider, d.req.Cfg.Server.SecretKey)
 	var resp *http.Response
-	if egress.NodeKind == "agent" {
-		h := headers
-		if d.req.Stream {
-			h["Accept"] = "text/event-stream"
+	for i, egress := range routes {
+		d.egressNodeID = egress.NodeID
+		rec.ProxyURL = egress.ProxyURL
+		rec.LocalAddress = egress.LocalAddress
+		rec.RouteType = strPtr(routeTypeOf(egress))
+		rec.ConnectMs = nil
+		rec.NetworkAttempts = append(rec.NetworkAttempts, NetworkAttempt{
+			Attempt:   i + 1,
+			NodeID:    intPtrOrNil(egress.NodeID),
+			RouteType: strPtr(routeTypeOf(egress)),
+		})
+		na := &rec.NetworkAttempts[len(rec.NetworkAttempts)-1]
+		netStart := time.Now()
+
+		var sendErr error
+		resp, sendErr = d.sendUpstream(egress, url, headers, raw, rec, na)
+		if sendErr == nil {
+			break
 		}
-		resp, err = SendThroughAgent(d.req.Ctx, egress, http.MethodPost, url, h, raw, 300*time.Second)
-		if err != nil {
+		msg := redactEgressText(sendErr.Error(), egress)
+		rec.Error = strPtr(msg)
+		na.Error = strPtr(msg)
+		dur := float64(time.Since(netStart).Milliseconds())
+		na.DurationMs = &dur
+		if errors.As(sendErr, new(localSendError)) {
+			rec.NetworkError = false
 			recordDuration()
-			rec.NetworkError = true
-			msg := redactEgressText(err.Error(), egress)
-			rec.Error = strPtr(msg)
-			rec.NetworkAttempts[0].Error = strPtr(msg)
-			d.recordNodeHealth(egress.NodeID, false, 0)
 			return nil, fmt.Errorf("%s", msg)
 		}
-	} else {
-		route := NewRoute(egress.ProxyURL, egress.LocalAddress)
-		client, cerr := d.req.Pool.Get(route, 15*time.Second, 300*time.Second)
-		if cerr != nil {
+		rec.NetworkError = true
+		// The node carried the request and the upstream was merely slow: retrying
+		// would replay a request the upstream may still be processing.
+		if strings.Contains(sendErr.Error(), "timeout awaiting response headers") {
 			recordDuration()
-			msg := redactEgressText(cerr.Error(), egress)
-			rec.Error = strPtr(msg)
-			rec.NetworkAttempts[0].Error = strPtr(msg)
-			rec.NetworkAttempts[0].PoolTimeout = true
 			return nil, fmt.Errorf("%s", msg)
 		}
-		httpReq, berr := http.NewRequestWithContext(d.req.Ctx, http.MethodPost, url, bytes.NewReader(raw))
-		if berr != nil {
+		d.recordNodeHealth(egress.NodeID, false, 0)
+		// A cancelled caller, or the last route, ends the attempt; any other
+		// network failure before response headers moves on to the next route.
+		if d.req.Ctx.Err() != nil || i == len(routes)-1 {
 			recordDuration()
-			rec.Error = strPtr(berr.Error())
-			rec.NetworkAttempts[0].Error = strPtr(berr.Error())
-			return nil, berr
-		}
-		for k, v := range headers {
-			httpReq.Header.Set(k, v)
-		}
-		if d.req.Stream {
-			httpReq.Header.Set("Accept", "text/event-stream")
-		}
-		startNet := time.Now()
-		connectTracker = &connectTrace{start: startNet}
-		resp, err = client.Do(httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), connectTracker.trace())))
-		rec.ConnectMs = connectTracker.elapsed()
-		if err != nil {
-			recordDuration()
-			rec.NetworkError = true
-			msg := redactEgressText(err.Error(), egress)
-			rec.Error = strPtr(msg)
-			rec.NetworkAttempts[0].Error = strPtr(msg)
-			d.recordNodeHealth(egress.NodeID, false, 0)
 			return nil, fmt.Errorf("%s", msg)
 		}
-		d.recordNodeHealth(egress.NodeID, true, float64(time.Since(startNet).Milliseconds()))
 	}
-	rec.NetworkAttempts[0].StatusCode = intPtr(resp.StatusCode)
+	rec.Error = nil
+	rec.NetworkError = false
+	rec.NetworkAttempts[len(rec.NetworkAttempts)-1].StatusCode = intPtr(resp.StatusCode)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
