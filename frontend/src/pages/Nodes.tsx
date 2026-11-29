@@ -29,12 +29,14 @@ import {
   AddRegular,
   ChevronDownRegular,
   ChevronRightRegular,
+  CheckmarkCircleRegular,
   CloudOffRegular,
   CloudRegular,
   DeleteRegular,
   EditRegular,
   PinRegular,
   PinOffRegular,
+  ProhibitedRegular,
   PulseRegular,
 } from "@fluentui/react-icons";
 import { Fragment, useMemo, useState } from "react";
@@ -668,15 +670,14 @@ export function Nodes() {
                     <Button
                       size="small"
                       appearance="subtle"
+                      icon={n.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />}
                       onClick={() => toggle(n)}
                       aria-label={
                         n.enabled
                           ? t("common.disable" as TK)
                           : t("common.enable" as TK)
                       }
-                    >
-                      {n.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
-                    </Button>
+                    />
                   </Tooltip>
                   <Tooltip content={t("common.delete" as TK)} relationship="label">
                     <Button

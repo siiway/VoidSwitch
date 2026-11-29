@@ -97,6 +97,9 @@ const zh: Translations = {
     expandSidebar: "展开侧栏",
   },
   nodes: {
+    healthScore: "排序分数",
+    healthTrend: "探测趋势",
+    healthWindow: "健康窗口",
     direct: "直连",
     title: "节点与节点组",
     subtitle: "出站节点与承载请求路由的节点组",

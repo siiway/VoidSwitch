@@ -2530,6 +2530,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                   appearance="subtle"
                   icon={<AddRegular />}
                   onClick={openNewGroup}
+                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                 >
                   {t("models.createGroup" as TK)}
                 </Button>

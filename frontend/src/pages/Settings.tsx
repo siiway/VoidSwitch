@@ -163,6 +163,14 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
 const PROXY_SWITCHING_ONLY = new Set([
   "max_proxy_failures",
   "proxy_probe_interval_seconds",
+  "network_max_attempts",
+  "node_default_probe_url",
+  "node_probe_interval_seconds",
+  "node_rank_alpha",
+  "node_rank_beta",
+  "node_rank_gamma",
+  "node_rank_ewma_half_life_seconds",
+  "node_health_history_retention_days",
 ]);
 
 // The single static upstream proxy URL only applies when switching is OFF; with

@@ -95,6 +95,9 @@ const en = {
     expandSidebar: "Expand sidebar",
   },
   nodes: {
+    healthScore: "Rank score",
+    healthTrend: "Probe trend",
+    healthWindow: "Health window",
     direct: "Direct",
     title: "Nodes & Groups",
     subtitle: "Outbound nodes and the node groups that route requests",
