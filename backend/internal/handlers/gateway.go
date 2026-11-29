@@ -51,8 +51,9 @@ func (a *App) gatewayAuth(c *gin.Context) (*database.VoidToken, *database.User, 
 // passthroughModelRef is one visible passthrough id plus the model card that
 // carries its metadata and access control (nil when no card exists).
 type passthroughModelRef struct {
-	id  string
-	row *database.ExposedModel
+	id           string
+	row          *database.ExposedModel
+	providerName string
 }
 
 // visiblePassthroughModels lists the passthrough models a caller may actually
@@ -135,7 +136,7 @@ func (a *App) visiblePassthroughModels(token *database.VoidToken, uv *core.UserV
 			if !passthroughAllowedForGroups(groups, uv.GroupIDs, isStaff) {
 				continue
 			}
-			out = append(out, passthroughModelRef{id: id, row: row})
+			out = append(out, passthroughModelRef{id: id, row: row, providerName: providers[pi].Name})
 		}
 	}
 	return out
@@ -265,6 +266,7 @@ func (a *App) advertisedModels(token *database.VoidToken, uv *core.UserView) ([]
 		return nil, err
 	}
 	mdIndex := a.modelsDevIndex()
+	cats := a.categoryLookup()
 
 	data := make([]gin.H, 0, len(models))
 	seen := make(map[string]bool, len(models))
@@ -298,16 +300,30 @@ func (a *App) advertisedModels(token *database.VoidToken, uv *core.UserView) ([]
 		// created is 0 for every entry, matching the Python contract: the field
 		// exists for OpenAI-client compatibility, not as model metadata, and a
 		// per-model timestamp made clients treat the list as changing.
-		push(gatewayModelItem(m.ModelID, 0, m, nil, mdIndex))
+		push(labelledModelItem(gatewayModelItem(m.ModelID, 0, m, nil, mdIndex), m, cats, ""))
 	}
 
 	// Passthrough models are callable as "<provider-slug>/<exposed-id>" but have
 	// no route of their own, so they are enumerated from the providers and gated
 	// exactly like a regular model.
 	for _, pt := range a.visiblePassthroughModels(token, uv) {
-		push(gatewayModelItem(pt.id, 0, nil, pt.row, mdIndex))
+		push(labelledModelItem(gatewayModelItem(pt.id, 0, nil, pt.row, mdIndex), pt.row, cats, pt.providerName))
 	}
 	return data, nil
+}
+
+// labelledModelItem adds the grouping labels a picker shows next to the model:
+// its category, and for a passthrough id the provider that serves it.
+func labelledModelItem(item gin.H, meta *database.ExposedModel, cats map[int]database.ModelCategory, providerName string) gin.H {
+	if meta != nil && meta.CategoryID != nil {
+		if c, ok := cats[*meta.CategoryID]; ok {
+			item["category_name"] = c.Name
+		}
+	}
+	if providerName != "" {
+		item["provider_name"] = providerName
+	}
+	return item
 }
 
 // anyUpstreamServable reports whether at least one of a model's enabled route

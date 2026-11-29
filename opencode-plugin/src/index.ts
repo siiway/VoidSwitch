@@ -30,7 +30,15 @@
  */
 
 import { Model, Plugin, Provider } from "@opencode/plugin";
-import { VoidSwitchRpc, type McpStatusInfo, type SyncResult } from "./rpc";
+import {
+  DEFAULT_DISPLAY,
+  formatModelLabel,
+  VIEW_MODES,
+  VoidSwitchRpc,
+  type DisplaySettings,
+  type McpStatusInfo,
+  type SyncResult,
+} from "./rpc";
 import {
   appendFileSync,
   chmodSync,
@@ -134,6 +142,10 @@ const INTEGRATION_ID = PROVIDER_ID as unknown as NonNullable<
 type ModelInfo = {
   id: string;
   display_name?: string;
+  /** The model's category (regular models). */
+  category_name?: string;
+  /** The serving provider (provider/passthrough models). */
+  provider_name?: string;
   description?: string;
   opencode?: Record<string, any>;
   opencode_v2?: Record<string, any>;
@@ -273,7 +285,11 @@ function releaseDateMs(value: unknown): number {
  * picker variants, and finally deep-merge the admin's custom OpenCode config so
  * it wins over the computed defaults.
  */
-function buildModel(info: ModelInfo, gatewayV1: string): Model.Info {
+function buildModel(
+  info: ModelInfo,
+  gatewayV1: string,
+  display: DisplaySettings,
+): Model.Info {
   const id = info.id;
   const claude = isClaude(id);
   const reasoning = isReasoningModel(id);
@@ -348,7 +364,10 @@ function buildModel(info: ModelInfo, gatewayV1: string): Model.Info {
   // block is authoritative; a V1-only gateway is projected onto the V2 shape
   // first, because V1's dict `variants`/`options` are rejected by OpenCode 2.
   const override = modelOverride(info);
-  return Object.keys(override).length > 0 ? deepMerge(model, override) : model;
+  const built: any =
+    Object.keys(override).length > 0 ? deepMerge(model, override) : model;
+  built.name = formatModelLabel({ ...info, name: built.name }, display);
+  return built;
 }
 
 // --------------------------------------------------------------------------- //
@@ -572,7 +591,7 @@ function modelOverride(info: ModelInfo): Record<string, any> {
  * Write the live catalog into `providers.voidswitch.models` so an offline start
  * still shows the last-known model list.
  */
-function persistModels(infos: ModelInfo[]): void {
+function persistModels(infos: ModelInfo[], display: DisplaySettings): void {
   try {
     const path = opencodeConfigPath();
     if (!existsSync(path)) return;
@@ -619,6 +638,16 @@ function persistModels(infos: ModelInfo[]): void {
       const override = modelOverride(info);
       const merged = deepMerge(prev, override);
       if (!merged.name && info.display_name) merged.name = info.display_name;
+      const baseName =
+        override.name || info.display_name || prettyName(info.id);
+      if (!isDefaultDisplay(display)) {
+        merged.name = formatModelLabel({ ...info, name: baseName }, display);
+      } else if (
+        typeof merged.name === "string" &&
+        generatedLabels({ ...info, name: baseName }).has(merged.name)
+      ) {
+        merged.name = baseName;
+      }
       models[info.id] = merged;
     }
     block.models = models;
@@ -779,6 +808,78 @@ function configMcpServer(): Record<string, any> | undefined {
 }
 
 // --------------------------------------------------------------------------- //
+// Picker display settings sidecar (view mode + category switches)
+// --------------------------------------------------------------------------- //
+
+function displayStatePath(): string {
+  return join(
+    process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"),
+    "opencode",
+    "voidswitch-display.json",
+  );
+}
+
+const isDefaultDisplay = (d: DisplaySettings): boolean =>
+  d.viewMode === DEFAULT_DISPLAY.viewMode &&
+  d.showCategory === DEFAULT_DISPLAY.showCategory &&
+  d.showProviderCategory === DEFAULT_DISPLAY.showProviderCategory;
+
+/** Every label a non-default display setting can produce for one model. */
+function generatedLabels(model: {
+  id: string;
+  name: string;
+  category_name?: string;
+  provider_name?: string;
+}): Set<string> {
+  const labels = new Set<string>();
+  for (const viewMode of VIEW_MODES)
+    for (const showCategory of [false, true])
+      for (const showProviderCategory of [false, true])
+        labels.add(
+          formatModelLabel(model, {
+            viewMode,
+            showCategory,
+            showProviderCategory,
+          }),
+        );
+  return labels;
+}
+
+/** Read the sidecar; any missing or malformed field falls back to its default. */
+function readDisplaySettings(): DisplaySettings {
+  try {
+    const raw = JSON.parse(readFileSync(displayStatePath(), "utf8"));
+    return {
+      viewMode: VIEW_MODES.includes(raw?.viewMode)
+        ? raw.viewMode
+        : DEFAULT_DISPLAY.viewMode,
+      showCategory:
+        typeof raw?.showCategory === "boolean"
+          ? raw.showCategory
+          : DEFAULT_DISPLAY.showCategory,
+      showProviderCategory:
+        typeof raw?.showProviderCategory === "boolean"
+          ? raw.showProviderCategory
+          : DEFAULT_DISPLAY.showProviderCategory,
+    };
+  } catch {
+    return { ...DEFAULT_DISPLAY };
+  }
+}
+
+/** Persist the sidecar; a failure is returned instead of thrown. */
+function writeDisplaySettings(d: DisplaySettings): string | undefined {
+  try {
+    const path = displayStatePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(d, null, 2) + "\n");
+    return undefined;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+// --------------------------------------------------------------------------- //
 // Auth resolution (integration key method → credential)
 // --------------------------------------------------------------------------- //
 
@@ -887,6 +988,14 @@ export default Plugin.define({
             id: m?.id,
             display_name:
               typeof m?.display_name === "string" ? m.display_name : undefined,
+            category_name:
+              typeof m?.category_name === "string" && m.category_name
+                ? m.category_name
+                : undefined,
+            provider_name:
+              typeof m?.provider_name === "string" && m.provider_name
+                ? m.provider_name
+                : undefined,
             description:
               typeof m?.description === "string" ? m.description : undefined,
             opencode: isPlainObject(m?.opencode) ? m.opencode : undefined,
@@ -1354,9 +1463,13 @@ export default Plugin.define({
       });
     }
 
+    let display = readDisplaySettings();
+    let catalog: ModelInfo[] = [];
+
     /** Refresh the registered model inventory without re-running setup. */
     async function registerModels(infos: ModelInfo[]): Promise<void> {
-      const models = infos.map((info) => buildModel(info, gatewayV1));
+      catalog = infos;
+      const models = infos.map((info) => buildModel(info, gatewayV1, display));
       await ctx.provider.transform((editor) => {
         if (editor.get(PROVIDER_ID)) {
           editor.models.set(PROVIDER_ID, models);
@@ -1385,7 +1498,7 @@ export default Plugin.define({
             "but the catalog refresh failed — the picker falls back to the built-in list. " +
             'Run "opencode auth login", pick VoidSwitch and paste a fresh vs-… token.',
         };
-      persistModels(infos);
+      persistModels(infos, display);
       const notes = [
         note,
         `${infos.length} models written to config.`,
@@ -1414,7 +1527,7 @@ export default Plugin.define({
       gatewayV1 = `${gateway}/v1`;
       await registerProvider();
       const infos = await fetchModels(await currentToken());
-      persistModels(infos);
+      persistModels(infos, display);
       await registerModels(infos);
       const mcpNote = await followGatewayForMcp();
       const notes = (...extra: string[]) =>
@@ -1436,6 +1549,26 @@ export default Plugin.define({
       };
     }
 
+    /** Apply a partial change to the picker labelling and re-register the models. */
+    async function setDisplay(
+      patch: Partial<DisplaySettings>,
+    ): Promise<DisplaySettings> {
+      const next: DisplaySettings = { ...display };
+      if (patch.viewMode && VIEW_MODES.includes(patch.viewMode))
+        next.viewMode = patch.viewMode;
+      if (typeof patch.showCategory === "boolean")
+        next.showCategory = patch.showCategory;
+      if (typeof patch.showProviderCategory === "boolean")
+        next.showProviderCategory = patch.showProviderCategory;
+      display = next;
+      writeDisplaySettings(display);
+      if (catalog.length > 0) {
+        persistModels(catalog, display);
+        await registerModels(catalog);
+      }
+      return display;
+    }
+
     /** Expose the palette-command surface to the TUI part. */
     async function registerRpc(): Promise<void> {
       // Older OpenCode 2.x builds have no RPC domain; degrade to server-only
@@ -1451,6 +1584,9 @@ export default Plugin.define({
       }
       await ctx.rpc.register(VoidSwitchRpc, {
         syncModels: async () => syncNow(),
+        displayGet: async () => display,
+        displaySet: async (input) =>
+          setDisplay((input ?? {}) as Partial<DisplaySettings>),
         gateway: async () => ({ url: gateway, source: gatewaySource }),
         setGateway: async (input) =>
           setGateway(
@@ -1486,7 +1622,7 @@ export default Plugin.define({
             if (stopped) break;
             if (event.data.integrationID !== PROVIDER_ID) continue;
             const infos = await fetchModels(await currentToken());
-            persistModels(infos);
+            persistModels(infos, display);
             await registerModels(infos);
           }
         } catch {

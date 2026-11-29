@@ -163,6 +163,27 @@ This is distinct from **Sync from providers**: the latter (a button on the **Mod
 catalog, registering catalog rows for models newly served by providers, and is a **staff-only** action. The palette
 refresh does not touch the shared catalog.
 
+## Model list display
+
+**Ctrl+P → VoidSwitch: model list view settings** controls how each model is labelled in the picker (stored on this
+machine; the gateway is unaffected):
+
+- **View mode**: `Model name` (default), `Model ID`, or `Model name and ID`.
+- **Show category**: prefix a regular model with its category tag.
+- **Show provider category**: prefix a provider model (`provider/model`) with its provider tag.
+
+Example (category DeepSeek, display name DeepSeek V4.1 Flash, id `deepseek-v4.1-flash`):
+
+| Mode | Shown as |
+| --- | --- |
+| Model name, category on | `[DeepSeek] DeepSeek V4.1 Flash` |
+| Model name and ID, category on | `[DeepSeek] DeepSeek V4.1 Flash (deepseek-v4.1-flash)` |
+| Model ID | `deepseek-v4.1-flash` |
+
+Provider models work the same way: `[OC Zen] big-pickle (oc-zen/big-pickle)`, or just `oc-zen/big-pickle` in ID mode.
+In `Model ID` mode the two category switches are hidden and nothing extra is shown. A model without a category shows
+no tag.
+
 ## Configuring the management MCP server
 
 The plugin can also wire the gateway's **management MCP** (`/api/v1/mcp`) into OpenCode, so the agent can call

@@ -34,6 +34,63 @@ export interface McpStatusInfo {
   prefix: string;
 }
 
+/** How the model picker labels a model: its name, its id, or both. */
+export type ViewMode = "name" | "id" | "both";
+
+export const VIEW_MODES: readonly ViewMode[] = ["name", "id", "both"];
+
+/**
+ * Picker labelling. The two category switches only apply while the name is
+ * shown; an id-only label carries nothing else.
+ */
+export interface DisplaySettings {
+  viewMode: ViewMode;
+  /** Prefix a regular model with its category: `[DeepSeek] …`. */
+  showCategory: boolean;
+  /** Prefix a provider (passthrough) model with its provider: `[OC Zen] …`. */
+  showProviderCategory: boolean;
+}
+
+export const DEFAULT_DISPLAY: DisplaySettings = {
+  viewMode: "name",
+  showCategory: false,
+  showProviderCategory: false,
+};
+
+/** The label for one model; `name` is the already-resolved display name. */
+export const formatModelLabel = (
+  model: {
+    id: string;
+    name: string;
+    category_name?: string;
+    provider_name?: string;
+  },
+  settings: DisplaySettings,
+): string => {
+  if (settings.viewMode === "id") return model.id;
+  const tag = model.provider_name
+    ? settings.showProviderCategory
+      ? model.provider_name
+      : ""
+    : settings.showCategory
+      ? (model.category_name ?? "")
+      : "";
+  const head = tag ? `[${tag}] ` : "";
+  if (settings.viewMode === "name" || model.name === model.id)
+    return `${head}${model.name}`;
+  return `${head}${model.name} (${model.id})`;
+};
+
+const DISPLAY_SCHEMA = {
+  type: "object",
+  properties: {
+    viewMode: { type: "string", enum: ["name", "id", "both"] },
+    showCategory: { type: "boolean" },
+    showProviderCategory: { type: "boolean" },
+  },
+  additionalProperties: false,
+} as const;
+
 export const VoidSwitchRpc = Rpc.define({
   id: "voidswitch",
   methods: {
@@ -45,6 +102,22 @@ export const VoidSwitchRpc = Rpc.define({
         properties: { ok: { type: "boolean" }, note: { type: "string" } },
         required: ["ok", "note"],
         additionalProperties: false,
+      },
+    },
+    /** The picker labelling settings currently in effect. */
+    displayGet: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        ...DISPLAY_SCHEMA,
+        required: ["viewMode", "showCategory", "showProviderCategory"],
+      },
+    },
+    /** Change picker labelling (only the given fields) and re-register the models. */
+    displaySet: {
+      input: DISPLAY_SCHEMA,
+      output: {
+        ...DISPLAY_SCHEMA,
+        required: ["viewMode", "showCategory", "showProviderCategory"],
       },
     },
     /** The gateway currently in use and where it came from. */

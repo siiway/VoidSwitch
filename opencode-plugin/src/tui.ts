@@ -8,9 +8,12 @@ import {
   callRpc,
   describeRpcError,
   DIALOG_RETRY_DELAYS_MS,
+  DisplaySettings,
   GatewayInfo,
   McpStatusInfo,
   SyncResult,
+  ViewMode,
+  VIEW_MODES,
   VoidSwitchRpc,
 } from "./rpc";
 
@@ -27,6 +30,15 @@ const MCP_STATE_LABEL: Record<string, string> = {
   failed: "failed",
   needs_auth: "needs sign-in",
 };
+
+/** The three picker labelling modes, in palette wording. */
+const VIEW_MODE_LABEL: Record<ViewMode, string> = {
+  name: "Model name",
+  id: "Model ID",
+  both: "Model name and ID",
+};
+
+type DisplayChoice = "viewMode" | "showCategory" | "showProviderCategory";
 
 export default Plugin.define({
   id: "voidswitch-tui",
@@ -191,6 +203,89 @@ export default Plugin.define({
       await runMcp(selected);
     };
 
+    /** Apply a labelling change; returns the settings now in effect. */
+    const changeDisplay = async (
+      patch: Partial<DisplaySettings>,
+    ): Promise<DisplaySettings | undefined> => {
+      try {
+        return (await callRpc(() => rpc.displaySet(patch))) as DisplaySettings;
+      } catch (e) {
+        toast(
+          `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
+          "error",
+        );
+        return undefined;
+      }
+    };
+
+    const pickViewMode = async (
+      current: ViewMode,
+    ): Promise<DisplaySettings | undefined> => {
+      const mode = await context.ui.dialog.select<ViewMode>({
+        title: "Model list view mode",
+        options: VIEW_MODES.map((value) => ({
+          title: VIEW_MODE_LABEL[value],
+          value,
+          description: value === current ? "current" : undefined,
+        })),
+      });
+      return mode === undefined ? undefined : changeDisplay({ viewMode: mode });
+    };
+
+    /** The menu reopens after every change until it is dismissed. */
+    const configureDisplay = async (): Promise<void> => {
+      let settings: DisplaySettings;
+      try {
+        settings = (await callRpc(
+          () => rpc.displayGet({}),
+          DIALOG_RETRY_DELAYS_MS,
+        )) as DisplaySettings;
+      } catch (e) {
+        toast(
+          `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
+          "error",
+        );
+        return;
+      }
+      for (;;) {
+        const options: Array<{
+          title: string;
+          value: DisplayChoice;
+          description: string;
+        }> = [
+          {
+            title: "View mode",
+            value: "viewMode",
+            description: VIEW_MODE_LABEL[settings.viewMode],
+          },
+        ];
+        if (settings.viewMode !== "id")
+          options.push(
+            {
+              title: "Show category",
+              value: "showCategory",
+              description: settings.showCategory ? "on" : "off",
+            },
+            {
+              title: "Show provider category",
+              value: "showProviderCategory",
+              description: settings.showProviderCategory ? "on" : "off",
+            },
+          );
+        const choice = await context.ui.dialog.select<DisplayChoice>({
+          title: "VoidSwitch model list view",
+          options,
+        });
+        if (choice === undefined) return;
+        const next =
+          choice === "viewMode"
+            ? await pickViewMode(settings.viewMode)
+            : await changeDisplay({ [choice]: !settings[choice] });
+        if (next === undefined && choice !== "viewMode") return;
+        if (next) settings = next;
+      }
+    };
+
     /** Palette entries for the server: one menu, or setup / uninstall apart. */
     const mcpCommands: Array<{
       id: string;
@@ -292,6 +387,41 @@ export default Plugin.define({
                 "error",
               );
             }
+          },
+        },
+        {
+          id: "voidswitch.modelListView",
+          title: "VoidSwitch: model list view settings",
+          group: "VoidSwitch",
+          palette: true,
+          async run() {
+            if (hasMenu) {
+              await configureDisplay();
+              return;
+            }
+            let current: DisplaySettings;
+            try {
+              current = (await callRpc(
+                () => rpc.displayGet({}),
+                DIALOG_RETRY_DELAYS_MS,
+              )) as DisplaySettings;
+            } catch (e) {
+              toast(
+                `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
+                "error",
+              );
+              return;
+            }
+            const next =
+              VIEW_MODES[
+                (VIEW_MODES.indexOf(current.viewMode) + 1) % VIEW_MODES.length
+              ];
+            const applied = await changeDisplay({ viewMode: next });
+            if (applied)
+              toast(
+                `View mode: ${VIEW_MODE_LABEL[applied.viewMode]}`,
+                "success",
+              );
           },
         },
         ...mcpCommands,

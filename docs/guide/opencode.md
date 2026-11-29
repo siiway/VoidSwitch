@@ -157,6 +157,25 @@ V2 的本地插件路径必须是一个**目录**，指向单个文件会被跳�
 这与**从供应商同步**是两件事：后者（**模型**页面上的按钮）会重塑*共享*目录，为供应商
 新服务的模型注册目录行，属于**仅限管理人员**的操作。面板的模型刷新不会改动共享目录。
 
+## 模型列表显示
+
+**Ctrl+P → VoidSwitch: model list view settings** 控制模型选择器里每个模型怎么显示（保存在本机，不影响网关）：
+
+- **View mode**：`Model name`（默认）、`Model ID` 或 `Model name and ID`。
+- **Show category**：在普通模型前加分类标签。
+- **Show provider category**：在提供商模型（`provider/model` 形式）前加提供商标签。
+
+示例（分类 DeepSeek、显示名 DeepSeek V4.1 Flash、ID `deepseek-v4.1-flash`）：
+
+| 模式 | 显示 |
+| --- | --- |
+| Model name，开启分类 | `[DeepSeek] DeepSeek V4.1 Flash` |
+| Model name and ID，开启分类 | `[DeepSeek] DeepSeek V4.1 Flash (deepseek-v4.1-flash)` |
+| Model ID | `deepseek-v4.1-flash` |
+
+提供商模型同理：`[OC Zen] big-pickle (oc-zen/big-pickle)`；只显示 ID 时就是 `oc-zen/big-pickle`。
+选择 `Model ID` 时两个分类开关会被隐藏，不显示任何额外信息。没有分类的模型不显示标签。
+
 ## 配置管理面 MCP 服务器
 
 插件还能把网关的**管理面 MCP**（`/api/v1/mcp`）接进 OpenCode，让 Agent 直接调用平台 API
