@@ -88,6 +88,13 @@ The **System group** is the one special group among node groups and carries syst
 
 Only owner / co-owner may edit its nodes. An empty System group → direct (so login / OAuth always works).
 
+### A provider's OAuth requests
+
+For providers with a subscription OAuth sign-in (Claude Code, Codex, Grok Build), the **login, the device flow and
+token refresh** leave through the node group set on the provider (the default group when none is set), exactly like
+its normal requests, and fall back along the same order. When the auth endpoint answers `403` for the server's region
+(OpenAI's `unsupported_country_region_territory`, for instance), the next node is tried automatically.
+
 ### Default node group
 
 Providers with no explicit group use the **default node group**.

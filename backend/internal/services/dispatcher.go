@@ -984,10 +984,13 @@ func (s *sseReader) Next() (data, event string, ok bool) {
 // max_proxy_failures take the node out of rotation until the resurrector or an
 // operator's probe revives it.
 func (d *Dispatcher) recordNodeHealth(nodeID int, success bool, latencyMs float64) {
-	if nodeID == 0 || (!success && d.req.Ctx.Err() != nil) {
+	recordNodeHealthDB(d.req.Ctx, d.req.DB, nodeID, success, latencyMs)
+}
+
+func recordNodeHealthDB(ctx context.Context, db *gorm.DB, nodeID int, success bool, latencyMs float64) {
+	if nodeID == 0 || (!success && ctx.Err() != nil) {
 		return
 	}
-	db := d.req.DB
 	now := time.Now().UTC()
 
 	nodes := db.Model(&database.Node{}).Where("id = ?", nodeID)

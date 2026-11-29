@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -373,6 +374,13 @@ func (a *App) keysRefreshBalance(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"checked": len(keys)})
 }
 
+// oauthContext attributes an OAuth call to the provider, key and caller, and
+// sends it out through the provider's node group like its own traffic.
+func (a *App) oauthContext(c *gin.Context, p *database.Provider, keyID int) context.Context {
+	ctx := services.WithInternalScope(c.Request.Context(), p.ID, p.Name, keyID, core.GetUser(c).User.Sub)
+	return services.WithProviderEgress(ctx, a.GDB, p, a.Cfg.Server.SecretKey)
+}
+
 func (a *App) keysRefreshToken(c *gin.Context) {
 	pid, _ := strconv.Atoi(c.Param("id"))
 	kid, _ := strconv.Atoi(c.Param("kid"))
@@ -383,7 +391,7 @@ func (a *App) keysRefreshToken(c *gin.Context) {
 	}
 	var p database.Provider
 	_ = a.GDB.First(&p, pid).Error
-	ctx := services.WithInternalScope(c.Request.Context(), p.ID, p.Name, k.ID, core.GetUser(c).User.Sub)
+	ctx := a.oauthContext(c, &p, k.ID)
 	var rerr error
 	switch p.Type {
 	case "codex":
@@ -468,7 +476,7 @@ func (a *App) keysOAuthComplete(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
-	ctx := services.WithInternalScope(c.Request.Context(), p.ID, p.Name, 0, uv.User.Sub)
+	ctx := a.oauthContext(c, p, 0)
 	var bundle map[string]any
 	var err error
 	switch oauthModuleType(p.Type) {
@@ -530,7 +538,7 @@ func (a *App) keysOAuthDeviceStart(c *gin.Context) {
 		a.fail(c, http.StatusBadRequest, "Device flow is only supported for the codex provider.")
 		return
 	}
-	res, err := services.CodexDeviceStart(services.WithInternalScope(c.Request.Context(), p.ID, p.Name, 0, core.GetUser(c).User.Sub))
+	res, err := services.CodexDeviceStart(a.oauthContext(c, p, 0))
 	if err != nil {
 		a.fail(c, http.StatusBadGateway, err.Error())
 		return
@@ -559,7 +567,7 @@ func (a *App) keysOAuthDeviceComplete(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
-	bundle, err := services.CodexDeviceComplete(services.WithInternalScope(c.Request.Context(), p.ID, p.Name, 0, uv.User.Sub), in.DeviceAuthID, in.UserCode)
+	bundle, err := services.CodexDeviceComplete(a.oauthContext(c, p, 0), in.DeviceAuthID, in.UserCode)
 	if err != nil {
 		a.fail(c, http.StatusBadGateway, err.Error())
 		return

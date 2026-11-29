@@ -78,6 +78,12 @@ direct
 
 只有 owner / co-owner 可以编辑其节点。System 组为空时 → 直连（保证登录/OAuth 始终可用）。
 
+### 供应商的 OAuth 请求
+
+带订阅 OAuth 登录的供应商（Claude Code、Codex、Grok Build），其**登录、设备码流程和令牌刷新**与该供应商的普通请求
+一样，走供应商设置里指定的节点组（未指定则用默认组），同样按排序依次回退。认证端点对服务器所在地区返回
+`403`（例如 OpenAI 的 `unsupported_country_region_territory`）时，会自动换下一个节点重试。
+
 ### 默认节点组
 
 没有显式指定节点组的供应商使用**默认节点组**。

@@ -107,7 +107,7 @@ func unescape(s string) string {
 // attribution from the context, and both bodies are projected so no credential
 // reaches the log.
 func postOAuth(ctx context.Context, model string, url string, headers map[string]string, form map[string]string, bodyJSON map[string]any) (map[string]any, int, []byte, error) {
-	var reader *strings.Reader
+	var payload string
 	ct := "application/x-www-form-urlencoded"
 	reqBody := map[string]any{}
 	if form != nil {
@@ -115,36 +115,31 @@ func postOAuth(ctx context.Context, model string, url string, headers map[string
 		for k, v := range form {
 			vals = append(vals, escape(k)+"="+escape(v))
 		}
-		reader = strings.NewReader(strings.Join(vals, "&"))
+		payload = strings.Join(vals, "&")
 		reqBody = redactedOAuthBody(map[string]any{
 			"grant_type": form["grant_type"], "client_id": form["client_id"], "scope": form["scope"],
 		})
 	} else {
 		b, _ := json.Marshal(bodyJSON)
-		reader = strings.NewReader(string(b))
+		payload = string(b)
 		ct = "application/json"
 		// The device-flow payloads are ids and codes; only the client id is safe.
 		reqBody["client_id"] = bodyJSON["client_id"]
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, reader)
-	if err != nil {
-		recordInternal(ctx, InternalCall{
-			Model: model, UpstreamStyle: "oauth", Method: http.MethodPost, URL: url,
-			ReqHeaders: redactRequestHeaders(headers), ReqBody: reqBody, Error: "cannot build the request: " + err.Error(),
-		})
-		return nil, 0, nil, err
-	}
-	req.Header.Set("Content-Type", ct)
+	reqHeaders := map[string]string{"Content-Type": ct}
 	for k, v := range headers {
-		req.Header.Set(k, v)
+		reqHeaders[k] = v
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
 	start := time.Now()
-	resp, err := client.Do(req)
+	resp, egress, err := oauthDo(ctx, http.MethodPost, url, reqHeaders, []byte(payload), 30*time.Second)
+	proxyURL := ""
+	if egress.ProxyURL != nil {
+		proxyURL = *egress.ProxyURL
+	}
 	if err != nil {
 		recordInternal(ctx, InternalCall{
-			Model: model, UpstreamStyle: "oauth", Method: http.MethodPost, URL: url,
-			ReqHeaders: redactRequestHeaders(headers), ReqBody: reqBody, Error: err.Error(),
+			Model: model, UpstreamStyle: "oauth", Method: http.MethodPost, URL: url, ProxyURL: proxyURL,
+			ReqHeaders: redactRequestHeaders(headers), ReqBody: reqBody, Error: redactEgressText(err.Error(), egress),
 			DurationMs: float64(time.Since(start).Milliseconds()), Start: start,
 		})
 		return nil, 0, nil, err
@@ -157,6 +152,7 @@ func postOAuth(ctx context.Context, model string, url string, headers map[string
 	}
 	recordInternal(ctx, InternalCall{
 		Model: model, UpstreamStyle: "oauth", Method: http.MethodPost, URL: url,
+		ProxyURL:   proxyURL,
 		ReqHeaders: redactRequestHeaders(headers), ReqBody: reqBody, StatusCode: resp.StatusCode,
 		RespHeaders: redactedHeaders(resp.Header),
 		RespBody:    redactedOAuthResponse(resp.StatusCode, out),

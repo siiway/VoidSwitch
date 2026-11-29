@@ -171,6 +171,7 @@ func XAIResolveAccessToken(ctx context.Context, db *gorm.DB, key *database.ApiKe
 		}
 		return a2, nil
 	}
+	ctx = withProviderEgressByID(ctx, db, key.ProviderID, secretKey)
 	data, status, _, perr := postOAuth(ctx, InternalModelOAuthRefresh, xaiTokenURL, xaiHeaders(), map[string]string{
 		"grant_type":    "refresh_token",
 		"refresh_token": rf,

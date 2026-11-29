@@ -209,12 +209,8 @@ func CompleteLogin(ctx context.Context, codeInput, state string, providerID int,
 		return nil, &LoginError{Message: "State mismatch — please restart the sign-in."}
 	}
 
-	routes, err := selectOAuthRoutes(db)
-	if err != nil {
-		return nil, &LoginUpstreamError{Message: "Failed to resolve outbound routes: " + err.Error()}
-	}
-
-	bundle, err := exchangeCode(ctx, code, pending.Verifier, state, routes)
+	ctx = withProviderEgressByID(ctx, db, providerID, "")
+	bundle, err := exchangeCode(ctx, code, pending.Verifier, state)
 	if err != nil {
 		if _, ok := err.(*LoginError); ok {
 			loginStates.discard(state)
@@ -226,7 +222,7 @@ func CompleteLogin(ctx context.Context, codeInput, state string, providerID int,
 	return bundle, nil
 }
 
-func exchangeCode(ctx context.Context, code, verifier, state string, routes []Route) (map[string]any, error) {
+func exchangeCode(ctx context.Context, code, verifier, state string) (map[string]any, error) {
 	data, err := postToken(ctx, map[string]any{
 		"grant_type":    "authorization_code",
 		"code":          code,
@@ -234,7 +230,7 @@ func exchangeCode(ctx context.Context, code, verifier, state string, routes []Ro
 		"client_id":     claudeClientID,
 		"code_verifier": verifier,
 		"state":         state,
-	}, routes, "exchange")
+	}, "exchange")
 	if err != nil {
 		return nil, err
 	}
@@ -342,12 +338,8 @@ func resolveOAuthAccessToken(ctx context.Context, db *gorm.DB, key *database.Api
 		return accessToken, nil
 	}
 
-	routes, err := selectOAuthRoutes(db)
-	if err != nil {
-		return "", &LoginUpstreamError{Message: "Failed to resolve outbound routes: " + err.Error()}
-	}
-
-	newBundle, err := refreshTokenCall(ctx, rt, routes)
+	ctx = withProviderEgressByID(ctx, db, key.ProviderID, secretKey)
+	newBundle, err := refreshTokenCall(ctx, rt)
 	if err != nil {
 		return "", err
 	}
@@ -374,13 +366,13 @@ func resolveOAuthAccessToken(ctx context.Context, db *gorm.DB, key *database.Api
 	return accessToken, nil
 }
 
-func refreshTokenCall(ctx context.Context, refreshToken string, routes []Route) (map[string]any, error) {
+func refreshTokenCall(ctx context.Context, refreshToken string) (map[string]any, error) {
 	data, err := postToken(ctx, map[string]any{
 		"grant_type":    "refresh_token",
 		"refresh_token": refreshToken,
 		"client_id":     claudeClientID,
 		"scope":         strings.Join(refreshScopes, " "),
-	}, routes, "refresh")
+	}, "refresh")
 	if err != nil {
 		return nil, err
 	}
@@ -402,31 +394,14 @@ func refreshTokenCall(ctx context.Context, refreshToken string, routes []Route) 
 	}, nil
 }
 
-func selectOAuthRoutes(db *gorm.DB) ([]Route, error) {
-	if db == nil {
-		return []Route{NewRoute(nil, nil)}, nil
-	}
-	proxies, err := ActiveProxies(db)
-	if err != nil {
-		return nil, err
-	}
-	if len(proxies) == 0 {
-		return []Route{NewRoute(nil, nil)}, nil
-	}
-	routes := make([]Route, 0, len(proxies)+1)
-	for _, p := range proxies {
-		routes = append(routes, NewRoute(&p.URL, p.LocalAddress))
-	}
-	routes = append(routes, NewRoute(nil, nil))
-	return routes, nil
-}
-
-func postToken(ctx context.Context, payload map[string]any, routes []Route, op string) (map[string]any, error) {
+func postToken(ctx context.Context, payload map[string]any, op string) (map[string]any, error) {
+	routes, db := oauthRoutes(ctx)
 	form := url.Values{}
 	for k, v := range payload {
 		form.Set(k, fmt.Sprint(v))
 	}
-	bodyStr := form.Encode()
+	body := []byte(form.Encode())
+	headers := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "User-Agent": oauthUserAgent}
 
 	lastStatus := -1
 	lastReason := "no outbound route available"
@@ -435,12 +410,11 @@ func postToken(ctx context.Context, payload map[string]any, routes []Route, op s
 	// text is scrubbed of the egress address: a transport error reads
 	// "dial tcp 10.0.0.5:8080", and an admin sees these rows while the egress
 	// detail stays owner-only elsewhere in the log view.
-	report := func(route Route, status int, body map[string]any, errText string, start time.Time) {
+	report := func(egress Egress, status int, respBody map[string]any, errText string, start time.Time) {
 		proxy := ""
-		if route.ProxyURL != nil {
-			proxy = *route.ProxyURL
+		if egress.ProxyURL != nil {
+			proxy = *egress.ProxyURL
 		}
-		egress := Egress{ProxyURL: route.ProxyURL, LocalAddress: route.LocalAddress}
 		recordInternal(ctx, InternalCall{
 			Model:         oauthModelName(op),
 			UpstreamStyle: "oauth",
@@ -450,51 +424,33 @@ func postToken(ctx context.Context, payload map[string]any, routes []Route, op s
 			StatusCode:    status,
 			ReqHeaders:    map[string]string{"content-type": "application/x-www-form-urlencoded", "user-agent": oauthUserAgent},
 			ReqBody:       redactedOAuthBody(payload),
-			RespBody:      body,
+			RespBody:      respBody,
 			Error:         redactEgressText(errText, egress),
 			DurationMs:    float64(time.Since(start).Milliseconds()),
 			Start:         start,
 		})
 	}
 
-	if len(routes) == 0 {
-		routes = []Route{NewRoute(nil, nil)}
-	}
-
-	for _, route := range routes {
-		label := "direct"
-		if route.ProxyURL != nil {
-			label = *route.ProxyURL
+	for _, egress := range routes {
+		label := routeTypeOf(egress)
+		if egress.ProxyURL != nil {
+			label = *egress.ProxyURL
 		}
 		start := time.Now()
 
-		client, err := GetPool().Get(route, 15*time.Second, 30*time.Second)
-		if err != nil {
-			lastStatus = -1
-			lastReason = fmt.Sprintf("client error: %v", err)
-			log.Printf("oauth: token_network_error op=%s route=%s error=%v", op, label, err)
-			report(route, 0, nil, lastReason, start)
-			continue
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, claudeTokenURL, strings.NewReader(bodyStr))
-		if err != nil {
-			lastStatus = -1
-			lastReason = fmt.Sprintf("request build error: %v", err)
-			log.Printf("oauth: token_network_error op=%s route=%s error=%v", op, label, err)
-			report(route, 0, nil, lastReason, start)
-			continue
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", oauthUserAgent)
-
-		resp, err := client.Do(req)
+		resp, err := SendViaEgress(ctx, egress, http.MethodPost, claudeTokenURL, headers, body, 30*time.Second)
 		if err != nil {
 			lastStatus = -1
 			lastReason = fmt.Sprintf("network error: %v", err)
 			log.Printf("oauth: token_network_error op=%s route=%s error=%v", op, label, err)
-			report(route, 0, nil, lastReason, start)
+			report(egress, 0, nil, lastReason, start)
+			if db != nil {
+				recordNodeHealthDB(ctx, db, egress.NodeID, false, 0)
+			}
 			continue
+		}
+		if db != nil {
+			recordNodeHealthDB(ctx, db, egress.NodeID, true, float64(time.Since(start).Milliseconds()))
 		}
 
 		respBody, _ := io.ReadAll(resp.Body)
@@ -505,10 +461,10 @@ func postToken(ctx context.Context, payload map[string]any, routes []Route, op s
 			if err := json.Unmarshal(respBody, &data); err != nil {
 				lastStatus = -1
 				lastReason = "json parse error"
-				report(route, resp.StatusCode, nil, lastReason, start)
+				report(egress, resp.StatusCode, nil, lastReason, start)
 				continue
 			}
-			report(route, resp.StatusCode, redactedOAuthResponse(resp.StatusCode, data), "", start)
+			report(egress, resp.StatusCode, redactedOAuthResponse(resp.StatusCode, data), "", start)
 			return data, nil
 		}
 
@@ -520,9 +476,9 @@ func postToken(ctx context.Context, payload map[string]any, routes []Route, op s
 			truncated = truncated[:300]
 		}
 		log.Printf("oauth: token_http_error op=%s route=%s status=%d body=%s", op, label, resp.StatusCode, truncated)
-		report(route, resp.StatusCode, nil, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, lastReason), start)
+		report(egress, resp.StatusCode, nil, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, lastReason), start)
 
-		if resp.StatusCode == 403 || resp.StatusCode == 408 || resp.StatusCode == 425 || resp.StatusCode == 429 || resp.StatusCode >= 500 {
+		if retryableOAuthStatus(resp.StatusCode) {
 			continue
 		}
 		return nil, &LoginError{Message: fmt.Sprintf("Claude rejected the %s (HTTP %d: %s).", op, resp.StatusCode, lastReason)}

@@ -306,6 +306,7 @@ func CodexResolveAccessToken(ctx context.Context, db *gorm.DB, key *database.Api
 		}
 		return a, nil
 	}
+	ctx = withProviderEgressByID(ctx, db, key.ProviderID, secretKey)
 	data, status, _, err := postOAuth(ctx, InternalModelOAuthRefresh, codexTokenURL, codexHeaders(), map[string]string{
 		"grant_type":    "refresh_token",
 		"client_id":     codexClientID,
