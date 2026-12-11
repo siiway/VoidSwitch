@@ -39,6 +39,12 @@
 
 两种方式都会保存可自动刷新的 OAuth 凭证。
 
+`codex` 供应商的上游只支持流式 Responses 请求。以 `codex` 类型供应商为上游的模型收到**非流式**请求时，
+VoidSwitch 仍以流式调用上游，再把结果合并为一个完整响应返回，调用方无需做任何改动。这项合并支持
+OpenAI Chat Completions 与 Responses 两种入站协议；通过 `/v1/messages`（Anthropic 协议）发出的非流式请求
+无法合并，请改用 `"stream": true`。同样，公开 Responses API 允许的简写 `"input": "一段文本"` 会被自动
+转换为消息列表，因为 Codex 上游只接受列表形式。
+
 ## 导入 sub2api / CLIProxyAPI 的 Auth 文件
 
 对于 `claude-code`、`grok`、`xai` 等支持导入的供应商，你可以直接导入从

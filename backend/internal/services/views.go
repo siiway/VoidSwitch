@@ -96,6 +96,11 @@ type ModelEntryView struct {
 	CategoryName        *string    `json:"category_name"`
 	CategorySlug        *string    `json:"category_slug"`
 	Provider            bool       `json:"provider"`
+	// Passthrough restates Provider under its plain meaning: the model is
+	// served straight through a provider's whitelist and has no route of its
+	// own. It is kept in step with Provider so an API or MCP client does not
+	// have to infer "passthrough" from a field named after a provider flag.
+	Passthrough bool `json:"passthrough"`
 	// ProviderName/ProviderSlug identify the passthrough provider owning this
 	// entry. They are separate from the category fields so a model can have both
 	// its own category and a passthrough provider.

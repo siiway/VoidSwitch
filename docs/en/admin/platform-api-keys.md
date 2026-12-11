@@ -126,6 +126,13 @@ curl -s https://voidswitch.example.com/api/v1/models \
 `/whoami` returns the owner, role, effective scopes and the actions the key may
 call — the cheapest way to check a key before issuing real requests.
 
+Every model in `/api/v1/models` (and in `vs_model_list` / `vs_model_get`) carries a
+`passthrough` field: `true` means the model is served straight through a
+provider's passthrough whitelist and has no route of its own. It has the same
+meaning as the `provider` field and the two are always kept equal;
+`provider_name` / `provider_slug` name the provider that serves it. The gateway's
+`/v1/models` keeps the standard OpenAI shape and carries none of these fields.
+
 ### Python SDK
 
 A client ships in the repository (`sdk/python`):

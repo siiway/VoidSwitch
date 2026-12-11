@@ -72,7 +72,34 @@ func (a *App) modelGet(c *gin.Context) {
 	}
 	v := services.BuildModelEntryView(&m, refs)
 	applyCategory(&v, cats)
+	a.markPassthrough(&v)
 	c.JSON(http.StatusOK, v)
+}
+
+// markPassthrough flags a model card that is served through a provider's
+// passthrough whitelist, mirroring what the list endpoint reports, so a single
+// model read and the list agree on whether a model is passthrough. A card that
+// owns a route is an ordinary model even when its id looks like "slug/model".
+func (a *App) markPassthrough(v *services.ModelEntryView) {
+	var route database.Route
+	if err := a.GDB.Select("id").Where("exposed_model_id = ?", v.ID).
+		First(&route).Error; err == nil {
+		return
+	}
+	pt := a.matchPassthrough(v.ModelID)
+	if pt == nil {
+		return
+	}
+	name, slug := pt.provider.Name, pt.provider.Slug
+	v.Provider = true
+	v.Passthrough = true
+	v.ProviderName = &name
+	v.ProviderSlug = &slug
+	v.Unserved = false
+	if v.DisplayName == nil || *v.DisplayName == "" {
+		dn := v.ModelID[len(slug)+1:]
+		v.DisplayName = &dn
+	}
 }
 
 // nodeGet returns one egress node by id.

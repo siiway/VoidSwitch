@@ -42,6 +42,16 @@ A `codex` provider supports two ChatGPT subscription login methods:
 
 Both methods store an automatically refreshed OAuth credential.
 
+A `codex` provider's upstream only accepts streaming Responses requests. When a
+model routed to a `codex` provider receives a **non-streaming** request, VoidSwitch
+still calls the upstream as a stream and folds the result into one complete
+response, so the caller needs no changes. This folding covers the OpenAI Chat
+Completions and Responses inbound protocols; a non-streaming request sent through
+`/v1/messages` (the Anthropic protocol) cannot be folded — use `"stream": true`
+there. Likewise, the shorthand `"input": "some text"` allowed by the public
+Responses API is turned into a message list automatically, because the Codex
+upstream only accepts the list form.
+
 ## Import sub2api / CLIProxyAPI Auth files
 
 For import-capable providers such as `claude-code`, `grok`, and `xai`, you can directly import Auth credentials

@@ -56,6 +56,7 @@ func (p *CodexProvider) PrepareBody(body map[string]any) map[string]any {
 			out[k] = v
 		}
 	}
+	out["input"] = normalizeCodexInput(out["input"])
 	out["store"] = false
 	out["stream"] = true
 	include, _ := out["include"].([]any)
@@ -73,6 +74,27 @@ func (p *CodexProvider) PrepareBody(body map[string]any) map[string]any {
 	}
 	out["include"] = include
 	return out
+}
+
+// normalizeCodexInput turns the public Responses API's shorthand
+// `"input": "text"` into the item list the Codex backend requires; it rejects
+// the string form with "Input must be a list". An absent, list or object input
+// is returned unchanged, and a blank string is dropped so an empty user turn is
+// not sent upstream.
+func normalizeCodexInput(input any) any {
+	switch v := input.(type) {
+	case nil:
+		return nil
+	case []any:
+		return v
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return nil
+		}
+		return []any{map[string]any{"role": "user", "content": v}}
+	default:
+		return input
+	}
 }
 
 // Headers adds the codex-cli identity and ChatGPT-Account-Id (from the JWT).

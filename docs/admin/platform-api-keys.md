@@ -113,6 +113,11 @@ curl -s https://voidswitch.example.com/api/v1/models \
 
 `/whoami` 返回拥有者、角色、生效 scope 与可调用的动作，适合在发正式请求前自检。
 
+`/api/v1/models`（以及 `vs_model_list` / `vs_model_get`）的每个模型都带 `passthrough` 字段：
+`true` 表示该模型由提供商的直通白名单直接服务、没有自己的路由。它与 `provider` 字段含义相同、
+始终一致，`provider_name` / `provider_slug` 指出服务它的提供商。网关的 `/v1/models` 保持标准
+OpenAI 格式，不带这些字段。
+
 ### Python SDK
 
 仓库内附带 SDK（`sdk/python`）：

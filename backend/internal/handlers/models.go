@@ -176,6 +176,7 @@ func (a *App) mergePassthroughVirtuals(exposed []services.ModelEntryView, isStaf
 					continue
 				}
 				v.Provider = true
+				v.Passthrough = true
 				// The provider travels in its own fields; the model keeps the
 				// category it was given.
 				v.ProviderName = &name
@@ -196,7 +197,7 @@ func (a *App) mergePassthroughVirtuals(exposed []services.ModelEntryView, isStaf
 			dn := exposedID
 			virtuals = append(virtuals, services.ModelEntryView{
 				ID: &id, ModelID: modelID, DisplayName: &dn, Enabled: true,
-				ProviderName: &name, ProviderSlug: &slug, Provider: true,
+				ProviderName: &name, ProviderSlug: &slug, Provider: true, Passthrough: true,
 				OpenCodeConfig: map[string]any{}, OpenCodeConfigV2: map[string]any{},
 				Capabilities: map[string]any{},
 				Modalities:   map[string]any{}, AllowedRoleGroupIDs: []int{}, Upstreams: []string{},

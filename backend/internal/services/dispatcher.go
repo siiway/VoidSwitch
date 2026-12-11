@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptrace"
+	"sort"
 	"strings"
 	"time"
 
@@ -429,9 +430,6 @@ func (d *Dispatcher) sendUpstream(egress Egress, url string, headers map[string]
 		for k, v := range headers {
 			h[k] = v
 		}
-		if d.req.Stream {
-			h["Accept"] = "text/event-stream"
-		}
 		start := time.Now()
 		resp, err := SendThroughAgent(d.req.Ctx, egress, http.MethodPost, url, h, raw, 300*time.Second)
 		if err != nil {
@@ -452,9 +450,6 @@ func (d *Dispatcher) sendUpstream(egress Egress, url string, headers map[string]
 	}
 	for k, v := range headers {
 		httpReq.Header.Set(k, v)
-	}
-	if d.req.Stream {
-		httpReq.Header.Set("Accept", "text/event-stream")
 	}
 	start := time.Now()
 	tracker := &connectTrace{start: start}
@@ -515,18 +510,22 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	headers := adapter.Headers(plainKey, extraHeaders)
 	rec.URL = strPtr(url)
 	rec.ReqHeaders = redactRequestHeaders(headers)
-	if d.req.Stream {
-		if rec.ReqHeaders == nil {
-			rec.ReqHeaders = map[string]string{}
-		}
-		rec.ReqHeaders["Accept"] = "text/event-stream"
-	}
-
 	upstreamBody, err := d.buildUpstreamBody(cand, adapter.GetStyle())
 	if err != nil {
 		recordDuration()
 		rec.Error = strPtr(err.Error())
 		return nil, err
+	}
+	// An adapter may force streaming regardless of what the caller asked for
+	// (the Codex backend only speaks SSE). The request is then received as a
+	// stream and aggregated below, so the caller still gets one response.
+	upstreamStream := d.req.Stream
+	if s, ok := upstreamBody["stream"].(bool); ok && !d.req.Stream {
+		upstreamStream = s
+	}
+	if upstreamStream {
+		headers["Accept"] = "text/event-stream"
+		rec.ReqHeaders = redactRequestHeaders(headers)
 	}
 	raw, _ := json.Marshal(upstreamBody)
 	// The request body is attached after the outcome is known: only a level-3
@@ -629,7 +628,7 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	upstreamFormat := UpstreamFormat(adapter.GetStyle())
 	inboundFormat := InboundFormat(string(d.req.InboundStyle))
 
-	if d.req.Stream {
+	if upstreamStream {
 		level := d.captureLevel(false)
 		streamBody := io.ReadCloser(resp.Body)
 		if level == LogLevelBodies {
@@ -638,6 +637,15 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 			withReqBody()
 		}
 		stream := d.convertStream(streamBody, upstreamFormat, inboundFormat, cand.UpstreamModel)
+		// Record the duration here: this covers the forced-stream aggregate
+		// below as well, which would otherwise return before the call.
+		recordDuration()
+		// The caller asked for one response but the adapter forced a stream:
+		// drain the converted SSE here and answer with a single body, which is
+		// the contract a non-streaming client expects.
+		if !d.req.Stream {
+			return d.aggregateStream(stream, resp, rec, cand)
+		}
 		ready := make(chan struct{})
 		res := &DispatchResult{
 			StatusCode: http.StatusOK, Stream: stream, Headers: resp.Header,
@@ -647,7 +655,6 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 		}
 		// Tee the converted downstream SSE to accumulate usage + first-token time.
 		res.Stream = newUsageTee(stream, res, ready)
-		recordDuration()
 		return res, nil
 	}
 
@@ -676,6 +683,267 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 		UpstreamStyle: string(adapter.GetStyle()),
 		Usage:         usage,
 	}, nil
+}
+
+// aggregateStream drains a converted SSE stream and returns one non-streaming
+// response in the caller's inbound protocol. A Responses stream ends with a
+// `response.completed` event whose `response` is the finished object, so that
+// object is the answer; a chat-completions stream is folded from its deltas.
+// An empty or unparseable stream is reported as an upstream failure instead of
+// a bare 200, which a non-streaming client would render as an empty reply.
+func (d *Dispatcher) aggregateStream(stream io.ReadCloser, resp *http.Response, rec *AttemptRecord, cand Candidate) (*DispatchResult, error) {
+	defer stream.Close()
+	raw, err := io.ReadAll(stream)
+	if err != nil {
+		rec.Error = strPtr(err.Error())
+		return nil, err
+	}
+	outBody, usage, aerr := aggregateSSE(raw, InboundFormat(string(d.req.InboundStyle)))
+	if aerr != nil {
+		// A stream that did not finish is an upstream failure. Its body is what
+		// explains why, so it is kept at the error level, like any non-2xx reply.
+		if level := d.captureLevel(true); level == LogLevelBodies || level == LogLevelError {
+			rec.RespBody = captureBody(raw, logBodyCaptureMax())
+		}
+		rec.Error = strPtr(aerr.Error())
+		return nil, aerr
+	}
+	// Same capture rule as the ordinary non-stream path: bodies are stored only
+	// at the level that asks for them, never because a stream happened to pass.
+	// The converted reply is what the client received, so it replaces the raw
+	// upstream SSE the stream tee may have collected.
+	rec.respCapture = nil
+	if d.captureLevel(false) == LogLevelBodies {
+		rec.RespBody = captureBody(outBody, logBodyCaptureMax())
+	}
+	rec.PromptTokens = usage.PromptTokens
+	rec.CompletionTokens = usage.CompletionTokens
+	rec.TotalTokens = usage.TotalTokens
+	return &DispatchResult{
+		StatusCode: http.StatusOK, Body: outBody, Headers: resp.Header,
+		Provider: cand.Provider, Key: cand.Key, Upstream: cand.UpstreamModel,
+		UpstreamStyle: string(ResolveAdapter(cand.Provider).GetStyle()),
+		Usage:         usage,
+	}, nil
+}
+
+// aggregateSSE folds an SSE body into a single response of the given protocol,
+// returning the usage reported by the stream.
+func aggregateSSE(raw []byte, format types.RelayFormat) ([]byte, Usage, error) {
+	dec := newSSEReader(bytes.NewReader(raw))
+	var (
+		lastFull   []byte
+		incomplete []byte
+		chat       map[string]any
+		content    strings.Builder
+		reasoning  strings.Builder
+		toolCalls  = map[int]map[string]any{}
+		finish     any
+		usage      Usage
+		sawFailure bool
+	)
+	for {
+		data, _, ok := dec.Next()
+		if !ok {
+			break
+		}
+		data = strings.TrimSpace(data)
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+		var frame map[string]any
+		if json.Unmarshal([]byte(data), &frame) != nil {
+			continue
+		}
+		if u := extractUsage([]byte(data)); u.TotalTokens > 0 {
+			usage = u
+		}
+		switch format {
+		case types.RelayFormatOpenAIResponses:
+			// Several events carry the whole response object (created, in_progress,
+			// completed, incomplete, failed), so its presence proves nothing. The
+			// object's own status is what says whether the run finished, and the
+			// final event is kept so its nested usage can be read.
+			inner, _ := frame["response"].(map[string]any)
+			status, _ := inner["status"].(string)
+			switch status {
+			case "completed":
+				lastFull, _ = json.Marshal(inner)
+			case "incomplete":
+				incomplete, _ = json.Marshal(inner)
+			case "failed":
+				sawFailure = true
+			}
+			if inner != nil {
+				if rawUsage, uerr := json.Marshal(map[string]any{"usage": inner["usage"]}); uerr == nil {
+					if u := extractUsage(rawUsage); u.TotalTokens > 0 {
+						usage = u
+					}
+				}
+			}
+		case types.RelayFormatOpenAI:
+			// Deltas are folded into a single choice, so a reply carrying
+			// several cannot be represented. Refusing is better than silently
+			// merging the candidates into one garbled message.
+			if choices, ok := frame["choices"].([]any); ok {
+				for _, raw := range choices {
+					choice, _ := raw.(map[string]any)
+					if idx, ok := choice["index"].(float64); ok && idx != 0 {
+						return nil, usage, fmt.Errorf("upstream returned several choices; a stream can only be folded into a single-choice response")
+					}
+				}
+			}
+			chat = foldChatChunk(frame, chat, &content, &reasoning, toolCalls, &finish)
+		default:
+			return nil, Usage{}, fmt.Errorf("a %s stream cannot be folded into one response; request a stream instead", format)
+		}
+	}
+	if format == types.RelayFormatOpenAIResponses {
+		// A completed run is the answer. An incomplete one is a real result too
+		// (the output hit its token limit), so it is passed through as-is. A
+		// failed run, or a stream that stopped before any final event, is an
+		// upstream failure and must not be dressed up as a success.
+		if sawFailure || (lastFull == nil && incomplete == nil) {
+			return nil, usage, fmt.Errorf("upstream stream ended without a completed response")
+		}
+		if lastFull != nil {
+			return lastFull, usage, nil
+		}
+		return incomplete, usage, nil
+	}
+	if chat == nil {
+		return nil, usage, fmt.Errorf("upstream stream ended without a completed response")
+	}
+	choices, _ := chat["choices"].([]any)
+	if len(choices) == 0 {
+		if content.Len() == 0 && len(toolCalls) == 0 {
+			return nil, usage, fmt.Errorf("upstream stream ended without a completed response")
+		}
+		choices = []any{map[string]any{"index": 0, "message": map[string]any{}}}
+		chat["choices"] = choices
+	}
+	choice, _ := choices[0].(map[string]any)
+	msg, _ := choice["message"].(map[string]any)
+	if msg == nil {
+		msg = map[string]any{}
+		choice["message"] = msg
+	}
+	finishReason := "stop"
+	if s, ok := finish.(string); ok && s != "" {
+		finishReason = s
+	}
+	msg["role"] = "assistant"
+	if len(toolCalls) > 0 {
+		msg["tool_calls"] = orderedToolCalls(toolCalls)
+		if finishReason == "stop" {
+			finishReason = "tool_calls"
+		}
+	}
+	msg["content"] = content.String()
+	if reasoning.Len() > 0 {
+		msg["reasoning_content"] = reasoning.String()
+	}
+	choice["finish_reason"] = finishReason
+	if chat["usage"] == nil {
+		chat["usage"] = map[string]any{
+			"prompt_tokens": usage.PromptTokens, "completion_tokens": usage.CompletionTokens,
+			"total_tokens": usage.TotalTokens,
+		}
+	}
+	chat["object"] = "chat.completion"
+	out, err := json.Marshal(chat)
+	if err != nil {
+		return nil, usage, err
+	}
+	return out, usage, nil
+}
+
+// foldChatChunk merges one chat.completion.chunk into an accumulating response.
+func foldChatChunk(frame, acc map[string]any, content, reasoning *strings.Builder, toolCalls map[int]map[string]any, finish *any) map[string]any {
+	if acc == nil {
+		acc = map[string]any{}
+		for _, k := range []string{"id", "model", "created", "system_fingerprint"} {
+			if v, ok := frame[k]; ok {
+				acc[k] = v
+			}
+		}
+	}
+	if u, ok := frame["usage"].(map[string]any); ok {
+		acc["usage"] = u
+	}
+	choices, _ := frame["choices"].([]any)
+	for _, raw := range choices {
+		choice, _ := raw.(map[string]any)
+		if choice == nil {
+			continue
+		}
+		if fr, ok := choice["finish_reason"]; ok && fr != nil {
+			*finish = fr
+		}
+		delta, _ := choice["delta"].(map[string]any)
+		if delta == nil {
+			continue
+		}
+		if s, ok := delta["content"].(string); ok {
+			content.WriteString(s)
+		}
+		if s, ok := delta["reasoning_content"].(string); ok {
+			reasoning.WriteString(s)
+		}
+		if s, ok := delta["reasoning"].(string); ok {
+			reasoning.WriteString(s)
+		}
+		calls, _ := delta["tool_calls"].([]any)
+		for _, rawCall := range calls {
+			call, _ := rawCall.(map[string]any)
+			if call == nil {
+				continue
+			}
+			idx := 0
+			if n, ok := call["index"].(float64); ok {
+				idx = int(n)
+			}
+			slot := toolCalls[idx]
+			if slot == nil {
+				slot = map[string]any{"type": "function"}
+				toolCalls[idx] = slot
+			}
+			// Continuation chunks repeat the tool call without an id; a null
+			// must not wipe the id the first chunk established.
+			if v, ok := call["id"]; ok && v != nil {
+				slot["id"] = v
+			}
+			if fn, ok := call["function"].(map[string]any); ok {
+				cur, _ := slot["function"].(map[string]any)
+				if cur == nil {
+					cur = map[string]any{}
+					slot["function"] = cur
+				}
+				if v, ok := fn["name"]; ok {
+					cur["name"] = v
+				}
+				if v, ok := fn["arguments"].(string); ok {
+					prev, _ := cur["arguments"].(string)
+					cur["arguments"] = prev + v
+				}
+			}
+		}
+	}
+	return acc
+}
+
+// orderedToolCalls returns the accumulated tool calls by their stream index.
+func orderedToolCalls(toolCalls map[int]map[string]any) []any {
+	keys := make([]int, 0, len(toolCalls))
+	for k := range toolCalls {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	out := make([]any, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, toolCalls[k])
+	}
+	return out
 }
 
 func (d *Dispatcher) buildUpstreamBody(cand Candidate, upstreamStyle constants.ApiStyle) (map[string]any, error) {

@@ -22,7 +22,7 @@ func TestGatewayModelItemShipsBothBlocks(t *testing.T) {
 		Capabilities:     database.JSONOf(map[string]any{"text": true, "tool": true}),
 	}
 
-	item := gatewayModelItem("m", 1, m, nil, nil)
+	item := gatewayModelItem("m", 1, m, nil, nil, "")
 	v1, ok := item["opencode"].(map[string]any)
 	if !ok {
 		t.Fatalf("opencode block missing: %v", item)
@@ -57,7 +57,7 @@ func TestGatewayModelItemShipsBothBlocks(t *testing.T) {
 // both blocks as empty objects on the wire — never null.
 func TestGatewayModelItemEmitsEmptyBlocks(t *testing.T) {
 	m := &database.ExposedModel{ModelID: "bare"}
-	item := gatewayModelItem("bare", 1, m, nil, nil)
+	item := gatewayModelItem("bare", 1, m, nil, nil, "")
 	for _, key := range []string{"opencode", "opencode_v2"} {
 		block, ok := item[key].(map[string]any)
 		if !ok {
@@ -75,5 +75,43 @@ func TestGatewayModelItemEmitsEmptyBlocks(t *testing.T) {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("wire form missing %s: %s", want, raw)
 		}
+	}
+}
+
+// A passthrough id with no model card has no metadata to merge, but it must
+// still be labelled: a client persists an unnamed model under its raw
+// "<slug>/<id>" form. Its limits are unknown to the gateway, so none are
+// invented and both blocks stay objects.
+func TestGatewayModelItemLabelsCardlessPassthrough(t *testing.T) {
+	item := gatewayModelItem("codex/gpt-6.9-sol", 0, nil, nil, nil, "gpt-6.9-sol")
+	if item["display_name"] != "gpt-6.9-sol" {
+		t.Fatalf("display_name = %v", item["display_name"])
+	}
+	for _, key := range []string{"opencode", "opencode_v2"} {
+		block, ok := item[key].(map[string]any)
+		if !ok {
+			t.Fatalf("%s must be an object, got %#v", key, item[key])
+		}
+		if block["name"] != "gpt-6.9-sol" {
+			t.Fatalf("%s.name = %v", key, block["name"])
+		}
+		if _, invented := block["limit"]; invented {
+			t.Fatalf("%s must not invent a limit for a model the gateway knows nothing about: %v", key, block)
+		}
+	}
+	if _, has := item["description"]; has {
+		t.Fatalf("a cardless passthrough model has no description: %v", item)
+	}
+}
+
+func TestGatewayModelItemCardlessWithoutNameKeepsEmptyObjects(t *testing.T) {
+	item := gatewayModelItem("x", 0, nil, nil, nil, "   ")
+	for _, key := range []string{"opencode", "opencode_v2"} {
+		if block, ok := item[key].(map[string]any); !ok || len(block) != 0 {
+			t.Fatalf("%s = %#v, want an empty object", key, item[key])
+		}
+	}
+	if _, has := item["display_name"]; has {
+		t.Fatalf("a blank fallback name must not become a label: %v", item)
 	}
 }
