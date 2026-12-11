@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -210,6 +211,11 @@ func groupNodes(db *gorm.DB, groupID int, activeOnly bool) []database.Node {
 }
 
 // SendThroughAgent performs an upstream request via a voidswitch-agent relay.
+// timeout bounds connection establishment and the wait for response headers
+// only, mirroring the direct/proxy ClientPool semantics; reading the body is
+// bounded by the caller's context. Callers that need an overall deadline must
+// pass a context with one (non-streaming requests do; streaming relays do not,
+// so a long generation is not cut off mid-body).
 func SendThroughAgent(ctx context.Context, e Egress, method, upstreamURL string, headers map[string]string, body []byte, timeout time.Duration) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(e.AgentURL, "/")+"/", strings.NewReader(string(body)))
 	if err != nil {
@@ -227,14 +233,15 @@ func SendThroughAgent(ctx context.Context, e Egress, method, upstreamURL string,
 		}
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			MaxIdleConns:      50,
-			IdleConnTimeout:   90 * time.Second,
-			ForceAttemptHTTP2: true,
-		},
+	transport := &http.Transport{
+		MaxIdleConns:          50,
+		IdleConnTimeout:       90 * time.Second,
+		ForceAttemptHTTP2:     true,
+		ResponseHeaderTimeout: timeout,
 	}
+	dialer := &net.Dialer{Timeout: timeout}
+	transport.DialContext = dialer.DialContext
+	client := &http.Client{Transport: transport}
 	return client.Do(req)
 }
 

@@ -68,7 +68,17 @@ func (c cancelOnClose) Close() error {
 // environment; every other route goes through its node.
 func SendViaEgress(ctx context.Context, e Egress, method, url string, headers map[string]string, body []byte, timeout time.Duration) (*http.Response, error) {
 	if e.NodeKind == "agent" {
-		return SendThroughAgent(ctx, e, method, url, headers, body, timeout)
+		// These calls are short, non-streaming exchanges (OAuth token refresh),
+		// so the whole exchange keeps the deadline; SendThroughAgent itself only
+		// bounds connect + response headers to leave streaming relays uncut.
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		resp, err := SendThroughAgent(reqCtx, e, method, url, headers, body, timeout)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		resp.Body = cancelOnClose{resp.Body, cancel}
+		return resp, nil
 	}
 	var client *http.Client
 	if e.NodeID == 0 && e.ProxyURL == nil && e.LocalAddress == nil {

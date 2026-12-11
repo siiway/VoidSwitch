@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -54,6 +55,9 @@ type passthroughModelRef struct {
 	id           string
 	row          *database.ExposedModel
 	providerName string
+	// exposed is the id without its "<provider-slug>/" prefix, kept so a cardless
+	// passthrough model can be labelled without re-deriving it from the id.
+	exposed string
 }
 
 // visiblePassthroughModels lists the passthrough models a caller may actually
@@ -74,6 +78,7 @@ func (a *App) visiblePassthroughModels(token *database.VoidToken, uv *core.UserV
 
 	candidates := make([]string, 0, len(providers))
 	perProvider := make([][]string, len(providers))
+	exposedByID := make(map[string]string, len(candidates))
 	for pi := range providers {
 		p := &providers[pi]
 		var list []string
@@ -88,6 +93,7 @@ func (a *App) visiblePassthroughModels(token *database.VoidToken, uv *core.UserV
 				continue
 			}
 			perProvider[pi] = append(perProvider[pi], id)
+			exposedByID[id] = exposed
 			candidates = append(candidates, id)
 		}
 	}
@@ -136,7 +142,9 @@ func (a *App) visiblePassthroughModels(token *database.VoidToken, uv *core.UserV
 			if !passthroughAllowedForGroups(groups, uv.GroupIDs, isStaff) {
 				continue
 			}
-			out = append(out, passthroughModelRef{id: id, row: row, providerName: providers[pi].Name})
+			out = append(out, passthroughModelRef{
+				id: id, exposed: exposedByID[id], row: row, providerName: providers[pi].Name,
+			})
 		}
 	}
 	return out
@@ -144,7 +152,12 @@ func (a *App) visiblePassthroughModels(token *database.VoidToken, uv *core.UserV
 
 // gatewayModelItem is one entry of the `/v1/models` payload (the PY contract):
 // identity plus the merged downstream config a client should apply.
-func gatewayModelItem(id string, created int64, m *database.ExposedModel, slot *database.ExposedModel, mdIndex map[string]any) gin.H {
+//
+// `fallbackName` labels a passthrough id that has no model card: a cardless
+// passthrough model would otherwise be persisted by a client under its raw
+// "<slug>/<id>" form. Its real limits are unknown to the gateway, so none are
+// invented — a client applies its own defaults.
+func gatewayModelItem(id string, created int64, m *database.ExposedModel, slot *database.ExposedModel, mdIndex map[string]any, fallbackName string) gin.H {
 	item := gin.H{"id": id, "object": "model", "created": created, "owned_by": "voidswitch"}
 	// `slot` carries metadata for a passthrough id (its model card, when one
 	// exists); regular models are their own slot.
@@ -153,6 +166,15 @@ func gatewayModelItem(id string, created int64, m *database.ExposedModel, slot *
 		meta = slot
 	}
 	if meta == nil {
+		// Both blocks stay objects on the wire: the plugin picks between them by
+		// object-ness, and a null would break that choice.
+		item["opencode"] = map[string]any{}
+		item["opencode_v2"] = map[string]any{}
+		if name := strings.TrimSpace(fallbackName); name != "" {
+			item["opencode"] = map[string]any{"name": name}
+			item["opencode_v2"] = map[string]any{"name": name}
+			item["display_name"] = name
+		}
 		return item
 	}
 	var devEntry any
@@ -300,14 +322,14 @@ func (a *App) advertisedModels(token *database.VoidToken, uv *core.UserView) ([]
 		// created is 0 for every entry, matching the Python contract: the field
 		// exists for OpenAI-client compatibility, not as model metadata, and a
 		// per-model timestamp made clients treat the list as changing.
-		push(labelledModelItem(gatewayModelItem(m.ModelID, 0, m, nil, mdIndex), m, cats, ""))
+		push(labelledModelItem(gatewayModelItem(m.ModelID, 0, m, nil, mdIndex, ""), m, cats, ""))
 	}
 
 	// Passthrough models are callable as "<provider-slug>/<exposed-id>" but have
 	// no route of their own, so they are enumerated from the providers and gated
 	// exactly like a regular model.
 	for _, pt := range a.visiblePassthroughModels(token, uv) {
-		push(labelledModelItem(gatewayModelItem(pt.id, 0, nil, pt.row, mdIndex), pt.row, cats, pt.providerName))
+		push(labelledModelItem(gatewayModelItem(pt.id, 0, nil, pt.row, mdIndex, pt.exposed), pt.row, cats, pt.providerName))
 	}
 	return data, nil
 }
@@ -348,6 +370,16 @@ func (a *App) anyUpstreamServable(exposedModelID int, keyless map[int]bool) bool
 		}
 	}
 	return false
+}
+
+// newGatewayDispatcher is nil in production; tests set it to stub the
+// dispatcher behind the gateway relay.
+var newGatewayDispatcher func(*services.DispatchRequest) gatewayDispatcher
+
+// gatewayDispatcher is the slice of the dispatcher interface relay uses.
+type gatewayDispatcher interface {
+	Do() (*services.DispatchResult, error)
+	Attempts() []*services.AttemptRecord
 }
 
 func (a *App) chatCompletions(c *gin.Context) {
@@ -419,7 +451,10 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 		Capture:       services.CapturePolicyFromSettings(),
 		AnthropicBeta: c.GetHeader("anthropic-beta"),
 	}
-	disp := services.NewDispatcher(req)
+	var disp gatewayDispatcher = services.NewDispatcher(req)
+	if newGatewayDispatcher != nil {
+		disp = newGatewayDispatcher(req)
+	}
 	res, err := disp.Do()
 	if err != nil {
 		msg := err.Error()
@@ -446,18 +481,67 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
+		if flusher, ok := c.Writer.(http.Flusher); ok {
+			flusher.Flush()
+		}
 
-		flusher, _ := c.Writer.(http.Flusher)
+		// Keep the connection alive while nothing flows: intermediaries such as
+		// Cloudflare return 524 when the origin sends no bytes for ~100s. An
+		// idle ticker writes an SSE comment (": ping"), which every SSE client
+		// ignores, and the same activity clock enforces the configured stream
+		// idle timeout so a wedged upstream cannot hold the slot forever.
+		idleTimeout := time.Duration(services.GetInt("stream_idle_timeout_seconds", 120)) * time.Second
+		heartbeatInterval := 15 * time.Second
+		if idleTimeout > 0 && idleTimeout/2 < heartbeatInterval {
+			heartbeatInterval = idleTimeout / 2
+		}
+		if heartbeatInterval < time.Second {
+			heartbeatInterval = time.Second
+		}
+		var wmu sync.Mutex
+		lastActivity := time.Now()
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			ticker := time.NewTicker(heartbeatInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					wmu.Lock()
+					idle := time.Since(lastActivity)
+					if idle >= heartbeatInterval {
+						if idleTimeout > 0 && idle >= idleTimeout {
+							wmu.Unlock()
+							res.Stream.Close()
+							return
+						}
+						_, _ = fmt.Fprint(c.Writer, ": ping\n\n")
+						if flusher, ok := c.Writer.(http.Flusher); ok {
+							flusher.Flush()
+						}
+					}
+					wmu.Unlock()
+				}
+			}
+		}()
+
 		buf := make([]byte, 32*1024)
 		for {
 			n, rerr := res.Stream.Read(buf)
+			wmu.Lock()
+			lastActivity = time.Now()
 			if n > 0 {
 				_, _ = c.Writer.Write(buf[:n])
-				if flusher != nil {
+				if flusher, ok := c.Writer.(http.Flusher); ok {
 					flusher.Flush()
 				}
 			}
+			wmu.Unlock()
 			if rerr != nil {
 				break
 			}
