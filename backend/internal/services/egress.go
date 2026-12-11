@@ -238,6 +238,7 @@ func SendThroughAgent(ctx context.Context, e Egress, method, upstreamURL string,
 		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
 		ResponseHeaderTimeout: timeout,
+		TLSHandshakeTimeout:   timeout,
 	}
 	dialer := &net.Dialer{Timeout: timeout}
 	transport.DialContext = dialer.DialContext

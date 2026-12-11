@@ -1479,6 +1479,10 @@ export default Plugin.define({
         // re-register rather than silently dropping the fresh catalog.
         editor.add({ info: providerInfo(), models });
       });
+      // Transform updates the registry, but a picker already open holds the
+      // previous snapshot — reload so labelling and catalog changes land at
+      // once instead of after a restart. Older builds may not expose reload.
+      await ctx.provider.reload?.();
     }
 
     // --------------------------------------------------------------------- //

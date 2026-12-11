@@ -236,10 +236,7 @@ export default Plugin.define({
     const configureDisplay = async (): Promise<void> => {
       let settings: DisplaySettings;
       try {
-        settings = (await callRpc(
-          () => rpc.displayGet({}),
-          DIALOG_RETRY_DELAYS_MS,
-        )) as DisplaySettings;
+        settings = (await callRpc(() => rpc.displayGet({}))) as DisplaySettings;
       } catch (e) {
         toast(
           `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
@@ -403,7 +400,6 @@ export default Plugin.define({
             try {
               current = (await callRpc(
                 () => rpc.displayGet({}),
-                DIALOG_RETRY_DELAYS_MS,
               )) as DisplaySettings;
             } catch (e) {
               toast(

@@ -14,7 +14,7 @@ import (
 // never answers within the timeout must fail the call instead of hanging.
 func TestSendViaEgressAgentDeadline(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(1 * time.Second)
+		time.Sleep(5 * time.Second)
 		w.Write([]byte("late"))
 	}))
 	t.Cleanup(srv.Close)
@@ -29,7 +29,9 @@ func TestSendViaEgressAgentDeadline(t *testing.T) {
 	if !strings.Contains(err.Error(), "context deadline exceeded") {
 		t.Fatalf("err = %v, want context deadline exceeded", err)
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
+	// The deadline itself is 300ms; the generous ceiling only absorbs
+	// scheduling jitter on a loaded machine.
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("call took %v, the timeout did not apply", elapsed)
 	}
 }
@@ -42,7 +44,7 @@ func TestSendViaEgressAgentBodyCloseCancels(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
-		time.Sleep(1 * time.Second)
+		time.Sleep(5 * time.Second)
 		w.Write([]byte("late"))
 	}))
 	t.Cleanup(srv.Close)
@@ -100,7 +102,7 @@ func TestSendThroughAgentSucceedsWithStreamingBody(t *testing.T) {
 // old whole-request client Timeout semantics.
 func TestSendThroughAgentResponseHeaderTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(1 * time.Second)
+		time.Sleep(5 * time.Second)
 	}))
 	t.Cleanup(srv.Close)
 

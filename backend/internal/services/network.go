@@ -92,6 +92,9 @@ func (p *ClientPool) Get(route Route, connectTimeout, readTimeout time.Duration)
 	}
 
 	transport.ResponseHeaderTimeout = readTimeout
+	// A zero TLS handshake timeout means "no limit"; without this a wedged
+	// proxy can hang a request between dial and response headers forever.
+	transport.TLSHandshakeTimeout = readTimeout
 
 	client := &http.Client{
 		Transport: transport,

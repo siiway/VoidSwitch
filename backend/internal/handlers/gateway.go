@@ -511,7 +511,17 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 				select {
 				case <-done:
 					return
+				case <-c.Request.Context().Done():
+					// The client went away while the read loop is still blocked
+					// on the upstream: cut the stream so the slot frees up.
+					res.Stream.Close()
+					return
 				case <-ticker.C:
+					select {
+					case <-done:
+						return
+					default:
+					}
 					wmu.Lock()
 					idle := time.Since(lastActivity)
 					if idle >= heartbeatInterval {
