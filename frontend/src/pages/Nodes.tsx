@@ -57,6 +57,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useRowClasses,
 } from "../components/ui";
 import { EmptyState } from "../components/ui";
 
@@ -123,6 +124,7 @@ function NodeTrend({ samples }: { samples: NodeHealthSample[] }) {
 }
 
 export function Nodes() {
+  const rowClasses = useRowClasses();
   const { t } = useTranslation();
   const notify = useNotify();
   const confirm = useConfirm();
@@ -585,7 +587,7 @@ export function Nodes() {
           </TableHeader>
           <TableBody>
             {(nodes.data ?? []).map((n) => (
-              <TableRow key={n.id}>
+              <TableRow key={n.id} className={!n.enabled ? rowClasses.disabled : undefined}>
                 <TableCell style={{ maxWidth: 220 }}>
                   <span
                     style={{

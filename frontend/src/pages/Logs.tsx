@@ -599,7 +599,7 @@ const EMPTY_REQUEST_FILTERS: RequestFilters = {
 function timeModeFromParams(params: URLSearchParams): TimeMode {
   const named = params.get("time");
   if (named === "1h" || named === "24h" || named === "7d" || named === "30d") return named;
-  return params.get("start") ? "custom" : "";
+  return params.get("start") || params.get("end") || named === "custom" ? "custom" : "";
 }
 
 // A lone 1-5 digit means "the whole class": expand it to e.g. "4xx" on blur so
@@ -865,10 +865,11 @@ function RequestLogs({
   const notify = useNotify();
   const [liveLogCap] = useLiveLogCap();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [, setStatusFilter] = useQueryState("status_code", "");
   const [offset, setOffset] = useState(0);
   const url = useUrlFilters(EMPTY_REQUEST_FILTERS, {
     status: "status_code",
-    timeMode: "",
+    timeMode: "time",
   });
   const filters: RequestFilters = useMemo(
     () => ({ ...url.filters, timeMode: timeModeFromParams(searchParams) }),
@@ -1285,7 +1286,10 @@ function RequestLogs({
           value={filters.status}
           style={{ minWidth: 96, maxWidth: 120 }}
           onChange={(_, d) => setFilter("status", d.value)}
-          onBlur={() => setFilter("status", normalizeStatus(filters.status))}
+          onBlur={() => {
+            setOffset(0);
+            setStatusFilter(normalizeStatus);
+          }}
         />
         <Dropdown
           aria-label={tr("logs.filterReqStatus" as TK)}
@@ -1310,11 +1314,7 @@ function RequestLogs({
             setOffset(0);
             // A preset is remembered by name, so the dropdown can show it
             // after a reload instead of falling back to "custom".
-            const params = new URLSearchParams(searchParams);
-            params.delete("time");
-            if (next.timeMode && next.timeMode !== "custom") params.set("time", next.timeMode);
-            setSearchParams(params, { replace: true, preventScrollReset: true });
-            url.setMany({ start: next.start, end: next.end });
+            url.setMany(next);
           }}
         />
         {hasFilters ? (
@@ -1324,9 +1324,6 @@ function RequestLogs({
             onClick={() => {
               setOffset(0);
               url.clear();
-              const next = new URLSearchParams(searchParams);
-              next.delete("time");
-              setSearchParams(next, { replace: true, preventScrollReset: true });
             }}
           >
             {tr("logs.clearFilters" as TK)}
@@ -2115,9 +2112,9 @@ function AuditLogs({
   const notify = useNotify();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const [offset, setOffset] = useState(0);
-  const url = useUrlFilters(EMPTY_FILTERS, { timeMode: "" });
+  const url = useUrlFilters(EMPTY_FILTERS, { timeMode: "time" });
   const filters: AuditFilters = useMemo(
     () => ({ ...url.filters, timeMode: timeModeFromParams(searchParams) }),
     [url.filters, searchParams],
@@ -2349,11 +2346,7 @@ function AuditLogs({
           end={filters.end}
           onChange={(next) => {
             setOffset(0);
-            const params = new URLSearchParams(searchParams);
-            params.delete("time");
-            if (next.timeMode && next.timeMode !== "custom") params.set("time", next.timeMode);
-            setSearchParams(params, { replace: true, preventScrollReset: true });
-            url.setMany({ start: next.start, end: next.end });
+            url.setMany(next);
           }}
         />
         {hasFilters ? (
@@ -2363,9 +2356,6 @@ function AuditLogs({
             onClick={() => {
               setOffset(0);
               url.clear();
-              const next = new URLSearchParams(searchParams);
-              next.delete("time");
-              setSearchParams(next, { replace: true, preventScrollReset: true });
             }}
           >
             {ta("logs.clearFilters" as TK)}
@@ -2417,7 +2407,6 @@ function AuditLogs({
                 <TableHeaderCell>{ta("logs.detail" as TK)}</TableHeaderCell>
                 <TableHeaderCell>{ta("logs.ip" as TK)}</TableHeaderCell>
                 <TableHeaderCell>{ta("logs.userAgent" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.credential" as TK)}</TableHeaderCell>
                 {isOwner ? <TableHeaderCell>{ta("logs.sensitive" as TK)}</TableHeaderCell> : null}
               </TableRow>
             </TableHeader>
@@ -2459,6 +2448,21 @@ function AuditLogs({
                     ) : (
                       "—"
                     )}
+                    {a.credential ? (
+                      <Tooltip
+                        content={ta("logs.platformCredential" as TK, { fingerprint: a.credential })}
+                        relationship="label"
+                      >
+                        <button
+                          type="button"
+                          className={cellStyles.clickable}
+                          onClick={() => setFilter("credential", a.credential ?? "")}
+                          style={{ display: "block", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 }}
+                        >
+                          {a.credential_key ? `${a.credential_key.name}#${a.credential_key.id}` : a.credential}
+                        </button>
+                      </Tooltip>
+                    ) : null}
                   </TableCell>
                   <TableCell>
                     <button
@@ -2538,18 +2542,6 @@ function AuditLogs({
                           {a.user_agent.length > 20 ? `${a.user_agent.slice(0, 20)}…` : a.user_agent}
                         </button>
                       </Tooltip>
-                    ) : "—"}
-                  </TableCell>
-                  <TableCell style={{ fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 }}>
-                    {a.credential ? (
-                      <button
-                        type="button"
-                        className={cellStyles.clickable}
-                        title={ta("logs.clickToFilter" as TK)}
-                        onClick={() => setFilter("credential", a.credential ?? "")}
-                      >
-                        {a.credential}
-                      </button>
                     ) : "—"}
                   </TableCell>
                   {isOwner ? (

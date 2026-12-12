@@ -50,7 +50,7 @@ export {
 } from "@siiway/ui-react";
 
 export { PageHeader } from "./PageHeader";
-export { DataTable, TableEmptyRow, useCellClasses } from "./DataTable";
+export { DataTable, TableEmptyRow, useCellClasses, useRowClasses } from "./DataTable";
 export {
   Loading,
   ErrorText,

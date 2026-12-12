@@ -524,6 +524,11 @@ export interface AuditLog {
   // Platform API key fingerprint that performed the action; null for a browser
   // session.
   credential?: string | null;
+  credential_key?: {
+    id: number;
+    name: string;
+    fingerprint: string;
+  } | null;
 }
 
 export interface AuditActor {

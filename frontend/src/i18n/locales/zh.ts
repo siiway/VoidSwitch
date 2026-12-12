@@ -1227,6 +1227,7 @@ const zh: Translations = {
     modelRoute: "模型路由",
     userAgent: "User-Agent",
     credential: "凭据",
+    platformCredential: "平台 API Key {{fingerprint}}",
     clientType: "客户端",
     opencode: "OpenCode",
     opencodePlugin: "OpenCode VS 插件",

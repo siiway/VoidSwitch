@@ -47,6 +47,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useRowClasses,
   CopyButton,
 } from "../components/ui";
 import { queryEnum, useQueryState } from "../lib/queryState";
@@ -55,6 +56,7 @@ import { ModelSelectField } from "../components/ModelSelectField";
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
 
 export function Tokens() {
+  const rowClasses = useRowClasses();
   const { t: tr } = useTranslation();
   const fmt = useFormatNumber();
   type TK = keyof Translations;
@@ -304,7 +306,7 @@ export function Tokens() {
           </TableHeader>
           <TableBody>
             {filteredTokens.map((t) => (
-              <TableRow key={t.id}>
+              <TableRow key={t.id} className={!t.enabled ? rowClasses.disabled : undefined}>
                 <TableCell
                   style={{
                     color: tokens.colorNeutralForeground3,

@@ -112,6 +112,7 @@ const useStyles = makeStyles({
   },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
   muted: { color: tokens.colorNeutralForeground3 },
+  disabled: { opacity: 0.55, fontStyle: "italic" },
   // A timestamp, a model name, a status: stays on one line so the row does.
   nowrap: { whiteSpace: "nowrap" },
 });
@@ -186,6 +187,11 @@ export function DataTable({
 export function useCellClasses() {
   const styles = useStyles();
   return { numeric: styles.numeric, mono: styles.mono, muted: styles.muted, nowrap: styles.nowrap };
+}
+
+export function useRowClasses() {
+  const styles = useStyles();
+  return { disabled: styles.disabled };
 }
 
 /** A row spanning every column with one message, e.g. "No requests match these filters." */

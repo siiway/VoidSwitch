@@ -33,10 +33,19 @@ type AuditInput struct {
 	SecretKey  string
 	// Credential is the platform API key fingerprint that performed the action.
 	// Nil for browser sessions.
-	Credential *string
+	Credential  *string
+	PlatformKey *AuditPlatformKey
 	// Via is the transport ("mcp" / "rest") when a platform API key acted.
 	Via string
 }
+
+type AuditPlatformKey struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+const AuditPlatformKeyDetail = "platform_api_key"
 
 // RecordAudit writes an audit_logs row. Sensitive detail (if provided) is
 // encrypted with the app secret using the same Fernet format as Python so
@@ -51,9 +60,14 @@ func RecordAudit(db *gorm.DB, in AuditInput) error {
 		}
 	}
 
-	detail := in.Detail
-	if detail == nil {
-		detail = map[string]any{}
+	detail := make(map[string]any, len(in.Detail)+2)
+	for key, value := range in.Detail {
+		if key != AuditPlatformKeyDetail {
+			detail[key] = value
+		}
+	}
+	if in.PlatformKey != nil && in.Credential != nil && in.PlatformKey.Fingerprint == *in.Credential {
+		detail[AuditPlatformKeyDetail] = in.PlatformKey
 	}
 	if in.Via != "" {
 		if _, exists := detail["via"]; !exists {

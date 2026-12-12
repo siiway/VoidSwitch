@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   Checkbox,
   Dialog,
@@ -33,14 +34,14 @@ import {
   ArrowRightRegular,
   ArrowSwapRegular,
   ArrowUpRegular,
-  CheckmarkCircleFilled,
+  CheckmarkCircleRegular,
   ChevronDownRegular,
   ChevronRightRegular,
   DeleteRegular,
-  DismissCircleFilled,
   EditRegular,
   EyeRegular,
   KeyRegular,
+  ProhibitedRegular,
 } from "@fluentui/react-icons";
 import { useEffect, useState, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -66,6 +67,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useRowClasses,
 } from "../components/ui";
 import { queryEnum, useQueryState } from "../lib/queryState";
 
@@ -392,6 +394,7 @@ function SelectiveIgnoreRuleEditor({
 }
 
 export function Providers() {
+  const rowClasses = useRowClasses();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const notify = useNotify();
@@ -916,7 +919,7 @@ export function Providers() {
             </TableHeader>
             <TableBody>
               {filteredProviders.map((p) => (
-              <TableRow key={p.id}>
+              <TableRow key={p.id} className={!p.enabled ? rowClasses.disabled : undefined}>
                 <TableCell>{p.name}</TableCell>
                 <TableCell>{p.type}</TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
@@ -929,66 +932,9 @@ export function Providers() {
                   {p.added_by_name ?? "—"}
                 </TableCell>
                 <TableCell>
-                  {canEdit(p) ? (
-                    <Tooltip
-                      content={
-                        p.enabled
-                          ? t("providers.clickToDisable" as TK)
-                          : t("providers.clickToEnable" as TK)
-                      }
-                      relationship="label"
-                    >
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        onClick={() => toggleEnabled(p)}
-                        aria-label={
-                          p.enabled
-                            ? t("providers.clickToDisable" as TK)
-                            : t("providers.clickToEnable" as TK)
-                        }
-                        icon={
-                          p.enabled ? (
-                            <CheckmarkCircleFilled
-                              style={{ color: tokens.colorPaletteGreenForeground1 }}
-                            />
-                          ) : (
-                            <DismissCircleFilled
-                              style={{ color: tokens.colorPaletteRedForeground1 }}
-                            />
-                          )
-                        }
-                      />
-                    </Tooltip>
-                  ) : (
-                    <Tooltip
-                      content={
-                        p.enabled
-                          ? t("providers.enabled" as TK)
-                          : t("providers.disabled" as TK)
-                      }
-                      relationship="label"
-                    >
-                      <span
-                        style={{ display: "inline-flex" }}
-                        aria-label={
-                          p.enabled
-                            ? t("providers.enabled" as TK)
-                            : t("providers.disabled" as TK)
-                        }
-                      >
-                        {p.enabled ? (
-                          <CheckmarkCircleFilled
-                            style={{ color: tokens.colorPaletteGreenForeground1 }}
-                          />
-                        ) : (
-                          <DismissCircleFilled
-                            style={{ color: tokens.colorPaletteRedForeground1 }}
-                          />
-                        )}
-                      </span>
-                    </Tooltip>
-                  )}
+                  <Badge color={p.enabled ? "success" : "subtle"} appearance="filled">
+                    {p.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
+                  </Badge>
                 </TableCell>
                 <TableCell>
                   <Tooltip content={t("providers.keys" as TK)} relationship="label">
@@ -1000,6 +946,19 @@ export function Providers() {
                       aria-label={t("providers.keys" as TK)}
                     />
                   </Tooltip>
+                  {canEdit(p) && (
+                    <Tooltip
+                      content={p.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
+                      relationship="label"
+                    >
+                      <Button
+                        icon={p.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />}
+                        appearance="subtle"
+                        onClick={() => toggleEnabled(p)}
+                        aria-label={p.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
+                      />
+                    </Tooltip>
+                  )}
                   {canEdit(p) && (
                     <Tooltip content={t("common.edit" as TK)} relationship="label">
                       <Button

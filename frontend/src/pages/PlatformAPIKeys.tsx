@@ -54,6 +54,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useRowClasses,
   useCopy,
   CopyButton,
 } from "../components/ui";
@@ -391,6 +392,7 @@ function scopeActive(key: PlatformAPIKey, scope: string): boolean {
 }
 
 export function PlatformAPIKeys() {
+  const rowClasses = useRowClasses();
   const { t } = useTranslation();
   type TK = keyof Translations;
   const notify = useNotify();
@@ -638,7 +640,7 @@ export function PlatformAPIKeys() {
           </TableHeader>
           <TableBody>
             {(list.data ?? []).map((key) => (
-              <TableRow key={key.id}>
+              <TableRow key={key.id} className={!key.enabled ? rowClasses.disabled : undefined}>
                 <TableCell>{key.name}</TableCell>
                 <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {key.key_prefix}

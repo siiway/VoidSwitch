@@ -36,6 +36,7 @@ import {
   formatDate,
   useAsync,
   useNotify,
+  useRowClasses,
 } from "../components/ui";
 import { queryEnum, queryStrings, useQueryState } from "../lib/queryState";
 
@@ -45,6 +46,7 @@ const OWNER_TIER = OWNER_ROLES;
 const ROLE_RANK: Record<Role, number> = { member: 1, admin: 2, "co-owner": 3, owner: 3 };
 
 export function Users() {
+  const rowClasses = useRowClasses();
   const { t } = useTranslation();
   type TK = keyof Translations;
   const notify = useNotify();
@@ -283,7 +285,7 @@ export function Users() {
           </TableHeader>
           <TableBody>
             {filteredUsers.map((u) => (
-              <TableRow key={u.id}>
+              <TableRow key={u.id} className={!u.enabled ? rowClasses.disabled : undefined}>
                 <TableCell>
                   <UserHandle
                     handle={`${u.username || u.sub || u.name}#${u.id}`}

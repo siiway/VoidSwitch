@@ -1265,6 +1265,7 @@ const en = {
     modelRoute: "Model route",
     userAgent: "User-Agent",
     credential: "Credential",
+    platformCredential: "Platform API Key {{fingerprint}}",
     clientType: "Client",
     opencode: "OpenCode",
     opencodePlugin: "OpenCode VS Plugin",

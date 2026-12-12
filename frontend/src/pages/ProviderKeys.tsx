@@ -59,6 +59,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useRowClasses,
 } from "../components/ui";
 
 
@@ -87,6 +88,7 @@ function formatBalance(balance: Record<string, unknown> | undefined): string {
 }
 
 export function ProviderKeys() {
+  const rowClasses = useRowClasses();
   const { id } = useParams();
   const providerId = Number(id);
   const navigate = useNavigate();
@@ -1342,6 +1344,7 @@ export function ProviderKeys() {
             {rows.map((k, idx) => (
               <TableRow
                 key={k.id}
+                className={k.status === "disabled" ? rowClasses.disabled : undefined}
                 onDragOver={(e) => {
                   if (isStaff && dragId != null) {
                     e.preventDefault();

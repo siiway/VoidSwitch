@@ -11,7 +11,7 @@
 // in a filter doesn't fill the history with every keystroke.
 
 import { useCallback, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 /**
  * Reads one key's values from the query; writes them back. `null` removes
@@ -72,6 +72,21 @@ export type QueryState<T, W = T> = [T, (next: W | ((current: T) => W)) => void];
 
 const isUpdater = <T, W,>(next: unknown): next is (current: T) => W => typeof next === "function";
 
+const pendingParams = new WeakMap<object, URLSearchParams>();
+
+function useQueryParams() {
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const update = useCallback((apply: (current: URLSearchParams) => URLSearchParams) => {
+    const current = pendingParams.get(location) ?? new URLSearchParams(location.search);
+    const next = apply(new URLSearchParams(current));
+    if (next.toString() === current.toString()) return;
+    pendingParams.set(location, next);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }, [location, setParams]);
+  return [params, update] as const;
+}
+
 /**
  * One piece of page state, kept in the query string under `key`.
  *
@@ -84,7 +99,7 @@ export function useQueryState<T, W = T>(
   fallback: T,
   codec: QueryCodec<T, W> = queryString as unknown as QueryCodec<T, W>,
 ): QueryState<T, W> {
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useQueryParams();
   const value = useMemo(() => {
     const values = params.getAll(key);
     return values.length === 0 ? fallback : codec.parse(values);
@@ -94,7 +109,7 @@ export function useQueryState<T, W = T>(
 
   const set = useCallback(
     (next: W | ((current: T) => W)) => {
-      setParams(
+      update(
         (prev) => {
           const updated = new URLSearchParams(prev);
           const had = prev.getAll(key).length > 0;
@@ -105,10 +120,9 @@ export function useQueryState<T, W = T>(
           for (const v of serialized ?? []) updated.append(key, v);
           return updated;
         },
-        { replace: true, preventScrollReset: true },
       );
     },
-    [setParams, key, codec, fallback],
+    [update, key, codec, fallback],
   );
 
   return [value, set];
@@ -129,7 +143,7 @@ export function useUrlFilters<F extends object>(
   defaults: F,
   names: Partial<Record<keyof F, string>> = {},
 ): UrlFilters<F> {
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useQueryParams();
   const filters = useMemo(() => {
     const result: Record<string, string> = { ...(defaults as Record<string, string>) };
     for (const key of Object.keys(defaults)) {
@@ -146,17 +160,18 @@ export function useUrlFilters<F extends object>(
   // Writes the given filters to the URL; an empty value removes the key.
   const write = useCallback(
     (patch: Record<string, string>) => {
-      const next = new URLSearchParams(params);
-      for (const key of Object.keys(patch)) {
-        const name = names[key as keyof F] ?? key;
-        if (!name) continue;
-        const value = patch[key];
-        if (value) next.set(name, value);
-        else next.delete(name);
-      }
-      setParams(next, { replace: true, preventScrollReset: true });
+      update((next) => {
+        for (const key of Object.keys(patch)) {
+          const name = names[key as keyof F] ?? key;
+          if (!name) continue;
+          const value = patch[key];
+          if (value) next.set(name, value);
+          else next.delete(name);
+        }
+        return next;
+      });
     },
-    [params, setParams, names],
+    [update, names],
   );
 
   const set = useCallback((key: keyof F, value: string) => write({ [key]: value }), [write]);
@@ -196,10 +211,10 @@ export interface UrlFilters<F> {
  * removed; keys not mentioned are left as they are.
  */
 export function useQueryPatch() {
-  const [, setParams] = useSearchParams();
+  const [, update] = useQueryParams();
   return useCallback(
     (patch: Record<string, string | string[] | number | null>) => {
-      setParams(
+      update(
         (prev) => {
           const updated = new URLSearchParams(prev);
           for (const [key, value] of Object.entries(patch)) {
@@ -212,10 +227,9 @@ export function useQueryPatch() {
           }
           return updated;
         },
-        { replace: true, preventScrollReset: true },
-      )
+      );
     },
-    [setParams],
+    [update],
   );
 }
 

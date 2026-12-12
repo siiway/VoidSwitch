@@ -85,7 +85,8 @@ type auditLogView struct {
 	HasSensitive bool            `json:"has_sensitive"`
 	// Credential is the platform API key fingerprint that performed the action,
 	// null when a browser session did.
-	Credential *string `json:"credential"`
+	Credential    *string                `json:"credential"`
+	CredentialKey *core.AuditPlatformKey `json:"credential_key"`
 }
 
 func jsonAny(j database.JSON) any {
@@ -885,13 +886,70 @@ func (a *App) auditLogsQuery(c *gin.Context, uv *core.UserView) *gorm.DB {
 }
 
 func toAuditLogView(r *database.AuditLog) auditLogView {
-	return auditLogView{
+	v := auditLogView{
 		ID: r.ID, TS: r.TS, ActorSub: r.ActorSub, ActorName: r.ActorName,
 		Action: r.Action, Scope: r.Scope, TargetType: r.TargetType,
 		TargetID: r.TargetID, Detail: jsonObject(r.Detail), IP: r.IP,
 		UserAgent: r.UserAgent, HasSensitive: r.SensitiveCiphertext != nil && *r.SensitiveCiphertext != "",
 		Credential: r.Credential,
 	}
+	var detail map[string]json.RawMessage
+	if json.Unmarshal(r.Detail, &detail) == nil {
+		var key core.AuditPlatformKey
+		if r.Credential != nil && json.Unmarshal(detail[core.AuditPlatformKeyDetail], &key) == nil &&
+			key.ID > 0 && key.Fingerprint == *r.Credential {
+			v.CredentialKey = &key
+		}
+		if _, exists := detail[core.AuditPlatformKeyDetail]; exists {
+			delete(detail, core.AuditPlatformKeyDetail)
+			if encoded, err := json.Marshal(detail); err == nil {
+				v.Detail = encoded
+			}
+		}
+	}
+	return v
+}
+
+func (a *App) enrichAuditCredentials(items []auditLogView) error {
+	fingerprints := make([]string, 0, len(items))
+	for i := range items {
+		if items[i].CredentialKey == nil && items[i].Credential != nil {
+			fingerprints = append(fingerprints, *items[i].Credential)
+		}
+	}
+	if len(fingerprints) == 0 {
+		return nil
+	}
+	var keys []struct {
+		ID        int
+		Name      string
+		KeyPrefix string
+		ActorSub  string
+	}
+	if err := a.GDB.Table("platform_api_keys AS k").
+		Select("k.id, k.name, k.key_prefix, u.sub AS actor_sub").
+		Joins("JOIN users AS u ON u.id = k.user_id").
+		Where("k.key_prefix IN ?", fingerprints).Scan(&keys).Error; err != nil {
+		return err
+	}
+	byFingerprint := make(map[string][]int, len(keys))
+	for i := range keys {
+		byFingerprint[keys[i].KeyPrefix] = append(byFingerprint[keys[i].KeyPrefix], i)
+	}
+	for i := range items {
+		v := &items[i]
+		if v.CredentialKey != nil || v.Credential == nil || v.ActorSub == nil {
+			continue
+		}
+		matches := byFingerprint[*v.Credential]
+		if len(matches) == 1 {
+			key := keys[matches[0]]
+			if key.ActorSub == *v.ActorSub {
+				v.CredentialKey = &core.AuditPlatformKey{ID: key.ID, Name: key.Name, Fingerprint: key.KeyPrefix}
+			}
+		}
+	}
+	return nil
 }
 
 func (a *App) logsAuditList(c *gin.Context) {
@@ -912,6 +970,10 @@ func (a *App) logsAuditList(c *gin.Context) {
 	items := make([]auditLogView, 0, len(rows))
 	for i := range rows {
 		items = append(items, toAuditLogView(&rows[i]))
+	}
+	if err := a.enrichAuditCredentials(items); err != nil {
+		a.internal(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"items": items, "total": total, "limit": limit, "offset": offset,

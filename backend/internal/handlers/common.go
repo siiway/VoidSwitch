@@ -41,8 +41,11 @@ func (a *App) internal(c *gin.Context, err error) {
 // forgotten on a new call site.
 func (a *App) audit(c *gin.Context, in core.AuditInput) error {
 	if cred := core.GetPlatformCredential(c); cred != nil {
-		if in.Credential == nil {
-			in.Credential = strPtr(cred.Fingerprint)
+		in.Credential = strPtr(cred.Fingerprint)
+		if cred.Key != nil {
+			in.PlatformKey = &core.AuditPlatformKey{
+				ID: cred.Key.ID, Name: cred.Key.Name, Fingerprint: cred.Fingerprint,
+			}
 		}
 		if in.Via == "" {
 			if cred.ViaMCP {

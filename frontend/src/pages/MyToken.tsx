@@ -49,6 +49,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useRowClasses,
 } from "../components/ui";
 import { buildOpencodeConfig, type ModelInfo } from "../lib/opencodeConfig";
 import { ModelSelectField } from "../components/ModelSelectField";
@@ -132,6 +133,7 @@ function CodeBlock({ code }: { code: string }) {
 }
 
 export function MyToken() {
+  const rowClasses = useRowClasses();
   const notify = useNotify();
   const confirm = useConfirm();
   const { t, i18n } = useTranslation();
@@ -661,7 +663,7 @@ export function MyToken() {
           </TableHeader>
           <TableBody>
             {(tokensList.data ?? []).map((token) => (
-              <TableRow key={token.id}>
+              <TableRow key={token.id} className={!token.enabled ? rowClasses.disabled : undefined}>
                 <TableCell>{token.name}</TableCell>
                 <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {token.token_prefix}
