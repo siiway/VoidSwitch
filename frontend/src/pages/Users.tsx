@@ -19,7 +19,7 @@ import {
   SignOutRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -37,6 +37,7 @@ import {
   useAsync,
   useNotify,
 } from "../components/ui";
+import { queryEnum, queryStrings, useQueryState } from "../lib/queryState";
 
 const ASSIGNABLE_ROLES: Role[] = ["admin", "member"];
 // Owner tier reused from the shared role constants (see src/auth/constants.ts).
@@ -56,13 +57,22 @@ export function Users() {
     managedGroupNames,
   } = useAuth();
   const users = useAsync<User[]>(() => api.get("/api/admin/users"));
-  const [userSearch, setUserSearch] = useState("");
-  const [userFilterRoles, setUserFilterRoles] = useState<Set<string>>(new Set());
-  const [userFilterStatus, setUserFilterStatus] = useState("");
+  // The filters are in the URL, so a filtered view can be reloaded and shared.
+  const [userSearch, setUserSearch] = useQueryState("q", "");
+  const [userFilterRolesList, setUserFilterRolesList] = useQueryState("role", [], queryStrings);
+  const userFilterRoles = useMemo(() => new Set(userFilterRolesList), [userFilterRolesList]);
+  const setUserFilterRoles = (next: Set<string>) => setUserFilterRolesList([...next]);
+  const [userFilterStatus, setUserFilterStatus] = useQueryState(
+    "status",
+    "",
+    queryEnum(["enabled", "disabled"] as const, ""),
+  );
   // Group filter for the role-group-admin view. Ignored when the caller is
   // staff (they see everyone, no group scoping happens on the frontend). See
   // CONTEXT.md § "Role groups" for the model.
-  const [groupFilters, setGroupFilters] = useState<Set<string>>(new Set());
+  const [groupFiltersList, setGroupFiltersList] = useQueryState("group", [], queryStrings);
+  const groupFilters = useMemo(() => new Set(groupFiltersList), [groupFiltersList]);
+  const setGroupFilters = (next: Set<string>) => setGroupFiltersList([...next]);
 
   const filteredUsers = useMemo(() => {
     if (!users.data) return [];

@@ -1,55 +1,88 @@
+// The sign-in page. Signs in through Prism (the identity provider), with a
+// login token, or — in development — as the owner.
+//
+// When a session runs out, the page the person was on is remembered
+// (see lib/redirect.ts). This page says so, and sends them back after signing
+// in. With OAuth the browser leaves for the identity provider and back: the
+// page's path is signed into the login state and returns in the callback's
+// URL fragment. If a valid session already exists (another tab signed in
+// meanwhile), the person goes straight back without seeing the form for long.
+
 import {
   Button,
   Divider,
   Field,
-  Input,
+  MessageBar,
+  MessageBarBody,
   Spinner,
   Text,
-  Tooltip,
+  makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { WeatherMoonRegular, WeatherSunnyRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { KeyRegular } from "@fluentui/react-icons";
+import { AuthShell, ThemeMenu } from "@siiway/ui-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import { useTheme } from "../theme/ThemeContext";
-import { AuthShell } from "../components/AuthShell";
-import { ErrorText } from "../components/ui";
-import type { AuthConfig } from "../api/types";
+import { buildLabel, useSiteConfig } from "../site/SiteConfigContext";
+import { PasswordInput } from "../components/ui";
+import { peekRedirect, takeRedirect } from "../lib/redirect";
 import type { Translations } from "../i18n/locales/en";
 
 type TK = keyof Translations;
 
+const useStyles = makeStyles({
+  title: { margin: 0, letterSpacing: "-0.02em", textAlign: "center" },
+  tagline: { color: tokens.colorNeutralForeground3, textAlign: "center" },
+  returnBar: { width: "100%" },
+  backLink: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
+    fontSize: "13px",
+    color: tokens.colorNeutralForeground3,
+    "&:hover": { color: tokens.colorNeutralForeground1 },
+  },
+  footer: { color: tokens.colorNeutralForeground4, textAlign: "center" },
+});
+
 export function Login() {
+  const styles = useStyles();
   const { t } = useTranslation();
   const { user, loading, login, tokenLogin, devLogin } = useAuth();
-  const { scheme, toggle } = useTheme();
+  const { config } = useSiteConfig();
   const navigate = useNavigate();
-  const [config, setConfig] = useState<AuthConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
   const [loginToken, setLoginToken] = useState("");
 
+  const redirectTo = peekRedirect();
+  // The path goes to the backend with the login request, so the OAuth round
+  // trip can bring it back. `rememberRedirect` keeps it for the other ways in.
+  const startOAuth = () => login(redirectTo);
+
+  // Already signed in on arrival — the session ran out in another tab and
+  // that tab's sign-in has since restored it: go back to the page. A sign-in
+  // made on this page navigates itself, and must not be navigated again from
+  // here (the second hop would find the remembered page already taken).
+  const signedInHere = useRef(false);
   useEffect(() => {
-    if (!loading && user) navigate("/", { replace: true });
+    if (loading || !user || signedInHere.current) return;
+    const back = takeRedirect();
+    navigate(back ?? "/", { replace: true });
   }, [loading, user, navigate]);
 
-  useEffect(() => {
-    api
-      .get<AuthConfig>("/api/auth/config")
-      .then(setConfig)
-      .catch(() => setConfig(null));
-  }, []);
-
-  async function handleDev() {
+  async function run(signIn: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
-      await devLogin();
-      navigate("/", { replace: true });
+      // `devLogin` and `tokenLogin` arm the announcements popup themselves.
+      signedInHere.current = true;
+      await signIn();
+      const back = takeRedirect();
+      navigate(back ?? "/", { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -57,85 +90,50 @@ export function Login() {
     }
   }
 
-  async function handleTokenLogin() {
-    setBusy(true);
-    setError(null);
-    try {
-      await tokenLogin(loginToken);
-      navigate("/", { replace: true });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const version = config
-    ? `VoidSwitch v${config.version}${config.commit ? ` (${config.commit})` : ""}`
-    : "VoidSwitch";
+  const version = buildLabel(config);
 
   return (
-    <AuthShell hideBrand>
-      <Tooltip content={t("login.toggleTheme" as TK)} relationship="label">
-        <Button
-          appearance="subtle"
-          aria-label={t("login.toggleTheme" as TK)}
-          icon={
-            scheme === "dark" ? <WeatherSunnyRegular /> : <WeatherMoonRegular />
-          }
-          onClick={toggle}
-          style={{ position: "absolute", top: 16, right: 16, zIndex: 2 }}
-        />
-      </Tooltip>
+    <AuthShell maxWidth={380}>
+      <div style={{ position: "absolute", top: 12, right: 12 }}>
+        <ThemeMenu label={t("login.toggleTheme" as TK)} />
+      </div>
 
-      <div style={{ textAlign: "center" }}>
-        <Text size={700} weight="bold" block style={{ marginBottom: 6 }}>
+      <div>
+        <Text size={600} weight="bold" className={styles.title} block>
           {t("login.brand" as TK)}
         </Text>
-        <Text
-          size={300}
-          block
-          style={{ color: tokens.colorNeutralForeground3 }}
-        >
+        <Text size={300} className={styles.tagline} block>
           {t("login.tagline" as TK)}
         </Text>
       </div>
 
+      {redirectTo ? (
+        <MessageBar className={styles.returnBar} intent="info">
+          <MessageBarBody>{t("common.signInExpired" as TK)}</MessageBarBody>
+        </MessageBar>
+      ) : null}
+
       {loading ? (
-        <div style={{ display: "grid", placeItems: "center" }}>
-          <Spinner label={t("login.checking" as TK)} />
+        <div style={{ display: "grid", placeItems: "center", padding: 24 }}>
+          <Spinner size="small" label={t("login.checking" as TK)} />
         </div>
       ) : (
         <>
-          <Button
-            appearance="primary"
-            size="large"
-            onClick={login}
-            disabled={busy}
-            style={{ width: "100%" }}
-          >
+          <Button appearance="primary" size="large" onClick={startOAuth} disabled={busy}>
             {t("login.signIn" as TK)}
           </Button>
-          {config?.dev_mode ? (
+          {config.dev_mode ? (
             <>
               <Divider>{t("login.devMode" as TK)}</Divider>
               <Button
                 appearance="outline"
                 size="large"
-                onClick={handleDev}
+                onClick={() => void run(devLogin)}
                 disabled={busy}
-                style={{ width: "100%" }}
               >
                 {t("login.devSignIn" as TK)}
               </Button>
-              <Text
-                size={200}
-                block
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  textAlign: "center",
-                }}
-              >
+              <Text size={200} className={styles.tagline} block>
                 {t("login.devHint" as TK)}
               </Text>
             </>
@@ -144,27 +142,29 @@ export function Login() {
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <Divider>{t("login.tokenDivider" as TK)}</Divider>
               <Field label={t("login.tokenLabel" as TK)}>
-                <Input
-                  type="password"
+                <PasswordInput
                   value={loginToken}
                   disabled={busy}
                   onChange={(_, d) => setLoginToken(d.value)}
+                  autoComplete="off"
                 />
               </Field>
               <Button
                 appearance="outline"
+                icon={<KeyRegular />}
                 disabled={busy || !loginToken.trim()}
-                onClick={handleTokenLogin}
+                onClick={() => void run(() => tokenLogin(loginToken.trim()))}
               >
                 {t("login.tokenSubmit" as TK)}
               </Button>
             </div>
           ) : null}
-          {error ? <ErrorText error={error} /> : null}
+          {error ? <MessageBar intent="error">{error}</MessageBar> : null}
         </>
       )}
-      <div style={{ textAlign: "center", display: "grid", gap: 4 }}>
-        {!tokenOpen ? (
+
+      <div style={{ display: "grid", gap: 4, justifyItems: "center" }}>
+        {!tokenOpen && !loading ? (
           <Button
             appearance="transparent"
             size="small"
@@ -174,9 +174,11 @@ export function Login() {
             {t("login.useToken" as TK)}
           </Button>
         ) : null}
-        <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-          {version}
-        </Text>
+        {version ? (
+          <Text size={100} className={styles.footer}>
+            {t("nav.brand" as TK)} {version}
+          </Text>
+        ) : null}
       </div>
     </AuthShell>
   );

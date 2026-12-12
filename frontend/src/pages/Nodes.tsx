@@ -44,6 +44,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import type { Translations } from "../i18n/locales/en";
 import { api } from "../api/client";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
 import type { Node, NodeGroup, NodeGroupMember, NodeHealth, NodeHealthSample, NodeProbe } from "../api/types";
 import {
@@ -57,7 +58,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { EmptyState } from "../components/EmptyState";
+import { EmptyState } from "../components/ui";
 
 type TK = keyof Translations;
 
@@ -127,9 +128,7 @@ export function Nodes() {
   const confirm = useConfirm();
   const navigate = useNavigate();
   const { isOwner } = useAuth();
-  const config = useAsync<{ proxy_switching_enabled?: boolean }>(() =>
-    api.get("/api/auth/config"),
-  );
+  const { config } = useSiteConfig();
   const nodes = useAsync<Node[]>(() => api.get("/api/admin/nodes"));
   const groups = useAsync<NodeGroup[]>(() => api.get("/api/admin/node-groups"));
 
@@ -453,7 +452,7 @@ export function Nodes() {
   }
 
   // Proxy switching disabled
-  if (config.data?.proxy_switching_enabled === false) {
+  if (config.proxy_switching_enabled === false) {
     return (
       <div>
         <PageHeader
@@ -600,7 +599,7 @@ export function Nodes() {
                     {n.note || <span style={{ color: tokens.colorNeutralForeground3 }}>—</span>}
                   </span>
                 </TableCell>
-                <TableCell style={{ fontFamily: "monospace" }}>
+                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {n.url || "(direct)"}
                 </TableCell>
                 <TableCell>{n.type}</TableCell>
@@ -1068,7 +1067,7 @@ export function Nodes() {
               <div
                 style={{
                   color: tokens.colorNeutralForeground3,
-                  fontFamily: "monospace",
+                  fontFamily: tokens.fontFamilyMonospace,
                   marginBottom: 8,
                 }}
               >

@@ -45,7 +45,9 @@ import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
 import { useSearchParams } from "react-router-dom";
+import { queryEnum, queryNumber, useQueryState, useUrlFilters } from "../lib/queryState";
 import { api, getToken, API_BASE } from "../api/client";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
 import { isRequestLog } from "../api/types";
 import type {
@@ -71,6 +73,9 @@ import {
   useConfirm,
   useDebouncedValue,
   useNotify,
+  useCellClasses,
+  CopyableCode,
+  CopyField,
 } from "../components/ui";
 import { useLiveLogCap } from "../lib/prefs";
 
@@ -455,10 +460,8 @@ export function Logs() {
   const { isStaff, isRoleGroupAdmin, managedGroupNames } = useAuth();
   const [refreshKey, setRefreshKey] = useState(0);
   const [liveEnabled, setLiveEnabled] = useState(false);
-  const config = useAsync<{ logs_page_size?: number }>(() =>
-    api.get("/api/auth/config"),
-  );
-  const pageSize = Math.max(1, config.data?.logs_page_size || DEFAULT_PAGE);
+  const { config: site } = useSiteConfig();
+  const pageSize = Math.max(1, site.logs_page_size || DEFAULT_PAGE);
 
   return (
     <div>
@@ -482,7 +485,7 @@ export function Logs() {
           </MessageBarBody>
         </MessageBar>
       )}
-      <div style={{ marginTop: 16 }}>
+      <div>
         <RequestLogs
           refreshKey={refreshKey}
           pageSize={pageSize}
@@ -532,10 +535,8 @@ export function Audit() {
   type TK = keyof Translations;
   const { isRoleGroupAdmin, managedGroupNames } = useAuth();
   const [refreshKey, setRefreshKey] = useState(0);
-  const config = useAsync<{ logs_page_size?: number }>(() =>
-    api.get("/api/auth/config"),
-  );
-  const pageSize = Math.max(1, config.data?.logs_page_size || DEFAULT_PAGE);
+  const { config: site } = useSiteConfig();
+  const pageSize = Math.max(1, site.logs_page_size || DEFAULT_PAGE);
 
   return (
     <div>
@@ -554,7 +555,7 @@ export function Audit() {
           </MessageBarBody>
         </MessageBar>
       )}
-      <div style={{ marginTop: 16 }}>
+      <div>
         <AuditLogs refreshKey={refreshKey} pageSize={pageSize} />
       </div>
     </div>
@@ -589,17 +590,12 @@ const EMPTY_REQUEST_FILTERS: RequestFilters = {
   end: "",
 };
 
-function requestFiltersFromParams(params: URLSearchParams): RequestFilters {
-  return {
-    ...EMPTY_REQUEST_FILTERS,
-    model: params.get("model") || "",
-    user_sub: params.get("user_sub") || "",
-    token_id: params.get("token_id") || "",
-    provider: params.get("provider") || "",
-    client_ip: params.get("client_ip") || "",
-    status: params.get("status_code") || "",
-    req_status: params.get("req_status") || "",
-  };
+// The time preset the page was left in: named in the URL when it was a
+// preset, "custom" when a range was given, none otherwise.
+function timeModeFromParams(params: URLSearchParams): TimeMode {
+  const named = params.get("time");
+  if (named === "1h" || named === "24h" || named === "7d" || named === "30d") return named;
+  return params.get("start") ? "custom" : "";
 }
 
 // A lone 1-5 digit means "the whole class": expand it to e.g. "4xx" on blur so
@@ -861,25 +857,34 @@ function RequestLogs({
   const { isOwner, isStaff: isStaffView, isRoleGroupAdmin: isRoleGroupAdminView } = useAuth();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
+  const cell = useCellClasses();
   const notify = useNotify();
   const [liveLogCap] = useLiveLogCap();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [offset, setOffset] = useState(0);
-  const [filters, setFilters] = useState<RequestFilters>(() =>
-    requestFiltersFromParams(searchParams),
+  const url = useUrlFilters(EMPTY_REQUEST_FILTERS, {
+    status: "status_code",
+    timeMode: "",
+  });
+  const filters: RequestFilters = useMemo(
+    () => ({ ...url.filters, timeMode: timeModeFromParams(searchParams) }),
+    [url.filters, searchParams],
   );
   const [goToId, setGoToId] = useState("");
+  // The open detail dialog is in the URL too (`detail` and `mode`), so a
+  // reload or a shared link brings it back up.
+  const [detailId, setDetailId] = useQueryState("detail", null, queryNumber);
+  const [detailModeParam] = useQueryState(
+    "mode",
+    "info",
+    queryEnum(["info", "debug"] as const, "info"),
+  );
   const [detailLog, setDetailLog] = useState<RequestLogDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailMode, setDetailMode] = useState<"info" | "debug">("info");
   // Guard against a detail fetch resolving after the dialog was closed (or a
   // different row opened): only the latest request may populate the dialog.
   const detailReqRef = useRef<{ id: number; mode: "info" | "debug" } | null>(null);
-
-  useEffect(() => {
-    setFilters(requestFiltersFromParams(searchParams));
-    setOffset(0);
-  }, [searchParams]);
 
   const options = useAsync<RequestFilterOptions>(
     () => api.get("/api/admin/logs/requests/filters"),
@@ -1023,11 +1028,12 @@ function RequestLogs({
     key: K,
     value: RequestFilters[K],
   ) {
+    if (key === "timeMode") return;
     setOffset(0);
-    setFilters((f) => ({ ...f, [key]: value }));
+    url.set(key, String(value ?? ""));
   }
 
-  const hasFilters = Object.values(filters).some((v) => v !== "");
+  const hasFilters = url.any;
 
   async function jumpToId() {
     const id = Number(goToId.trim());
@@ -1052,9 +1058,26 @@ function RequestLogs({
     }
   }
 
+  function closeDetail() {
+    detailReqRef.current = null;
+    setDetailLog(null);
+    setDetailId(null);
+    setDetailMode("info");
+  }
+
   async function openRequestById(mode: "info" | "debug") {
     const id = Number(goToId.trim());
     if (!Number.isInteger(id) || id <= 0) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("detail", String(id));
+    if (mode === "debug") next.set("mode", "debug");
+    else next.delete("mode");
+    setSearchParams(next, { replace: true, preventScrollReset: true });
+  }
+
+  // Loads the detail for `id` into the dialog. The URL is the source of
+  // truth for which row is open, so this is also what a shared link runs.
+  async function loadDetail(id: number, mode: "info" | "debug") {
     const reqId = { id, mode };
     detailReqRef.current = reqId;
     setDetailLoading(true);
@@ -1080,7 +1103,7 @@ function RequestLogs({
     }
   }
 
-  async function openDetail(r: RequestLog, mode: "info" | "debug") {
+  async function loadRowDetail(r: RequestLog, mode: "info" | "debug") {
     const reqId = { id: r.id, mode };
     detailReqRef.current = reqId;
     setDetailLoading(true);
@@ -1102,6 +1125,28 @@ function RequestLogs({
     } finally {
       if (detailReqRef.current === reqId) setDetailLoading(false);
     }
+  }
+
+  // Which dialog is open comes from the URL. When `detail` names a row
+  // that's on the page, its own data seeds the dialog at once and the full
+  // detail follows; otherwise the detail is fetched by id.
+  useEffect(() => {
+    if (detailId == null) return;
+    const mode = detailModeParam;
+    const row = (logs.data?.items ?? []).find((r) => r.id === detailId);
+    if (row) void loadRowDetail(row, mode);
+    else void loadDetail(detailId, mode);
+    // Runs when the URL's detail changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailId, detailModeParam]);
+
+  function openDetail(r: RequestLog, mode: "info" | "debug") {
+    setDetailMode(mode);
+    const next = new URLSearchParams(searchParams);
+    next.set("detail", String(r.id));
+    if (mode === "debug") next.set("mode", "debug");
+    else next.delete("mode");
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }
 
   async function downloadDetail() {
@@ -1244,7 +1289,13 @@ function RequestLogs({
           end={filters.end}
           onChange={(next) => {
             setOffset(0);
-            setFilters((f) => ({ ...f, ...next }));
+            // A preset is remembered by name, so the dropdown can show it
+            // after a reload instead of falling back to "custom".
+            const params = new URLSearchParams(searchParams);
+            params.delete("time");
+            if (next.timeMode && next.timeMode !== "custom") params.set("time", next.timeMode);
+            setSearchParams(params, { replace: true, preventScrollReset: true });
+            url.setMany({ start: next.start, end: next.end });
           }}
         />
         {hasFilters ? (
@@ -1253,7 +1304,10 @@ function RequestLogs({
             icon={<DismissRegular />}
             onClick={() => {
               setOffset(0);
-              setFilters(EMPTY_REQUEST_FILTERS);
+              url.clear();
+              const next = new URLSearchParams(searchParams);
+              next.delete("time");
+              setSearchParams(next, { replace: true, preventScrollReset: true });
             }}
           >
             {tr("logs.clearFilters" as TK)}
@@ -1310,7 +1364,7 @@ function RequestLogs({
             gap: 8,
             marginBottom: 8,
             padding: "6px 10px",
-            borderRadius: 6,
+            borderRadius: tokens.borderRadiusMedium,
             background: tokens.colorNeutralBackground3,
             color: tokens.colorNeutralForeground2,
             fontSize: 12,
@@ -1331,7 +1385,7 @@ function RequestLogs({
         </div>
       ) : null}
       <div ref={containerRef}>
-      <DataTable ariaLabel={tr("logs.requests" as TK)} minWidth={960}>
+      <DataTable ariaLabel={tr("logs.requests" as TK)} minWidth={960} stickyHeader pinFirstColumn>
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{tr("logs.id" as TK)}</TableHeaderCell>
@@ -1359,13 +1413,13 @@ function RequestLogs({
               <TableCell
                 style={{
                   color: tokens.colorNeutralForeground3,
-                  fontFamily: "monospace",
+                  fontFamily: tokens.fontFamilyMonospace,
                   whiteSpace: "nowrap",
                 }}
               >
                 {r.id}
               </TableCell>
-              <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+              <TableCell className={cell.nowrap} style={{ color: tokens.colorNeutralForeground3 }}>
                 {formatDate(r.started_at ?? r.ts)}
               </TableCell>
               <TableCell>
@@ -1417,7 +1471,7 @@ function RequestLogs({
                 {r.model ? (
                   <button
                     type="button"
-                    className={cellStyles.clickable}
+                    className={`${cellStyles.clickable} ${cell.nowrap}`}
                     title={tr("logs.clickToFilter" as TK)}
                     onClick={() => setFilter("model", r.model ?? "")}
                   >
@@ -1430,7 +1484,7 @@ function RequestLogs({
               <TableCell
                 style={{
                   color: tokens.colorNeutralForeground3,
-                  fontFamily: "monospace",
+                  fontFamily: tokens.fontFamilyMonospace,
                   fontSize: 12,
                   // Reserve room for an IPv4 address plus a little slack; longer
                   // values (IPv6) are ellipsized by the cell.
@@ -1517,7 +1571,7 @@ function RequestLogs({
               <TableCell
                 style={{
                   color: tokens.colorNeutralForeground3,
-                  fontFamily: "monospace",
+                  fontFamily: tokens.fontFamilyMonospace,
                   fontSize: 12,
                   whiteSpace: "nowrap",
                 }}
@@ -1528,7 +1582,7 @@ function RequestLogs({
               <TableCell
                 style={{
                   color: tokens.colorNeutralForeground3,
-                  fontFamily: "monospace",
+                  fontFamily: tokens.fontFamilyMonospace,
                   fontSize: 12,
                   whiteSpace: "nowrap",
                 }}
@@ -1584,10 +1638,7 @@ function RequestLogs({
       <Dialog
         open={detailLog !== null}
         onOpenChange={(_, d) => {
-          if (!d.open) {
-            detailReqRef.current = null;
-            setDetailLog(null);
-          }
+          if (!d.open) closeDetail();
         }}
       >
         <DialogSurface style={{ maxWidth: 820, width: "100%" }}>
@@ -1651,7 +1702,7 @@ function RequestLogs({
                       <Text size={200} weight="semibold" block style={{ color: tokens.colorPaletteRedForeground1, marginBottom: 2 }}>
                         {tr("logs.error" as TK)}
                       </Text>
-                      <Text size={200} block style={{ color: tokens.colorPaletteRedForeground1, fontFamily: "monospace", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+                      <Text size={200} block style={{ color: tokens.colorPaletteRedForeground1, fontFamily: tokens.fontFamilyMonospace, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
                         {detailLog.error}
                       </Text>
                     </div>
@@ -1718,7 +1769,7 @@ function RequestLogs({
                   </Button>
                 </>
               ) : null}
-              <Button appearance="primary" onClick={() => { detailReqRef.current = null; setDetailLog(null); }}>
+              <Button appearance="primary" onClick={closeDetail}>
                 {tr("common.close" as TK)}
               </Button>
             </DialogActions>
@@ -1729,13 +1780,9 @@ function RequestLogs({
   );
 }
 
+// A labelled value in the dialog, copied by the button at its end.
 function DetailRow({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>{label}</Text>
-      <Text size={200} style={{ wordBreak: "break-all" }}>{value}</Text>
-    </>
-  );
+  return <CopyField label={label} value={value} copyValue={value === "—" ? "" : value} />;
 }
 
 function CodeBlock({ label, value }: { label: string; value: unknown }) {
@@ -1747,20 +1794,11 @@ function CodeBlock({ label, value }: { label: string; value: unknown }) {
       <Text size={200} weight="semibold" block style={{ color: tokens.colorNeutralForeground3, marginBottom: 2 }}>
         {label}
       </Text>
-      <pre style={{
-        margin: 0,
-        padding: 8,
-        fontSize: tokens.fontSizeBase100,
-        fontFamily: "monospace",
-        background: tokens.colorNeutralBackground3,
-        borderRadius: tokens.borderRadiusMedium,
-        maxHeight: 240,
-        overflow: "auto",
-        whiteSpace: "pre-wrap",
-        wordBreak: "break-all",
-      }}>
-        {str}
-      </pre>
+      <CopyableCode
+        text={str}
+        language={typeof value === "string" ? undefined : "JSON"}
+        maxHeight={240}
+      />
     </div>
   );
 }
@@ -1844,14 +1882,14 @@ function AttemptTrail({
                   </Text>
                 </div>
                 <div style={detailStyle}>
-                  {route ? <Text size={200} block style={{ color: tokens.colorNeutralForeground3, fontFamily: "monospace" }}>{route}</Text> : null}
+                  {route ? <Text size={200} block style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace }}>{route}</Text> : null}
                   {a.error ? (
                     <Text
                       size={200}
                       block
                       style={{
                         color: tokens.colorPaletteYellowForeground1,
-                        fontFamily: "monospace",
+                        fontFamily: tokens.fontFamilyMonospace,
                         marginTop: 4,
                       }}
                     >
@@ -1950,7 +1988,7 @@ function AttemptTrail({
                           key={`${networkAttempt.attempt}-${networkIndex}`}
                           size={200}
                           block
-                          style={{ color: tokens.colorNeutralForeground3, fontFamily: "monospace", wordBreak: "break-all" }}
+                          style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace, wordBreak: "break-all" }}
                         >
                           #{networkAttempt.attempt}
                           {netRoute ? ` · ${netRoute}` : ""}
@@ -1969,7 +2007,7 @@ function AttemptTrail({
                   block
                   style={{
                     color: tokens.colorNeutralForeground3,
-                    fontFamily: "monospace",
+                    fontFamily: tokens.fontFamilyMonospace,
                     wordBreak: "break-all",
                     marginBottom: 4,
                   }}
@@ -1982,7 +2020,7 @@ function AttemptTrail({
                     block
                     style={{
                       color: tokens.colorPaletteRedForeground1,
-                      fontFamily: "monospace",
+                      fontFamily: tokens.fontFamilyMonospace,
                       whiteSpace: "pre-wrap",
                       wordBreak: "break-all",
                       marginBottom: 4,
@@ -2036,19 +2074,6 @@ const EMPTY_FILTERS: AuditFilters = {
   end: "",
 };
 
-function auditFiltersFromParams(params: URLSearchParams): AuditFilters {
-  return {
-    ...EMPTY_FILTERS,
-    scope: params.get("scope") || "",
-    action: params.get("action") || "",
-    target_type: params.get("target_type") || "",
-    actor_sub: params.get("actor_sub") || "",
-    credential: params.get("credential") || "",
-    ip: params.get("ip") || "",
-    user_agent: params.get("user_agent") || "",
-  };
-}
-
 function AuditLogs({
   refreshKey,
   pageSize,
@@ -2063,10 +2088,12 @@ function AuditLogs({
   const notify = useNotify();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [offset, setOffset] = useState(0);
-  const [filters, setFilters] = useState<AuditFilters>(() =>
-    auditFiltersFromParams(searchParams),
+  const url = useUrlFilters(EMPTY_FILTERS, { timeMode: "" });
+  const filters: AuditFilters = useMemo(
+    () => ({ ...url.filters, timeMode: timeModeFromParams(searchParams) }),
+    [url.filters, searchParams],
   );
   const [goToId, setGoToId] = useState("");
   const [revealed, setRevealed] = useState<{
@@ -2074,11 +2101,6 @@ function AuditLogs({
     sensitive: unknown;
   } | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setFilters(auditFiltersFromParams(searchParams));
-    setOffset(0);
-  }, [searchParams]);
 
   const options = useAsync<AuditFilterOptions>(
     () => api.get("/api/admin/logs/audit/filters"),
@@ -2153,11 +2175,12 @@ function AuditLogs({
     key: K,
     value: AuditFilters[K],
   ) {
+    if (key === "timeMode") return;
     setOffset(0);
-    setFilters((f) => ({ ...f, [key]: value }));
+    url.set(key, String(value ?? ""));
   }
 
-  const hasFilters = Object.values(filters).some((v) => v !== "");
+  const hasFilters = url.any;
   const opts = options.data;
   const scopeLabel = (s: string) =>
     s === "admin"
@@ -2299,7 +2322,11 @@ function AuditLogs({
           end={filters.end}
           onChange={(next) => {
             setOffset(0);
-            setFilters((f) => ({ ...f, ...next }));
+            const params = new URLSearchParams(searchParams);
+            params.delete("time");
+            if (next.timeMode && next.timeMode !== "custom") params.set("time", next.timeMode);
+            setSearchParams(params, { replace: true, preventScrollReset: true });
+            url.setMany({ start: next.start, end: next.end });
           }}
         />
         {hasFilters ? (
@@ -2308,7 +2335,10 @@ function AuditLogs({
             icon={<DismissRegular />}
             onClick={() => {
               setOffset(0);
-              setFilters(EMPTY_FILTERS);
+              url.clear();
+              const next = new URLSearchParams(searchParams);
+              next.delete("time");
+              setSearchParams(next, { replace: true, preventScrollReset: true });
             }}
           >
             {ta("logs.clearFilters" as TK)}
@@ -2374,7 +2404,7 @@ function AuditLogs({
                   <TableCell
                     style={{
                       color: tokens.colorNeutralForeground3,
-                      fontFamily: "monospace",
+                      fontFamily: tokens.fontFamilyMonospace,
                       whiteSpace: "nowrap",
                       width: 1,
                     }}
@@ -2483,7 +2513,7 @@ function AuditLogs({
                       </Tooltip>
                     ) : "—"}
                   </TableCell>
-                  <TableCell style={{ fontFamily: "monospace", color: tokens.colorNeutralForeground3 }}>
+                  <TableCell style={{ fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 }}>
                     {a.credential ? (
                       <button
                         type="button"
@@ -2551,7 +2581,7 @@ function AuditLogs({
                   revealed ? JSON.stringify(revealed.sensitive, null, 2) : ""
                 }
                 rows={12}
-                style={{ width: "100%", fontFamily: "monospace" }}
+                style={{ width: "100%", fontFamily: tokens.fontFamilyMonospace }}
               />
             </DialogContent>
             <DialogActions>

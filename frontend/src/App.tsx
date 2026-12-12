@@ -19,8 +19,14 @@ import { Statistics } from "./pages/Statistics";
 import { MyToken } from "./pages/MyToken";
 import { PlatformAPIKeys } from "./pages/PlatformAPIKeys";
 import { Chat } from "./pages/Chat";
+import { rememberRedirect } from "./lib/redirect";
 import type { ReactNode } from "react";
 
+/**
+ * A page only some roles reach. Someone not signed in is sent to the sign-in
+ * page, which remembers this page and returns to it after they sign in.
+ * Someone signed in without the role is sent to the dashboard.
+ */
 function Protected({
   children,
   staff,
@@ -36,11 +42,14 @@ function Protected({
   if (loading) {
     return (
       <div style={{ display: "grid", placeItems: "center", height: "100vh" }}>
-        <Spinner label="Loading…" />
+        <Spinner size="small" label="Loading…" />
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    rememberRedirect();
+    return <Navigate to="/login" replace />;
+  }
   if (owner && !isOwner) return <Navigate to="/dashboard" replace />;
   if (staff && !isStaff && (!roleGroupAdmin || !isRoleGroupAdmin)) {
     return <Navigate to="/dashboard" replace />;

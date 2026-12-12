@@ -19,7 +19,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
 import type { ModelEntry } from "../api/types";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "./ui";
 import { ErrorText, Loading, useAsync } from "./ui";
 import type { Translations } from "../i18n/locales/en";
 

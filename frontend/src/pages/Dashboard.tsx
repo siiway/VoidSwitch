@@ -1,47 +1,81 @@
-import { Badge, Text, tokens, makeStyles } from "@fluentui/react-components";
+// The dashboard: the numbers that matter at a glance, each one a link to
+// the page where it comes from, then the site's announcements, the
+// background tasks (staff), and the request heatmaps. Staff see the
+// platform, a role-group admin their groups, a member their own usage.
+
+import { Badge, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { ErrorCircleRegular } from "@fluentui/react-icons";
 import {
-  CheckmarkCircleRegular,
-  ChartMultipleRegular,
-  DataUsageRegular,
-  KeyRegular,
-  KeyMultipleRegular,
-  PeopleRegular,
-  PlugConnectedRegular,
-  TimerRegular,
-} from "@fluentui/react-icons";
-import type { ReactNode } from "react";
+  Metric,
+  MetricGrid,
+  MetricSuffix,
+  SectionTitle,
+} from "@siiway/ui-react";
 import { useTranslation } from "react-i18next";
 import { useFormatNumber } from "../lib/formatNumber";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import type { GroupStats, HeatmapBundle, Stats, SystemInfo } from "../api/types";
-import type { Translations } from "../i18n/locales/en";
-import {
-  ErrorText,
-  Loading,
-  PageHeader,
-  formatDate,
-  useAsync,
-} from "../components/ui";
+import { ErrorText, Loading, PageHeader, formatDate, useAsync } from "../components/ui";
 import { AnnouncementsPanel } from "../components/Announcements";
 import { Heatmap } from "../components/Heatmap";
 
-type TK = keyof Translations;
+const useTaskStyles = makeStyles({
+  // The library's Metric is a link and leaves the underline on; a tile
+  // isn't underlined text, it's a card that leads somewhere.
+  // The library's Metric is a link and leaves the underline on; a tile
+  // isn't underlined text, it's a card that leads somewhere.
+  page: {
+    "& a": { textDecoration: "none" },
+    "& a:hover": { textDecoration: "none" },
+  },
+  list: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
+    gap: "8px",
+  },
+  task: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    padding: "8px 12px",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusLarge,
+    background: tokens.colorNeutralBackground1,
+  },
+  taskText: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "1px" },
+  taskMeta: {
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground3,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  taskError: { color: tokens.colorStatusDangerForeground1 },
+  section: { marginTop: "20px" },
+  footer: {
+    marginTop: "24px",
+    textAlign: "center",
+    color: tokens.colorNeutralForeground4,
+    fontSize: tokens.fontSizeBase200,
+  },
+});
 
 function HeatmapSection() {
   const { t } = useTranslation();
   const bundle = useAsync<HeatmapBundle>(() => api.get("/api/usage/heatmap"));
+  const styles = useTaskStyles();
 
   if (bundle.loading) return <Loading />;
   if (bundle.error) return <ErrorText error={bundle.error} />;
   if (!bundle.data) return null;
 
   return (
-    <div style={{ marginTop: 20 }}>
+    <div className={styles.section}>
       {bundle.data.site ? (
-        <Heatmap data={bundle.data.site} title={t("heatmap.siteTitle" as TK)} />
+        <Heatmap data={bundle.data.site} title={t("heatmap.siteTitle")} />
       ) : null}
-      <Heatmap data={bundle.data.personal} title={t("heatmap.personalTitle" as TK)} />
+      <Heatmap data={bundle.data.personal} title={t("heatmap.personalTitle")} />
     </div>
   );
 }
@@ -52,129 +86,86 @@ interface MyUsage {
   token_count: number;
 }
 
-const useStatStyles = makeStyles({
-  card: {
-    padding: "16px",
-    minWidth: "150px",
-    flex: "1 1 150px",
-    border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: "10px",
-    background: tokens.colorNeutralBackground1,
-    transition: "box-shadow 0.15s",
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    ":hover": {
-      borderTopColor: tokens.colorNeutralForeground1,
-      borderRightColor: tokens.colorNeutralForeground1,
-      borderBottomColor: tokens.colorNeutralForeground1,
-      borderLeftColor: tokens.colorNeutralForeground1,
-    },
-  },
-  iconWrap: {
-    flex: "0 0 auto",
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "40px",
-    height: "40px",
-    borderRadius: "8px",
-    background: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForeground2,
-    fontSize: "24px",
-  },
-  body: {
-    display: "flex",
-    flexDirection: "column",
-    minWidth: 0,
-    flex: "1 1 auto",
-  },
-});
+// The number tiles, each linking to its page. A tile is a way in as much as
+// a figure: "3 keys with errors" should lead to the keys.
 
-function Stat({
-  label,
-  value,
-  icon,
-  accent,
-}: {
-  label: string;
-  value: number | string;
-  icon: ReactNode;
-  accent?: string;
-}) {
-  const styles = useStatStyles();
+function MyUsageMetrics({ usage }: { usage: MyUsage | null }) {
+  const { t } = useTranslation();
+  const fmt = useFormatNumber();
+  if (!usage) return null;
   return (
-    <div className={styles.card}>
-      <span className={styles.iconWrap} aria-hidden="true">
-        {icon}
-      </span>
-      <div className={styles.body}>
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} block>
-          {label}
-        </Text>
-        <Text size={800} weight="bold" style={{ color: accent }}>
-          {value}
-        </Text>
-      </div>
-    </div>
+    <MetricGrid columns={3}>
+      <Metric to="/logs" label={t("dashboard.myRequests")} value={fmt(usage.requests)} />
+      <Metric to="/logs" label={t("dashboard.myTokens")} value={fmt(usage.tokens)} />
+      <Metric to="/token" label={t("dashboard.myApiKeys")} value={usage.token_count} />
+    </MetricGrid>
   );
 }
 
-const useTaskStyles = makeStyles({
-  card: {
-    padding: "14px",
-    marginBottom: "8px",
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: "10px",
-    background: tokens.colorNeutralBackground1,
-    transition: "box-shadow 0.15s",
-    ":hover": {
-      borderTopColor: tokens.colorNeutralForeground1,
-      borderRightColor: tokens.colorNeutralForeground1,
-      borderBottomColor: tokens.colorNeutralForeground1,
-      borderLeftColor: tokens.colorNeutralForeground1,
-    },
-  },
-});
-
 function MemberDashboard() {
+  const styles = useTaskStyles();
   const { t } = useTranslation();
-  const fmt = useFormatNumber();
   const usage = useAsync<MyUsage>(() => api.get("/api/me/usage"));
 
   return (
-    <div>
+    <div className={styles.page}>
       <PageHeader
-        title={t("dashboard.title" as TK)}
-        subtitle={t("dashboard.subtitleMember" as TK)}
+        title={t("dashboard.title")}
+        subtitle={t("dashboard.subtitleMember")}
         onRefresh={usage.reload}
+        refreshing={usage.refreshing}
       />
       <AnnouncementsPanel />
       {usage.loading ? (
         <Loading />
       ) : usage.error ? (
         <ErrorText error={usage.error} />
-      ) : usage.data ? (
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
-          <Stat
-            label={t("dashboard.myRequests" as TK)}
-            value={fmt(usage.data.requests)}
-            icon={<ChartMultipleRegular />}
-          />
-          <Stat
-            label={t("dashboard.myTokens" as TK)}
-            value={fmt(usage.data.tokens)}
-            icon={<DataUsageRegular />}
-            accent={tokens.colorPaletteGreenForeground1}
-          />
-          <Stat
-            label={t("dashboard.myApiKeys" as TK)}
-            value={usage.data.token_count}
-            icon={<KeyRegular />}
-          />
-        </div>
-      ) : null}
+      ) : (
+        <MyUsageMetrics usage={usage.data} />
+      )}
       <HeatmapSection />
+    </div>
+  );
+}
+
+function Tasks({ system }: { system: SystemInfo | null }) {
+  const { t } = useTranslation();
+  const styles = useTaskStyles();
+  if (!system || system.tasks.length === 0) return null;
+  return (
+    <div className={styles.section}>
+      <SectionTitle>{t("dashboard.backgroundTasks")}</SectionTitle>
+      <div className={styles.list}>
+        {system.tasks.map((task) => (
+          <div key={task.name} className={styles.task}>
+            <div className={styles.taskText}>
+              <Text size={300} weight="semibold">
+                {task.name}
+              </Text>
+              <span className={styles.taskMeta}>
+                {t("dashboard.taskMeta")
+                  .replace("{interval}", String(task.interval_seconds))
+                  .replace("{runs}", String(task.runs))
+                  .replace("{last}", formatDate(task.last_run))}
+                {task.last_error ? (
+                  <>
+                    {" · "}
+                    <span className={styles.taskError}>{task.last_error}</span>
+                  </>
+                ) : null}
+              </span>
+            </div>
+            <Badge
+              size="small"
+              appearance="filled"
+              color={task.enabled ? "success" : "subtle"}
+              icon={task.last_error ? <ErrorCircleRegular /> : undefined}
+            >
+              {task.enabled ? t("common.enabled") : t("common.disabled")}
+            </Badge>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -182,164 +173,97 @@ function MemberDashboard() {
 function StaffDashboard() {
   const { t } = useTranslation();
   const fmt = useFormatNumber();
+  const styles = useTaskStyles();
   const stats = useAsync<Stats>(() => api.get("/api/admin/stats"));
   const system = useAsync<SystemInfo>(() => api.get("/api/admin/system"));
-  const taskStyles = useTaskStyles();
+  const s = stats.data;
 
   return (
-    <div>
+    <div className={styles.page}>
       <PageHeader
-        title={t("dashboard.title" as TK)}
-        subtitle={t("dashboard.subtitle" as TK)}
+        title={t("dashboard.title")}
+        subtitle={t("dashboard.subtitle")}
         onRefresh={() => {
           stats.reload();
           system.reload();
         }}
+        refreshing={stats.refreshing || system.refreshing}
       />
       <AnnouncementsPanel />
       {stats.loading ? (
         <Loading />
       ) : stats.error ? (
         <ErrorText error={stats.error} />
-      ) : (
-        stats.data && (
-          <>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 20,
-              }}
-            >
-              <Stat
-                label={t("dashboard.providers" as TK)}
-                value={stats.data.providers}
-                icon={<PlugConnectedRegular />}
-              />
-              <Stat
-                label={t("dashboard.activeKeys" as TK)}
-                value={`${stats.data.active_keys}/${stats.data.total_keys}`}
-                icon={<KeyMultipleRegular />}
-                accent={tokens.colorPaletteGreenForeground1}
-              />
-              <Stat
-                label={t("dashboard.users" as TK)}
-                value={stats.data.users}
-                icon={<PeopleRegular />}
-              />
-              <Stat
-                label={t("dashboard.voidTokens" as TK)}
-                value={fmt(stats.data.tokens)}
-                icon={<KeyRegular />}
-              />
-            </div>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 20,
-              }}
-            >
-              <Stat
-                label={t("dashboard.successRate24h" as TK)}
-                value={`${stats.data.success_rate_24h}%`}
-                icon={<CheckmarkCircleRegular />}
-                accent={tokens.colorPaletteGreenForeground1}
-              />
-              <Stat
-                label={t("dashboard.tokens24h" as TK)}
-                value={fmt(stats.data.tokens_24h)}
-                icon={<DataUsageRegular />}
-              />
-              <Stat
-                label={t("dashboard.avgTtft24h" as TK)}
-                value={
-                  stats.data.avg_first_token_ms_24h != null
-                    ? `${Math.round(stats.data.avg_first_token_ms_24h)}ms`
-                    : "—"
-                }
-                icon={<TimerRegular />}
-              />
-              <Stat
-                label={t("dashboard.avgTokensPerReq24h" as TK)}
-                value={stats.data.avg_tokens_per_request_24h}
-                icon={<ChartMultipleRegular />}
-              />
-            </div>
-          </>
-        )
-      )}
-
-      <Text size={500} weight="semibold" block style={{ margin: "8px 0 12px" }}>
-        {t("dashboard.backgroundTasks" as TK)}
-      </Text>
-      {system.data?.tasks.map((task) => (
-        <div key={task.name} className={taskStyles.card}>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <div>
-              <Text weight="semibold">{task.name}</Text>
-              <Text
-                size={200}
-                block
-                style={{ color: tokens.colorNeutralForeground3 }}
-              >
-                every {task.interval_seconds}s · {task.runs} runs · last{" "}
-                {formatDate(task.last_run)}
-                {task.last_error ? ` · error: ${task.last_error}` : ""}
-              </Text>
-            </div>
-            <Badge color={task.enabled ? "success" : "subtle"} appearance="filled">
-              {task.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
-            </Badge>
-          </div>
-        </div>
-      ))}
+      ) : s ? (
+        <MetricGrid>
+          <Metric to="/providers" label={t("dashboard.providers")} value={s.providers} />
+          <Metric
+            to="/providers"
+            label={t("dashboard.activeKeys")}
+            value={
+              <>
+                {s.active_keys}
+                <MetricSuffix>/ {fmt(s.total_keys)}</MetricSuffix>
+              </>
+            }
+          />
+          <Metric to="/users" label={t("dashboard.users")} value={s.users} />
+          <Metric to="/tokens" label={t("dashboard.voidTokens")} value={fmt(s.tokens)} />
+          <Metric to="/stats" label={t("dashboard.successRate24h")} value={<>{s.success_rate_24h}<MetricSuffix>%</MetricSuffix></>} />
+          <Metric to="/stats" label={t("dashboard.tokens24h")} value={fmt(s.tokens_24h)} />
+          <Metric
+            to="/logs"
+            label={t("dashboard.avgTtft24h")}
+            value={
+              s.avg_first_token_ms_24h != null ? (
+                <>
+                  {Math.round(s.avg_first_token_ms_24h)}
+                  <MetricSuffix>ms</MetricSuffix>
+                </>
+              ) : (
+                "—"
+              )
+            }
+          />
+          <Metric
+            to="/stats"
+            label={t("dashboard.avgTokensPerReq24h")}
+            value={s.avg_tokens_per_request_24h}
+          />
+        </MetricGrid>
+      ) : null}
+      <Tasks system={system.data} />
       <HeatmapSection />
       {system.data ? (
-        <Text
-          size={200}
-          block
-          style={{
-            color: tokens.colorNeutralForeground3,
-            marginTop: 20,
-            textAlign: "center",
-          }}
-        >
-          VoidSwitch v{system.data.version}
+        <div className={styles.footer}>
+          {t("nav.brand")} v{system.data.version}
           {system.data.commit ? ` (${system.data.commit})` : ""}
-        </Text>
+        </div>
       ) : null}
     </div>
   );
 }
 
 function GroupAdminDashboard() {
+  const styles = useTaskStyles();
   const { t } = useTranslation();
   const fmt = useFormatNumber();
   const { managedGroupNames } = useAuth();
-  // Omit group_ids so the backend uses the caller's managed set: a role-group
-  // admin must not be able to widen the view by tampering with the query.
+  // No group_ids: the backend uses the caller's managed set, so a role-group
+  // admin can't widen the view by tampering with the query.
   const stats = useAsync<GroupStats>(() => api.get("/api/admin/role-groups/stats"));
   const usage = useAsync<MyUsage>(() => api.get("/api/me/usage"));
-  const groups = managedGroupNames.join(", ");
 
   return (
-    <div>
+    <div className={styles.page}>
       <PageHeader
-        title={t("dashboard.title" as TK)}
-        subtitle={t("dashboard.subtitleGroupAdmin" as TK).replace("{groups}", groups)}
+        title={t("dashboard.title")}
+        subtitle={t("dashboard.subtitleGroupAdmin").replace("{groups}", managedGroupNames.join(", "))}
         onRefresh={() => {
           stats.reload();
           usage.reload();
         }}
+        refreshing={stats.refreshing}
       />
       <AnnouncementsPanel />
       {stats.loading ? (
@@ -347,56 +271,27 @@ function GroupAdminDashboard() {
       ) : stats.error ? (
         <ErrorText error={stats.error} />
       ) : stats.data ? (
-        <>
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
-            <Stat
-              label={t("dashboard.groupMembers" as TK)}
-              value={fmt(stats.data.users)}
-              icon={<PeopleRegular />}
-            />
-            <Stat
-              label={t("dashboard.groupTokens" as TK)}
-              value={fmt(stats.data.tokens)}
-              icon={<KeyRegular />}
-            />
-            <Stat
-              label={t("dashboard.requests24h" as TK)}
-              value={fmt(stats.data.requests_24h)}
-              icon={<ChartMultipleRegular />}
-            />
-            <Stat
-              label={t("dashboard.tokens24h" as TK)}
-              value={fmt(stats.data.tokens_24h)}
-              icon={<DataUsageRegular />}
-              accent={tokens.colorPaletteGreenForeground1}
-            />
-            <Stat
-              label={t("dashboard.successRate24h" as TK)}
-              value={`${stats.data.success_rate_24h}%`}
-              icon={<CheckmarkCircleRegular />}
-            />
-          </div>
-          {usage.data ? (
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
-              <Stat
-                label={t("dashboard.myRequests" as TK)}
-                value={fmt(usage.data.requests)}
-                icon={<ChartMultipleRegular />}
-              />
-              <Stat
-                label={t("dashboard.myTokens" as TK)}
-                value={fmt(usage.data.tokens)}
-                icon={<DataUsageRegular />}
-              />
-              <Stat
-                label={t("dashboard.myApiKeys" as TK)}
-                value={usage.data.token_count}
-                icon={<KeyRegular />}
-              />
-            </div>
-          ) : null}
-        </>
+        <MetricGrid columns={3}>
+          <Metric to="/users" label={t("dashboard.groupMembers")} value={fmt(stats.data.users)} />
+          <Metric to="/tokens" label={t("dashboard.groupTokens")} value={fmt(stats.data.tokens)} />
+          <Metric
+            to="/logs"
+            label={t("dashboard.requests24h")}
+            value={fmt(stats.data.requests_24h)}
+          />
+          <Metric
+            to="/logs"
+            label={t("dashboard.tokens24h")}
+            value={fmt(stats.data.tokens_24h)}
+          />
+          <Metric
+            to="/stats"
+            label={t("dashboard.successRate24h")}
+            value={<>{stats.data.success_rate_24h}<MetricSuffix>%</MetricSuffix></>}
+          />
+        </MetricGrid>
       ) : null}
+      {usage.data ? <MyUsageMetrics usage={usage.data} /> : null}
       <HeatmapSection />
     </div>
   );

@@ -67,6 +67,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
+import { queryEnum, useQueryState } from "../lib/queryState";
 
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
 
@@ -259,7 +260,7 @@ function SelectiveIgnoreRuleEditor({
         gap: 10,
         padding: 12,
         border: `1px solid ${tokens.colorNeutralStroke2}`,
-        borderRadius: 8,
+        borderRadius: tokens.borderRadiusLarge,
       }}
     >
       <div>
@@ -283,7 +284,7 @@ function SelectiveIgnoreRuleEditor({
               flexDirection: "column",
               gap: 10,
               padding: 12,
-              borderRadius: 6,
+              borderRadius: tokens.borderRadiusMedium,
               background: tokens.colorNeutralBackground2,
             }}
           >
@@ -430,11 +431,16 @@ export function Providers() {
   const keyPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const [keyPickerKeys, setKeyPickerKeys] = useState<{ id: number; index: number; note: string; pool: string; status: string }[]>([]);
   const [keyPickerLoading, setKeyPickerLoading] = useState(false);
-  // Provider filtering
-  const [providerSearch, setProviderSearch] = useState("");
-  const [providerFilterType, setProviderFilterType] = useState("");
-  const [providerFilterAddedBy, setProviderFilterAddedBy] = useState("");
-  const [providerFilterEnabled, setProviderFilterEnabled] = useState("");
+  // Provider filtering, kept in the URL so a filtered view can be reloaded
+  // and shared.
+  const [providerSearch, setProviderSearch] = useQueryState("q", "");
+  const [providerFilterType, setProviderFilterType] = useQueryState("type", "");
+  const [providerFilterAddedBy, setProviderFilterAddedBy] = useQueryState("added_by", "");
+  const [providerFilterEnabled, setProviderFilterEnabled] = useQueryState(
+    "enabled",
+    "",
+    queryEnum(["enabled", "disabled"] as const, ""),
+  );
 
   const phKeys = [
     ...new Set(
@@ -1111,7 +1117,7 @@ export function Providers() {
                   hidden={!fetchPanelOpen}
                   style={{
                     border: `1px solid ${tokens.colorNeutralStroke2}`,
-                    borderRadius: 8,
+                    borderRadius: tokens.borderRadiusLarge,
                     padding: 16,
                     marginTop: 8,
                     display: fetchPanelOpen ? "flex" : "none",
@@ -1128,7 +1134,7 @@ export function Providers() {
                     padding: 12,
                     backgroundColor: tokens.colorStatusWarningBackground1,
                     border: `1px solid ${tokens.colorStatusWarningForeground1}`,
-                    borderRadius: 4,
+                    borderRadius: tokens.borderRadiusSmall,
                     fontSize: 13,
                   }}>
                     <div style={{ fontWeight: 600, marginBottom: 4 }}>
@@ -1263,7 +1269,7 @@ export function Providers() {
                           gap: 4,
                           padding: 4,
                           border: `1px solid ${tokens.colorNeutralStroke2}`,
-                          borderRadius: 4,
+                          borderRadius: tokens.borderRadiusSmall,
                           background: tokens.colorNeutralBackground1,
                         }}
                       >
@@ -1473,7 +1479,7 @@ export function Providers() {
                 hint={t("providers.protectedErrorRetryWarning" as TK)}
                 style={{
                   padding: 12,
-                  borderRadius: 6,
+                  borderRadius: tokens.borderRadiusMedium,
                   background: tokens.colorStatusWarningBackground1,
                   border: `1px solid ${tokens.colorStatusWarningBorder1}`,
                 }}

@@ -36,6 +36,7 @@ import { useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import { useFormatNumber } from "../lib/formatNumber";
 import type { ModelEntry, VoidToken, VoidTokenWithSecret } from "../api/types";
 import {
@@ -115,7 +116,7 @@ function CodeBlock({ code }: { code: string }) {
           color: tokens.colorNeutralForeground1,
           padding: 12,
           paddingRight: 44,
-          borderRadius: 6,
+          borderRadius: tokens.borderRadiusMedium,
           overflowX: "auto",
           whiteSpace: "pre",
           fontFamily: tokens.fontFamilyMonospace,
@@ -151,6 +152,7 @@ export function MyToken() {
   const [editing, setEditing] = useState<VoidToken | null>(null);
   const [editName, setEditName] = useState("");
   const [editAllowed, setEditAllowed] = useState("");
+  const { config: siteConfig } = useSiteConfig();
 
   // The manual (no-script) OpenCode config is only built once the user expands
   // that section, and the catalog + defaults are fetched fresh from the API each
@@ -164,13 +166,10 @@ export function MyToken() {
   async function loadManualConfig() {
     setManual({ loading: true });
     try {
-      const [cfg, catalog] = await Promise.all([
-        api.get<{
-          opencode_default_model?: string;
-          opencode_small_model?: string;
-        }>("/api/auth/config"),
+      const [catalog] = await Promise.all([
         api.get<ModelEntry[]>("/api/models"),
       ]);
+      const cfg = siteConfig;
       const infos: ModelInfo[] = catalog
         .filter((m) => m.enabled)
         .map((m) => ({
@@ -663,7 +662,7 @@ export function MyToken() {
             {(tokensList.data ?? []).map((token) => (
               <TableRow key={token.id}>
                 <TableCell>{token.name}</TableCell>
-                <TableCell style={{ fontFamily: "monospace" }}>
+                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {token.token_prefix}
                 </TableCell>
                 <TableCell>{fmt(token.total_requests)}</TableCell>

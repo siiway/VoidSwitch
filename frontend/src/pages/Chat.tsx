@@ -32,8 +32,9 @@ import remarkGfm from "remark-gfm";
 import { useTranslation, Trans } from "react-i18next";
 import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import type { VoidTokenWithSecret } from "../api/types";
-import { useAsync, useNotify } from "../components/ui";
+import { useNotify } from "../components/ui";
 
 // The composer talks to the *gateway* (`/v1/chat/completions`), authenticated
 // with a `vs-…` Void-Token — not the dashboard session — so we keep that token
@@ -91,10 +92,8 @@ export function Chat() {
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
-  const config = useAsync<{ chat_preset_questions?: string[] }>(() =>
-    api.get("/api/auth/config"),
-  );
-  const examples = (config.data?.chat_preset_questions ?? []).filter((s) =>
+  const { config } = useSiteConfig();
+  const examples = (config.chat_preset_questions ?? []).filter((s) =>
     s.trim(),
   );
 

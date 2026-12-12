@@ -11,11 +11,15 @@ import {
   Textarea,
   Tooltip,
   tokens,
+  makeStyles,
 } from "@fluentui/react-components";
 import { BroomRegular } from "@fluentui/react-icons";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
+import { ColorPickerInput, SettingsCard, SettingsPage } from "@siiway/ui-react";
+import { DEFAULT_ACCENT } from "@siiway/ui-core";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import type { LoginTokenStatus, LoginTokenWithSecret } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import type { Translations } from "../i18n/locales/en";
@@ -45,6 +49,43 @@ interface SettingsResponse {
 
 // Ordered, grouped layout of the operational settings. Keys absent from every
 // section fall into a trailing "Other" card so nothing is ever hidden by accident.
+const useStyles = makeStyles({
+  // A card's body, with the library's SettingsBody padding.
+  body: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "14px",
+    padding: "16px 24px 20px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    "@media (max-width: 640px)": { padding: "16px" },
+  },
+  // The same, as a grid so two short fields share a row.
+  fields: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    padding: "16px 24px 20px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    "@media (max-width: 640px)": { padding: "16px" },
+    gap: "14px 24px",
+    // A switch, a long text, a policy picker: the whole row.
+    "& > [data-wide]": { gridColumn: "1 / -1" },
+    "@media (max-width: 760px)": { gridTemplateColumns: "minmax(0, 1fr)" },
+  },
+});
+
+// Fields that read as a sentence (switches with their label beside them,
+// URLs, multi-choice policies) get the row to themselves.
+const WIDE_FIELDS = new Set([
+  "static_proxy_url",
+  "log_capture_policy",
+  "accent_color",
+]);
+
+function isWideField(key: string | undefined): boolean {
+  if (!key) return false;
+  return WIDE_FIELDS.has(key);
+}
+
 const SECTIONS: { titleKey: string; keys: string[] }[] = [
   {
     titleKey: "settings.sectionProxy",
@@ -134,6 +175,10 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
     keys: ["models_card_min_width", "models_card_max_width", "model_tps_display_max"],
   },
   {
+    titleKey: "settings.sectionAppearance",
+    keys: ["accent_color"],
+  },
+  {
     titleKey: "settings.sectionLogPolicy",
     // A single pseudo-key renders the two policy objects as dropdowns: one per
     // source and one per log level. The real keys are listed so they are not
@@ -198,10 +243,12 @@ const HIDDEN_KEYS = new Set([
 ]);
 
 export function Settings() {
+  const styles = useStyles();
   const { t } = useTranslation();
   const notify = useNotify();
   const confirm = useConfirm();
   const { isOwner } = useAuth();
+  const { refresh } = useSiteConfig();
   const [overTimeMode, setOverTimeMode] = useOverTimeMode();
   const [liveLogCap, setLiveLogCap] = useLiveLogCap();
   const loaded = useAsync<SettingsResponse>(() =>
@@ -234,6 +281,8 @@ export function Settings() {
     setSaving(true);
     try {
       await api.put("/api/admin/settings", { values });
+      // The accent colour reaches every page through the public config.
+      void refresh();
       notify(t("common.settingsSaved" as TK), undefined, "success");
     } catch (e) {
       notify(
@@ -337,6 +386,7 @@ export function Settings() {
 
   const labels = useMemo<Record<string, string>>(
     () => ({
+      accent_color: t("settings.accentColor" as TK),
       max_proxy_failures: t("settings.maxProxyFailures" as TK),
       max_key_failures: t("settings.maxKeyFailures" as TK),
       proxy_probe_interval_seconds: t("settings.proxyProbeInterval" as TK),
@@ -579,6 +629,35 @@ export function Settings() {
       );
     }
     if (typeof value === "string") {
+      if (key === "accent_color") {
+        return (
+          <Field key={key} label={label} validationMessage={t("settings.accentColorHint" as TK)}>
+            {isOwner ? (
+              <ColorPickerInput
+                value={value || null}
+                nullable
+                fallbackColor={DEFAULT_ACCENT}
+                onChange={(next) => set(key, next ?? "")}
+              />
+            ) : (
+              // Read-only for admins: a swatch and the colour's name.
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span
+                  aria-hidden
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: tokens.borderRadiusSmall,
+                    border: `1px solid ${tokens.colorNeutralStroke1}`,
+                    background: value || DEFAULT_ACCENT,
+                  }}
+                />
+                <code>{value || `${DEFAULT_ACCENT} (${t("common.default" as TK)})`}</code>
+              </div>
+            )}
+          </Field>
+        );
+      }
       if (key === "static_proxy_url") {
         return (
           <Field key={key} label={label}>
@@ -786,19 +865,9 @@ export function Settings() {
         </Text>
       ) : null}
 
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 16,
-        }}
-      >
-        <div
-          style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14, border: "1px solid var(--colorNeutralStroke1)", borderRadius: "10px" }}
-        >
-          <Text weight="semibold" size={400}>
-            {t("settings.sectionPersonal" as TK)}
-          </Text>
+      <SettingsPage>
+        <SettingsCard title={t("settings.sectionPersonal" as TK)}>
+          <div className={styles.body}>
           {loginToken.loading ? (
             <Loading />
           ) : loginToken.error ? (
@@ -881,35 +950,31 @@ export function Settings() {
               }}
             />
           </Field>
-        </div>
+          </div>
+        </SettingsCard>
         {sections.map((section) => {
           const fields = section.keys
             .map((k) => renderField(k))
             .filter((node): node is ReactElement => node !== null);
           if (fields.length === 0) return null;
           return (
-            <div
-              key={section.titleKey}
-              style={{
-                padding: 16,
-                display: "flex",
-                flexDirection: "column",
-                gap: 14,
-                border: "1px solid var(--colorNeutralStroke1)",
-                borderRadius: "10px",
-              }}
-            >
-              <Text weight="semibold" size={400}>
-                {t(section.titleKey as TK)}
-              </Text>
-              {fields}
-            </div>
+            <SettingsCard key={section.titleKey} title={t(section.titleKey as TK)}>
+              {/* Two columns: a number or a short text beside another, a
+                  switch, a long text or a policy picker across the row. */}
+              <div className={styles.fields}>
+                {fields.map((node, i) => (
+                  <div key={node.key ?? i} data-wide={isWideField(section.keys[i]) || undefined}>
+                    {node}
+                  </div>
+                ))}
+              </div>
+            </SettingsCard>
           );
         })}
         <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
           {t("common.settingsAppliedNote" as TK)}
         </Text>
-      </div>
+      </SettingsPage>
     </div>
   );
 }

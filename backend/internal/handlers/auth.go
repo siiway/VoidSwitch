@@ -43,6 +43,7 @@ func (a *App) authConfig(c *gin.Context) {
 			"model_health_recent_request_count", 50,
 		),
 		"proxy_switching_enabled":  services.GetBool("proxy_switching_enabled", true),
+		"accent_color":             services.GetString("accent_color", ""),
 		"models_card_min_width":    services.GetInt("models_card_min_width", 280),
 		"models_card_max_width":    services.GetInt("models_card_max_width", 0),
 		"announcements_home_count": services.GetInt("announcements_home_count", 3),
@@ -148,24 +149,49 @@ func (a *App) issueSession(c *gin.Context, user *database.User) {
 }
 
 // login starts the Prism OAuth flow (or returns the authorize URL + state).
+//
+// `redirect` is the in-app path to return to afterwards, e.g.
+// `?redirect=/logs%3Ftab%3Daudit`. The bare `1` of older frontends means the
+// dashboard. Only a path inside this app is accepted: the value is echoed
+// back to the browser after the round trip, so it must not name another site.
 func (a *App) login(c *gin.Context) {
 	if a.Cfg.Prism.ClientID == "" {
 		a.fail(c, http.StatusNotImplemented, "OAuth is not configured.")
 		return
 	}
-	authorizeURL, state, err := services.BuildAuthorizeURL(a.Cfg)
+	afterLogin := safeAfterLogin(c.Query("redirect"))
+	authorizeURL, state, err := services.BuildAuthorizeURL(a.Cfg, afterLogin)
 	if err != nil {
 		a.internal(c, err)
 		return
 	}
-	if c.Query("redirect") == "1" || c.Query("redirect") == "true" {
+	if c.Query("redirect") != "" {
 		c.Redirect(http.StatusFound, authorizeURL)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"authorize_url": authorizeURL, "state": state})
 }
 
-// callback completes the Prism OAuth flow and redirects to the SPA.
+// safeAfterLogin keeps a redirect target only if it is a path inside the app:
+// it starts with a single `/`, and carries no scheme, backslash or control
+// character that a browser might read as another origin.
+func safeAfterLogin(target string) string {
+	if target == "" || target == "1" || target == "true" || len(target) > 512 {
+		return ""
+	}
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+		return ""
+	}
+	if strings.ContainsAny(target, "\\\r\n") {
+		return ""
+	}
+	return target
+}
+
+// callback completes the Prism OAuth flow and redirects to the SPA. The
+// session token goes in the URL fragment, never the query, so it doesn't
+// reach a server log or a referrer; `redirect` — the page the login started
+// from, read back from the signed state — goes beside it.
 func (a *App) callback(c *gin.Context) {
 	frontend := strings.TrimRight(a.Cfg.Server.FrontendURL, "/")
 	target := frontend + "/login/callback"
@@ -179,7 +205,7 @@ func (a *App) callback(c *gin.Context) {
 		c.Redirect(http.StatusFound, target+"#"+url.Values{"error": {e}}.Encode())
 		return
 	}
-	ident, err := services.ExchangeCode(c.Request.Context(), a.Cfg, code, state)
+	ident, afterLogin, err := services.ExchangeCode(c.Request.Context(), a.Cfg, code, state)
 	if err != nil {
 		slog.Warn("oauth callback failed", "err", err)
 		c.Redirect(http.StatusFound, target+"#"+url.Values{"error": {"login_failed"}}.Encode())
@@ -200,10 +226,14 @@ func (a *App) callback(c *gin.Context) {
 		c.Redirect(http.StatusFound, target+"#"+url.Values{"error": {"login_failed"}}.Encode())
 		return
 	}
-	c.Redirect(http.StatusFound, target+"#"+url.Values{
+	fragment := url.Values{
 		"access_token": {token},
 		"expires_in":   {strconv.Itoa(expires)},
-	}.Encode())
+	}
+	if afterLogin != "" {
+		fragment.Set("redirect", afterLogin)
+	}
+	c.Redirect(http.StatusFound, target+"#"+fragment.Encode())
 }
 
 func (a *App) groupNames(ids []int) []string {

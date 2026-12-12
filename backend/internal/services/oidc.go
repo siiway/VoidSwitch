@@ -34,9 +34,11 @@ type PrismIdentity struct {
 }
 
 // BuildAuthorizeURL returns the OAuth authorize URL with a signed PKCE state.
-func BuildAuthorizeURL(cfg *config.Settings) (string, string, error) {
+// `afterLogin`, when not empty, is an in-app path the callback hands back to
+// the frontend, so the person returns to the page they were on.
+func BuildAuthorizeURL(cfg *config.Settings, afterLogin string) (string, string, error) {
 	verifier, challenge := pkcePair()
-	state, err := core.CreateOAuthState(cfg.Server.SecretKey, verifier, 30)
+	state, err := core.CreateOAuthState(cfg.Server.SecretKey, verifier, afterLogin, 30)
 	if err != nil {
 		return "", "", err
 	}
@@ -57,12 +59,15 @@ func oauthHTTPClient() *http.Client {
 }
 
 // ExchangeCode exchanges an authorization code (using the PKCE verifier from the
-// signed state) and loads the user's identity + team memberships.
-func ExchangeCode(ctx context.Context, cfg *config.Settings, code, state string) (*PrismIdentity, error) {
-	verifier, err := core.DecodeOAuthState(state, cfg.Server.SecretKey)
+// signed state) and loads the user's identity + team memberships. It also
+// returns the in-app path the login was started from, for the callback to
+// send the browser back to.
+func ExchangeCode(ctx context.Context, cfg *config.Settings, code, state string) (*PrismIdentity, string, error) {
+	decoded, err := core.DecodeOAuthState(state, cfg.Server.SecretKey)
 	if err != nil {
-		return nil, fmt.Errorf("unknown or expired login state: %w", err)
+		return nil, "", fmt.Errorf("unknown or expired login state: %w", err)
 	}
+	verifier := decoded.Verifier
 
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
@@ -77,17 +82,17 @@ func ExchangeCode(ctx context.Context, cfg *config.Settings, code, state string)
 	client := oauthHTTPClient()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Prism.TokenURL(), strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oauth token exchange failed: %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("oauth token exchange failed: %d", resp.StatusCode)
 	}
 	var tokens struct {
 		AccessToken string `json:"access_token"`
@@ -95,7 +100,7 @@ func ExchangeCode(ctx context.Context, cfg *config.Settings, code, state string)
 		ExpiresIn   int    `json:"expires_in"`
 	}
 	if err := json.Unmarshal(body, &tokens); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	info := map[string]any{}
@@ -113,7 +118,7 @@ func ExchangeCode(ctx context.Context, cfg *config.Settings, code, state string)
 
 	sub, _ := info["sub"].(string)
 	if sub == "" {
-		return nil, errors.New("oauth identity missing subject")
+		return nil, "", errors.New("oauth identity missing subject")
 	}
 	ident := &PrismIdentity{
 		Sub:              sub,
@@ -124,7 +129,7 @@ func ExchangeCode(ctx context.Context, cfg *config.Settings, code, state string)
 		ExpiresInSeconds: tokens.ExpiresIn,
 	}
 	ident.Teams = fetchTeams(ctx, cfg, tokens.AccessToken)
-	return ident, nil
+	return ident, decoded.Redirect, nil
 }
 
 func strField(m map[string]any, key string) *string {

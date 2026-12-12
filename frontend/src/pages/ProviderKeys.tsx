@@ -1398,7 +1398,7 @@ export function ProviderKeys() {
                     </Menu>
                   </TableCell>
                 )}
-                <TableCell style={{ fontFamily: "monospace" }}>
+                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {k.key_preview}
                 </TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
@@ -1666,7 +1666,7 @@ export function ProviderKeys() {
                 readOnly
                 value={revealed?.key ?? ""}
                 rows={6}
-                style={{ width: "100%", fontFamily: "monospace" }}
+                style={{ width: "100%", fontFamily: tokens.fontFamilyMonospace }}
               />
             </DialogContent>
             <DialogActions>

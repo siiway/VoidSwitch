@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, API_BASE, clearToken, getToken, setToken } from "../api/client";
+import { clearRedirect } from "../lib/redirect";
 import { armAnnouncementsPopup } from "../components/Announcements";
 import type { User } from "../api/types";
 import { isStaff as checkStaff, isOwner as checkOwner } from "./constants";
@@ -31,14 +32,19 @@ interface AuthState {
   // Staff who also happen to hold adminships are handled by the platform-role
   // path (they see everything anyway).
   isRoleGroupAdmin: boolean;
-  login: () => void;
+  /**
+   * Leaves for the identity provider. `afterLogin` is the in-app path to
+   * return to afterwards; the backend carries it through the round trip.
+   */
+  login: (afterLogin?: string | null) => void;
   tokenLogin: (token: string) => Promise<void>;
   devLogin: () => Promise<void>;
   logout: () => void;
   reload: () => Promise<void>;
 }
 
-const AuthContext = createContext<AuthState | null>(null);
+// Exported for the smoke test, which mounts the shell with a signed-in user.
+export const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -64,8 +70,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void reload();
   }, []);
 
-  function login() {
-    location.assign(`${API_BASE}/api/auth/login?redirect=1`);
+  function login(afterLogin?: string | null) {
+    const url = new URL(`${API_BASE}/api/auth/login`);
+    // A path is sent as itself; the bare flag is what older frontends sent,
+    // and still means "the dashboard".
+    url.searchParams.set("redirect", afterLogin || "1");
+    location.assign(url.toString());
   }
 
   async function devLogin() {
@@ -84,6 +94,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   function logout() {
     clearToken();
+    // Signed out on purpose: the next sign-in starts from the dashboard.
+    clearRedirect();
     setUser(null);
     location.assign("/login");
   }

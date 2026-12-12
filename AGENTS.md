@@ -129,11 +129,15 @@ Owner-only (use `require_owner` on the backend and gate the control with `isOwne
 - Canonical icons: `EditRegular` (edit), `DeleteRegular` (delete), `ArrowSyncRegular` (rotate / reload), `PeopleTeamRegular` (role-group access), `PeopleListRegular` (member list), `BugRegular` (debug), `KeyRegular` (keys), `ProhibitedRegular`/`CheckmarkCircleRegular` (disable/enable), `BroomRegular` (clean), `CloudOffRegular` (proxy off). Reuse these before introducing new ones.
 - Every user-facing string is an i18next key present in **both** `locales/en.ts` and `locales/zh.ts` (zh is typed `Translations`, so missing keys fail `tsc`). Dotted keys are cast `as TK` at the call site, matching existing code.
 
-### Shared building blocks (`components/ui.tsx`)
+### Shared building blocks (`components/ui/`)
 
-- `PageHeader` owns the refresh button — pass `onRefresh`; the icon auto-spins for feedback (and while `refreshing` is true). Don't roll a bespoke refresh button.
-- `Pager` is the one paginator (prev/next, range, "Page X / Y", jump-to-page). Item-based `offset`/`limit`; the Logs page size is the runtime `logs_page_size` setting, surfaced on the public `/api/auth/config`.
+- SiiWay components (`PageHeader`-family, `DataList`, `Pagination`, `Settings*`, …) come from `@siiway/ui-react`; VoidSwitch-specific pieces (refresh button, dense `DataTable`, toasts, confirm, click-to-copy) live in `components/ui/`. Import both through `components/ui` — one import line per page.
+- `PageHeader` owns the refresh button — pass `onRefresh` (+ `refreshing` to keep the icon spinning); don't roll a bespoke refresh button.
+- `Pager` is the one paginator (item-based `offset`/`limit`, wrapping the library's `Pagination`); the Logs page size is the runtime `logs_page_size` setting, surfaced on the public `/api/auth/config`.
 - Use `useAsync`, `useNotify`, `useConfirm`, `DataTable`, `EmptyState`, `Loading`, `ErrorText` rather than re-implementing.
+- Density is a theme concern: spacing is tightened once in `theme/ThemeProvider.tsx`. Pages never pass `size="small"` to shrink controls.
+- Click-to-copy: `CopyButton` / `CopyIdText` / `CopyField` (detail rows) / `CopyableCode` (bodies) — a user should never hand-select an ID or a JSON blob.
+- Page state that a user would want to reload or share (filters, tabs, the open detail) goes in the query string via `useQueryState` / `useUrlFilters` (`lib/queryState.ts`); transient form drafts stay in `useState`. When a session expires, `lib/redirect.ts` remembers the page and sign-in returns to it.
 
 ### Settings page
 

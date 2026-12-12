@@ -107,7 +107,11 @@ func DecodeSessionToken(tokenString, secret string) (map[string]any, error) {
 
 const oauthStateType = "oauth_state"
 
-func CreateOAuthState(secret, verifier string, ttlMinutes int) (string, error) {
+// CreateOAuthState signs a PKCE verifier, and the path to return to after the
+// login, into an opaque state token. The path rides inside the signed token
+// so the callback can trust it: a redirect target taken from a query
+// parameter could send the browser to another site.
+func CreateOAuthState(secret, verifier, redirect string, ttlMinutes int) (string, error) {
 	now := time.Now().UTC()
 	nonce := make([]byte, 12)
 	_, _ = rand.Read(nonce)
@@ -119,25 +123,38 @@ func CreateOAuthState(secret, verifier string, ttlMinutes int) (string, error) {
 		"exp":   now.Add(time.Duration(ttlMinutes) * time.Minute).Unix(),
 		"iss":   "voidswitch",
 	}
+	// Only a short, sane path is worth carrying; the frontend validates it
+	// again before following it.
+	if redirect != "" && len(redirect) <= 512 {
+		claims["rdr"] = redirect
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
 }
 
-func DecodeOAuthState(state, secret string) (string, error) {
+// OAuthState is what a login's state token carried: its PKCE verifier, and
+// the in-app path to return to after signing in (empty for none).
+type OAuthState struct {
+	Verifier string
+	Redirect string
+}
+
+func DecodeOAuthState(state, secret string) (OAuthState, error) {
 	parsed, err := jwt.Parse(state, func(t *jwt.Token) (any, error) {
 		return []byte(secret), nil
 	}, jwt.WithIssuer("voidswitch"), jwt.WithValidMethods([]string{"HS256"}))
 	if err != nil {
-		return "", err
+		return OAuthState{}, err
 	}
 	claims, ok := parsed.Claims.(jwt.MapClaims)
 	if !ok || claims["typ"] != oauthStateType {
-		return "", errors.New("not an OAuth state token")
+		return OAuthState{}, errors.New("not an OAuth state token")
 	}
 	v, _ := claims["vfr"].(string)
 	if v == "" {
-		return "", errors.New("OAuth state missing PKCE verifier")
+		return OAuthState{}, errors.New("OAuth state missing PKCE verifier")
 	}
-	return v, nil
+	redirect, _ := claims["rdr"].(string)
+	return OAuthState{Verifier: v, Redirect: redirect}, nil
 }
 
 // ---- roles ----------------------------------------------------------------

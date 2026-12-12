@@ -49,7 +49,8 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { EmptyState } from "../components/EmptyState";
+import { queryEnum, useQueryState } from "../lib/queryState";
+import { EmptyState } from "../components/ui";
 import { ModelSelectField } from "../components/ModelSelectField";
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
 
@@ -70,8 +71,13 @@ export function Tokens() {
   const [editName, setEditName] = useState("");
   const [editAllowed, setEditAllowed] = useState("");
   const [revealOpen, setRevealOpen] = useState(false);
-  const [tokenSearch, setTokenSearch] = useState("");
-  const [tokenFilterStatus, setTokenFilterStatus] = useState("");
+  // Search and status filter are kept in the URL, so the view can be shared.
+  const [tokenSearch, setTokenSearch] = useQueryState("q", "");
+  const [tokenFilterStatus, setTokenFilterStatus] = useQueryState(
+    "status",
+    "",
+    queryEnum(["enabled", "disabled"] as const, ""),
+  );
 
   const filteredTokens = useMemo(() => {
     if (!list.data) return [];
@@ -302,13 +308,13 @@ export function Tokens() {
                 <TableCell
                   style={{
                     color: tokens.colorNeutralForeground3,
-                    fontFamily: "monospace",
+                    fontFamily: tokens.fontFamilyMonospace,
                   }}
                 >
                   {t.id}
                 </TableCell>
                 <TableCell>{t.name}</TableCell>
-                <TableCell style={{ fontFamily: "monospace" }}>
+                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {t.token_prefix}
                 </TableCell>
                 <TableCell>
@@ -479,7 +485,7 @@ export function SecretDialog({
                 alignItems: "center",
                 background: tokens.colorNeutralBackground3,
                 padding: 12,
-                borderRadius: 6,
+                borderRadius: tokens.borderRadiusMedium,
                 wordBreak: "break-all",
               }}
             >

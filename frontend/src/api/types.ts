@@ -788,6 +788,10 @@ export interface AuthConfig {
   logs_page_size?: number;
   model_health_recent_request_count?: number;
   proxy_switching_enabled?: boolean;
+  /** The site's brand colour as a hex string; empty for the default blue. */
+  accent_color?: string;
+  models_card_min_width?: number;
+  models_card_max_width?: number;
   announcements_home_count?: number;
 }
 

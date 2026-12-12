@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import type { Announcement, RoleGroup } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import { formatDate, useConfirm, useNotify } from "./ui";
@@ -352,6 +353,7 @@ export function AnnouncementsPanel() {
   const styles = useStyles();
   const { t } = useTranslation();
   const { isStaff } = useAuth();
+  const { config: siteConfig } = useSiteConfig();
   const notify = useNotify();
   const confirm = useConfirm();
 
@@ -372,14 +374,7 @@ export function AnnouncementsPanel() {
 
   useEffect(() => {
     void load();
-    api
-      .get<{ announcements_home_count?: number }>("/api/auth/config")
-      .then((c) =>
-        setHomeCount(
-          typeof c.announcements_home_count === "number" ? c.announcements_home_count : 3,
-        ),
-      )
-      .catch(() => {});
+    setHomeCount(typeof siteConfig.announcements_home_count === "number" ? siteConfig.announcements_home_count : 3);
     if (isStaff) {
       api.get<RoleGroup[]>("/api/admin/role-groups").then(setRoleGroups).catch(() => {});
     }

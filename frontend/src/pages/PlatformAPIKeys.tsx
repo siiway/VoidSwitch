@@ -43,7 +43,8 @@ import type {
   PlatformAPIKeyScopeCatalogue,
   PlatformAPIKeyWithSecret,
 } from "../api/types";
-import { EmptyState } from "../components/EmptyState";
+import { EmptyState } from "../components/ui";
+import { queryEnum, useQueryState } from "../lib/queryState";
 import {
   DataTable,
   ErrorText,
@@ -88,7 +89,7 @@ function CodeBlock({ code }: { code: string }) {
           color: tokens.colorNeutralForeground1,
           padding: 12,
           paddingRight: 44,
-          borderRadius: 6,
+          borderRadius: tokens.borderRadiusMedium,
           overflowX: "auto",
           whiteSpace: "pre",
           fontFamily: tokens.fontFamilyMonospace,
@@ -256,7 +257,12 @@ function SecretDialog({
   const { t } = useTranslation();
   type TK = keyof Translations;
   const notify = useNotify();
-  const [tab, setTab] = useState("mcp");
+  // The tab is in the URL, so a link can open the page on either client.
+  const [tab, setTab] = useQueryState(
+    "tab",
+    "mcp",
+    queryEnum(["mcp", "curl"] as const, "mcp"),
+  );
 
   const key = created?.key ?? "vsapi-...";
   const mcpConfig = `{
@@ -293,7 +299,7 @@ curl -s ${API_BASE}/api/v1/models \\
                 alignItems: "center",
                 background: tokens.colorNeutralBackground3,
                 padding: 12,
-                borderRadius: 6,
+                borderRadius: tokens.borderRadiusMedium,
                 wordBreak: "break-all",
                 marginBottom: 14,
               }}
@@ -313,7 +319,7 @@ curl -s ${API_BASE}/api/v1/models \\
 
             <TabList
               selectedValue={tab}
-              onTabSelect={(_, d) => setTab(d.value as string)}
+              onTabSelect={(_, d) => setTab(String(d.value))}
               style={{ marginBottom: 10 }}
             >
               <Tab value="mcp">{t("platformApiKeys.mcpClient" as TK)}</Tab>
@@ -650,7 +656,7 @@ export function PlatformAPIKeys() {
             {(list.data ?? []).map((key) => (
               <TableRow key={key.id}>
                 <TableCell>{key.name}</TableCell>
-                <TableCell style={{ fontFamily: "monospace" }}>
+                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {key.key_prefix}
                 </TableCell>
                 <TableCell>

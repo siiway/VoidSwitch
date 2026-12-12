@@ -250,7 +250,7 @@ function Bar({ value, max }: { value: number; max: number }) {
         height: 8,
         width: "100%",
         minWidth: 80,
-        borderRadius: 4,
+        borderRadius: tokens.borderRadiusSmall,
         backgroundColor: tokens.colorNeutralBackground4,
         overflow: "hidden",
       }}
@@ -259,7 +259,7 @@ function Bar({ value, max }: { value: number; max: number }) {
         style={{
           height: "100%",
           width: `${pct}%`,
-          borderRadius: 4,
+          borderRadius: tokens.borderRadiusSmall,
           backgroundColor: tokens.colorBrandBackground,
         }}
       />

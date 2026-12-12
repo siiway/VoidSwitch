@@ -1,6 +1,8 @@
 // Thin fetch wrapper that attaches the dashboard session token and
 // centralises error handling.
 
+import { rememberRedirect } from "../lib/redirect";
+
 // When VITE_API_BASE is set (local dev points it at :8080), use it. Otherwise
 // fall back to the current origin so a single-origin deployment — where a proxy
 // serves the dashboard and forwards the API on the same host — just works, and
@@ -63,7 +65,14 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
 
   if (res.status === 401) {
     clearToken();
-    if (!location.pathname.startsWith("/login")) location.assign("/login");
+    // The session ran out: remember the page, so sign-in leads back to it.
+    // The sign-in page itself, and a request made while already signed out
+    // (the provider's first `/api/me`), don't redirect — a redirect loop
+    // would keep the person from ever reaching the form.
+    if (!location.pathname.startsWith("/login")) {
+      rememberRedirect();
+      location.assign("/login");
+    }
     throw new ApiError(401, "Unauthorized");
   }
 

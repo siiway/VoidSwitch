@@ -43,6 +43,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
 import type {
   ModelCategory,
@@ -64,6 +65,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
+import { queryEnum, queryStrings, useQueryState } from "../lib/queryState";
 
 const useStyles = makeStyles({
   toolbar: {
@@ -359,7 +361,7 @@ function BrandIcon({ brand, modelId }: { brand?: string | null; modelId: string 
         width: 24,
         height: 24,
         flexShrink: 0,
-        borderRadius: 6,
+        borderRadius: tokens.borderRadiusMedium,
         background: tokens.colorNeutralBackground3,
         color: tokens.colorNeutralForeground3,
         display: "inline-flex",
@@ -395,37 +397,40 @@ export function Models() {
     isStaff ? api.get("/api/admin/providers") : Promise.resolve([]),
   );
 
-  const [search, setSearch] = useState("");
-  const [searchField, setSearchField] = useState<SearchField>("all");
-  const [filterAvail, setFilterAvail] = useState("all");
-  const [filterGroups, setFilterGroups] = useState<Set<string>>(new Set());
-  const [filterCategory, setFilterCategory] = useState("all");
+  // The search and filters are kept in the URL, so a filtered view can be
+  // reloaded and shared.
+  const [search, setSearch] = useQueryState("q", "");
+  const [searchField, setSearchField] = useQueryState(
+    "field",
+    "all",
+    queryEnum(["all", "id", "name", "description"] as const, "all"),
+  );
+  const [filterAvail, setFilterAvail] = useQueryState("avail", "all");
+  const [filterGroupsList, setFilterGroupsList] = useQueryState("group", [], queryStrings);
+  const filterGroups = useMemo(() => new Set(filterGroupsList), [filterGroupsList]);
+  const setFilterGroups = (next: Set<string>) => setFilterGroupsList([...next]);
+  const [filterCategory, setFilterCategory] = useQueryState("category", "all");
   const [filterCapabilities, setFilterCapabilities] = useState<Set<ModelCapability>>(
     new Set(),
   );
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [detail, setDetail] = useState<ModelEntry | null>(null);
+  // The model whose details are open, by `model_id`, in the URL.
+  const [detailId, setDetailId] = useQueryState("model", "");
+  const items = catalog.data ?? [];
+  const detail = useMemo(
+    () => items.find((m) => m.model_id === detailId) ?? null,
+    [items, detailId],
+  );
+  const setDetail = (m: ModelEntry | null) => setDetailId(m?.model_id ?? "");
   const [edit, setEdit] = useState<EditState | null>(null);
   const [create, setCreate] = useState<CreateState | null>(null);
   const [createPickerOpen, setCreatePickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   // Card sizing comes from the public config, so an operator can tune density
   // without a rebuild.
-  const [cardMinWidth, setCardMinWidth] = useState(280);
-  const [cardMaxWidth, setCardMaxWidth] = useState(0);
-  useEffect(() => {
-    api
-      .get<{ models_card_min_width?: number; models_card_max_width?: number }>(
-        "/api/auth/config",
-      )
-      .then((c) => {
-        if (c.models_card_min_width && c.models_card_min_width > 0) {
-          setCardMinWidth(c.models_card_min_width);
-        }
-        setCardMaxWidth(c.models_card_max_width ?? 0);
-      })
-      .catch(() => {});
-  }, []);
+  const { config: site } = useSiteConfig();
+  const cardMinWidth = site.models_card_min_width && site.models_card_min_width > 0 ? site.models_card_min_width : 280;
+  const cardMaxWidth = site.models_card_max_width ?? 0;
   const gridStyle = {
     gridTemplateColumns: `repeat(auto-fill, minmax(${cardMinWidth}px, ${
       cardMaxWidth > 0 ? `${cardMaxWidth}px` : "1fr"
@@ -605,7 +610,6 @@ export function Models() {
     });
   }
 
-  const items = catalog.data ?? [];
 
   function toggleCapabilityFilter(cap: ModelCapability) {
     setFilterCapabilities((prev) => {
@@ -1652,7 +1656,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                                   alignItems: "center",
                                   gap: 8,
                                   padding: "8px 10px",
-                                  borderRadius: 8,
+                                  borderRadius: tokens.borderRadiusLarge,
                                   borderLeft: `3px solid ${health.status === "healthy" ? tokens.colorPaletteGreenBorderActive : tokens.colorPaletteDarkOrangeBorderActive}`,
                                   background: tokens.colorNeutralBackground2,
                                 }}
@@ -2281,7 +2285,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                   flexDirection: "column",
                   gap: 8,
                   border: `1px solid ${tokens.colorNeutralStroke2}`,
-                  borderRadius: 8,
+                  borderRadius: tokens.borderRadiusLarge,
                   padding: 12,
                   background: tokens.colorNeutralBackground2,
                 }}
@@ -2353,7 +2357,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
               <div
                 style={{
                   border: `1px solid ${tokens.colorNeutralStroke2}`,
-                  borderRadius: 8,
+                  borderRadius: tokens.borderRadiusLarge,
                   padding: 12,
                   display: "flex",
                   flexDirection: "column",
@@ -2779,7 +2783,7 @@ function ModelDetailDialog({
                     flexDirection: "column",
                     gap: 6,
                     padding: "10px 12px",
-                    borderRadius: 8,
+                    borderRadius: tokens.borderRadiusLarge,
                     borderLeft: `3px solid ${health.status === "healthy" ? tokens.colorPaletteGreenBorderActive : tokens.colorPaletteDarkOrangeBorderActive}`,
                     background: tokens.colorNeutralBackground2,
                   }}
@@ -2837,7 +2841,7 @@ function ModelDetailDialog({
                           alignItems: "center",
                           gap: 8,
                           padding: "6px 8px",
-                          borderRadius: 6,
+                          borderRadius: tokens.borderRadiusMedium,
                           background: tokens.colorNeutralBackground3,
                           fontSize: tokens.fontSizeBase200,
                         }}
@@ -2845,7 +2849,7 @@ function ModelDetailDialog({
                         <Badge appearance="outline" color="informative" size="small">
                           {u.provider_name ?? "—"}
                         </Badge>
-                        <Text size={200} style={{ fontFamily: "monospace" }}>
+                        <Text size={200} style={{ fontFamily: tokens.fontFamilyMonospace }}>
                           {u.upstream_model}
                         </Text>
                         <Badge
@@ -3004,7 +3008,7 @@ function ModelsDevSection({
         style={{
           display: devSectionOpen ? "flex" : "none",
           border: `1px solid ${tokens.colorNeutralStroke2}`,
-          borderRadius: 8,
+          borderRadius: tokens.borderRadiusLarge,
           padding: 12,
           flexDirection: "column",
           gap: 8,
@@ -3061,7 +3065,7 @@ function ModelsDevSection({
                     alignItems: "center",
                     justifyContent: "space-between",
                     border: `1px solid ${tokens.colorNeutralStroke2}`,
-                    borderRadius: 6,
+                    borderRadius: tokens.borderRadiusMedium,
                     padding: "6px 8px",
                     background: tokens.colorNeutralBackground1,
                   }}

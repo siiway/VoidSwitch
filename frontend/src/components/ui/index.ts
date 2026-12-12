@@ -1,0 +1,88 @@
+// VoidSwitch's shared UI, in one import: the SiiWay components pages use,
+// and the pieces that are VoidSwitch's own — the page header with its
+// refresh button, the dense data table, the toasts and the confirm dialog,
+// the hooks for loading data, and click-to-copy.
+//
+//   import { PageHeader, DataTable, useAsync, useNotify } from "../components/ui";
+//   import { Button, Tooltip } from "@fluentui/react-components";
+//
+// Fluent's own components come from Fluent, as before.
+
+export {
+  // Page structure
+  StatusPage,
+  EmptyState,
+  FormPage,
+  DetailHeader,
+  BackButton,
+  LoadingPage,
+  // Lists
+  DataList,
+  DataListRow,
+  DataListName,
+  DataListLink,
+  DataListSkeleton,
+  ListSearch,
+  // Settings
+  SettingsPage,
+  SettingsCard,
+  SettingsRow,
+  SettingsBody,
+  SettingsFooter,
+  SaveFooter,
+  SettingsSubhead,
+  SettingsToast,
+  // Inputs
+  Segmented,
+  Select,
+  CheckboxField,
+  PasswordInput,
+  DurationInput,
+  ColorPickerInput,
+  ThemeSwitch,
+  ThemeMenu,
+  // Hooks
+  useDebouncedSearch,
+  usePageClamp,
+  useToastMessage,
+  useSearchShortcut,
+  type DataListColumn,
+} from "@siiway/ui-react";
+
+export { PageHeader } from "./PageHeader";
+export { DataTable, TableEmptyRow, useCellClasses } from "./DataTable";
+export {
+  Loading,
+  ErrorText,
+  StatusBadge,
+  Pager,
+  parseDate,
+  formatDate,
+  formatDateMs,
+  MultiSelectFilter,
+  UserHandle,
+} from "./blocks";
+export {
+  ToastProvider,
+  ConfirmProvider,
+  useNotify,
+  useConfirm,
+  type Notify,
+  type Confirm,
+  type ConfirmOptions,
+  type Intent,
+} from "./feedback";
+export { useAsync, useDebouncedValue, type AsyncState } from "./async";
+export { CopyField, CopyableCode, ClickToCopy } from "./copy";
+export { CopyButton, CopyIdText, CopyIdTrigger } from "@siiway/ui-react";
+export {
+  useQueryState,
+  useQueryPatch,
+  buildQuery,
+  queryString,
+  queryNumber,
+  queryEnum,
+  queryFlag,
+  queryStrings,
+  type QueryCodec,
+} from "../../lib/queryState";
