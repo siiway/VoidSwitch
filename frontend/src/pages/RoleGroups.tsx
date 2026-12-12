@@ -62,6 +62,7 @@ const useStyles = makeStyles({
   },
   card: {
     display: "flex",
+    minWidth: 0,
     flexDirection: "column",
     gap: "10px",
     ...shorthands.padding("16px"),
@@ -78,12 +79,20 @@ const useStyles = makeStyles({
   },
   head: {
     display: "flex",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
     gap: "8px",
   },
-  title: { display: "flex", alignItems: "center", gap: "8px", minWidth: 0 },
+  title: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    minWidth: 0,
+    maxWidth: "100%",
+    "& > svg": { flexShrink: 0 },
+  },
   desc: {
+    whiteSpace: "pre-wrap",
     color: tokens.colorNeutralForeground2,
     minHeight: "18px",
     overflowWrap: "anywhere",
@@ -374,7 +383,7 @@ export function RoleGroups() {
               <div className={styles.head}>
                 <div className={styles.title}>
                   {g.builtin ? <ShieldRegular /> : <PeopleTeamRegular />}
-                  <Text weight="semibold" truncate wrap={false}>
+                  <Text weight="semibold" truncate wrap={false} title={g.name}>
                     {g.name}
                   </Text>
                 </div>

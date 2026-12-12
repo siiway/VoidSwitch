@@ -43,10 +43,10 @@ import type {
   PlatformAPIKeyScopeCatalogue,
   PlatformAPIKeyWithSecret,
 } from "../api/types";
-import { EmptyState } from "../components/ui";
 import { queryEnum, useQueryState } from "../lib/queryState";
 import {
   DataTable,
+  EmptyState,
   ErrorText,
   Loading,
   PageHeader,
@@ -54,31 +54,22 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  useCopy,
+  CopyButton,
 } from "../components/ui";
 
 function CodeBlock({ code }: { code: string }) {
   const { t } = useTranslation();
   type TK = keyof Translations;
-  const notify = useNotify();
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      notify(t("platformApiKeys.copyFailed" as TK), undefined, "error");
-    }
-  }
+  const { state, copy } = useCopy();
 
   return (
     <div style={{ position: "relative" }}>
       <Button
         size="small"
         appearance="subtle"
-        icon={copied ? <CheckmarkCircleRegular /> : <CopyRegular />}
-        onClick={copy}
+        icon={state === "copied" ? <CheckmarkCircleRegular /> : <CopyRegular />}
+        onClick={() => void copy(code)}
         aria-label={t("platformApiKeys.copy" as TK)}
         style={{ position: "absolute", top: 6, right: 6, zIndex: 1 }}
       />
@@ -256,7 +247,6 @@ function SecretDialog({
 }) {
   const { t } = useTranslation();
   type TK = keyof Translations;
-  const notify = useNotify();
   // The tab is in the URL, so a link can open the page on either client.
   const [tab, setTab] = useQueryState(
     "tab",
@@ -307,14 +297,7 @@ curl -s ${API_BASE}/api/v1/models \\
               <Text font="monospace" style={{ flex: 1 }}>
                 {key}
               </Text>
-              <Button
-                icon={<CopyRegular />}
-                aria-label={t("platformApiKeys.copy" as TK)}
-                onClick={() => {
-                  void navigator.clipboard.writeText(key);
-                  notify(t("platformApiKeys.copied" as TK), undefined, "success");
-                }}
-              />
+              <CopyButton text={key} label={t("platformApiKeys.copy" as TK)} />
             </div>
 
             <TabList
@@ -637,6 +620,7 @@ export function PlatformAPIKeys() {
         <ErrorText error={list.error} />
       ) : (list.data ?? []).length === 0 ? (
         <EmptyState
+          icon={<KeyRegular />}
           title={t("platformApiKeys.emptyTitle" as TK)}
           description={t("platformApiKeys.emptyDesc" as TK)}
         />

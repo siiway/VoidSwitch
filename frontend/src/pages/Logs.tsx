@@ -76,6 +76,8 @@ import {
   useCellClasses,
   CopyableCode,
   CopyField,
+  CopyIdTrigger,
+  CopyButton,
 } from "../components/ui";
 import { useLiveLogCap } from "../lib/prefs";
 
@@ -194,6 +196,8 @@ const useFilterStyles = makeStyles({
     font: "inherit",
     color: "inherit",
     textAlign: "left",
+    maxWidth: "100%",
+    overflowWrap: "anywhere",
     cursor: "pointer",
     ":hover": { textDecoration: "underline" },
   },
@@ -880,11 +884,38 @@ function RequestLogs({
     queryEnum(["info", "debug"] as const, "info"),
   );
   const [detailLog, setDetailLog] = useState<RequestLogDetail | null>(null);
+  const [detailExport, setDetailExport] = useState<{ id: number; text: string } | null>(null);
+  const [detailExportFailed, setDetailExportFailed] = useState(false);
+  const [detailExportRetry, setDetailExportRetry] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailMode, setDetailMode] = useState<"info" | "debug">("info");
   // Guard against a detail fetch resolving after the dialog was closed (or a
   // different row opened): only the latest request may populate the dialog.
   const detailReqRef = useRef<{ id: number; mode: "info" | "debug" } | null>(null);
+
+  useEffect(() => {
+    setDetailExport(null);
+    setDetailExportFailed(false);
+    if (detailLog == null || detailLog.id !== detailId || !(isStaffView || isRoleGroupAdminView)) return;
+    const controller = new AbortController();
+    const id = detailLog.id;
+    const token = getToken();
+    void fetch(`${API_BASE}/api/admin/logs/requests/${id}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: "no-store",
+      signal: controller.signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload: unknown = await response.json();
+      if (!controller.signal.aborted) setDetailExport({ id, text: JSON.stringify(payload, null, 2) });
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setDetailExportFailed(true);
+        notify(tr("logs.copyFailed" as TK), error instanceof Error ? error.message : String(error), "error");
+      }
+    });
+    return () => controller.abort();
+  }, [detailId, detailLog?.id, isStaffView, isRoleGroupAdminView, detailExportRetry]);
 
   const options = useAsync<RequestFilterOptions>(
     () => api.get("/api/admin/logs/requests/filters"),
@@ -1181,18 +1212,6 @@ function RequestLogs({
     return response.json();
   }
 
-  async function copyDetail() {
-    if (!detailLog) return;
-    const payload = await fetchDetailExport(detailLog.id);
-    if (payload == null) return;
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      notify(tr("logs.copyDone" as TK), String(detailLog.id), "success");
-    } catch {
-      notify(tr("logs.copyFailed" as TK), tr("logs.copyUnavailable" as TK), "error");
-    }
-  }
-
   if (logs.loading) return <Loading />;
   if (logs.error) return <ErrorText error={logs.error} />;
   const data = logs.data;
@@ -1431,8 +1450,8 @@ function RequestLogs({
                         className={cellStyles.clickable}
                         title={
                           r.user_nickname
-                            ? `${r.user_nickname} · ${tr("logs.clickToFilter" as TK)}`
-                            : tr("logs.clickToFilter" as TK)
+                            ? `${r.user_name ?? r.user_sub} · ${r.user_nickname} · ${tr("logs.clickToFilter" as TK)}`
+                            : `${r.user_name ?? r.user_sub} · ${tr("logs.clickToFilter" as TK)}`
                         }
                         onClick={() => setFilter("user_sub", r.user_sub ?? "")}
                       >
@@ -1471,8 +1490,8 @@ function RequestLogs({
                 {r.model ? (
                   <button
                     type="button"
-                    className={`${cellStyles.clickable} ${cell.nowrap}`}
-                    title={tr("logs.clickToFilter" as TK)}
+                    className={cellStyles.clickable}
+                    title={`${r.model} · ${tr("logs.clickToFilter" as TK)}`}
                     onClick={() => setFilter("model", r.model ?? "")}
                   >
                     {r.model}
@@ -1644,7 +1663,9 @@ function RequestLogs({
         <DialogSurface style={{ maxWidth: 820, width: "100%" }}>
           <DialogBody>
             <DialogTitle>
-              {tr("logs.requestDetailTitle" as TK).replace("{id}", String(detailLog?.id ?? ""))}
+              <CopyIdTrigger id={`#${detailLog?.id ?? ""}`} label={tr("common.copy" as TK)}>
+                {tr("logs.requestDetailTitle" as TK).replace("{id}", String(detailLog?.id ?? ""))}
+              </CopyIdTrigger>
               {detailMode === "debug" ? (
                 <Badge color="warning" appearance="tint" style={{ marginLeft: 8 }}>debug</Badge>
               ) : null}
@@ -1755,15 +1776,21 @@ function RequestLogs({
               {(isStaffView || isRoleGroupAdminView) && detailLog ? (
                 <>
                   <Tooltip content={tr("logs.copyJsonHint" as TK)} relationship="description">
-                    <Button
+                    <CopyButton
+                      key={detailLog.id}
                       appearance="subtle"
                       icon={<CopyRegular />}
-                      onClick={() => void copyDetail()}
-                      aria-label={tr("logs.copyJson" as TK)}
+                      text={detailExport?.id === detailLog.id ? detailExport.text : ""}
+                      disabled={detailExport?.id !== detailLog.id || detailLog.id !== detailId}
                     >
                       {tr("logs.copyJson" as TK)}
-                    </Button>
+                    </CopyButton>
                   </Tooltip>
+                  <Button
+                    appearance="subtle"
+                    style={{ display: detailExportFailed ? "inline-flex" : "none" }}
+                    onClick={() => setDetailExportRetry((value) => value + 1)}
+                  >{tr("common.retry" as TK)}</Button>
                   <Button appearance="subtle" icon={<ArrowDownloadRegular />} onClick={() => void downloadDetail()}>
                     {tr("logs.downloadJson" as TK)}
                   </Button>

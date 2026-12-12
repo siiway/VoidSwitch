@@ -14,7 +14,7 @@ const SITE_NAME = "VoidSwitch";
 
 /** Sets the tab's title from the page header that mounted (`title`), or back to the site's name (`null`). */
 function handlePageTitle(title: string | null) {
-  document.title = title ? `${title} · ${SITE_NAME}` : SITE_NAME;
+  document.title = title ? `${title} | ${SITE_NAME}` : SITE_NAME;
 }
 
 // The library's own strings follow the app's language, which the person may

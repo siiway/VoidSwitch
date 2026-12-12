@@ -24,7 +24,6 @@ import {
   AddRegular,
   BugRegular,
   CheckmarkCircleRegular,
-  CopyRegular,
   DeleteRegular,
   EditRegular,
   EyeRegular,
@@ -48,6 +47,7 @@ import {
   useAsync,
   useConfirm,
   useNotify,
+  CopyButton,
 } from "../components/ui";
 import { queryEnum, useQueryState } from "../lib/queryState";
 import { EmptyState } from "../components/ui";
@@ -462,7 +462,6 @@ export function SecretDialog({
 }) {
   const { t: tr } = useTranslation();
   type TK = keyof Translations;
-  const notify = useNotify();
   return (
     <Dialog
       open={secret !== null}
@@ -492,15 +491,7 @@ export function SecretDialog({
               <Text font="monospace" style={{ flex: 1 }}>
                 {secret?.token}
               </Text>
-              <Button
-                icon={<CopyRegular />}
-                onClick={() => {
-                  if (secret) {
-                    void navigator.clipboard.writeText(secret.token);
-                    notify(tr("tokens.copied" as TK), undefined, "success");
-                  }
-                }}
-              />
+              <CopyButton text={secret?.token ?? ""} disabled={!secret} />
             </div>
           </DialogContent>
           <DialogActions>

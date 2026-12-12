@@ -1394,6 +1394,7 @@ const zh: Translations = {
     switchToken: "切换令牌",
   },
   myToken: {
+    totalTokens: "总令牌数",
     title: "我的令牌",
     subtitle: "你的 Void-Tokens 用于调用 AI 模型",
     connectDesc: "使用下方的 <code>vs-…</code> 令牌将任何客户端指向网关。",

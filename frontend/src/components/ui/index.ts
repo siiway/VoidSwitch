@@ -74,7 +74,7 @@ export {
 } from "./feedback";
 export { useAsync, useDebouncedValue, type AsyncState } from "./async";
 export { CopyField, CopyableCode, ClickToCopy } from "./copy";
-export { CopyButton, CopyIdText, CopyIdTrigger } from "@siiway/ui-react";
+export { CopyButton, CopyIdText, CopyIdTrigger, useCopy } from "./copy";
 export {
   useQueryState,
   useQueryPatch,

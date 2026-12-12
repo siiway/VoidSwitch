@@ -10,7 +10,6 @@ import {
   Avatar,
   Button,
   Popover,
-  PopoverSurface,
   PopoverTrigger,
   Text,
   Tooltip,
@@ -28,14 +27,14 @@ import {
 } from "@fluentui/react-icons";
 import {
   AppShell,
-  AppShellClose,
   MenuPanel,
   MenuPanelButton,
   MenuPanelDivider,
   MenuPanelHeader,
   MenuPanelRow,
   SideNav,
-  ThemeMenu,
+  ThemeSwitch,
+  Segmented,
   type SideNavGroup,
 } from "@siiway/ui-react";
 import { useEffect, useMemo, useState } from "react";
@@ -50,6 +49,7 @@ import { docsUrl, visibleNav } from "./nav";
 import { AnnouncementsPopup } from "./Announcements";
 import { CommandPalette, useCommandPalette } from "./CommandPalette";
 import { ConfirmProvider, ToastProvider } from "./ui/feedback";
+import { useCopy } from "./ui/copy";
 
 const COLLAPSE_KEY = "voidswitch.nav.collapsed";
 const RAIL_WIDTH = 56;
@@ -66,6 +66,7 @@ const useStyles = makeStyles({
   },
   brandRail: { justifyContent: "center", padding: 0 },
   brandMark: {
+    position: "relative",
     display: "grid",
     placeItems: "center",
     width: "26px",
@@ -76,6 +77,15 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForegroundOnBrand,
     background: `linear-gradient(135deg, ${tokens.colorBrandBackground}, ${tokens.colorBrandBackground2})`,
   },
+  brandToggle: {
+    border: "none",
+    padding: 0,
+    cursor: "pointer",
+    ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: "2px" },
+    "& > svg": { position: "absolute", opacity: 0 },
+    "&:hover > svg, &:focus-visible > svg": { opacity: 1 },
+    "&:hover > span, &:focus-visible > span": { opacity: 0 },
+  },
   brandText: {
     fontSize: tokens.fontSizeBase400,
     fontWeight: tokens.fontWeightSemibold,
@@ -83,12 +93,32 @@ const useStyles = makeStyles({
     whiteSpace: "nowrap",
     color: tokens.colorNeutralForeground1,
   },
-  nav: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column" },
+  nav: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: "auto",
+    display: "flex",
+    flexDirection: "column",
+  },
+  navRail: {
+    padding: "6px",
+    "& a": { justifyContent: "center", padding: "6px", gap: 0 },
+  },
+  railLabel: {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    overflow: "hidden",
+    clipPath: "inset(50%)",
+    whiteSpace: "nowrap",
+  },
   search: {
     display: "flex",
     alignItems: "center",
     gap: "10px",
     height: "32px",
+    minHeight: "32px",
+    flexShrink: 0,
     margin: "4px 10px 6px",
     padding: "0 8px 0 10px",
     border: "none",
@@ -126,7 +156,32 @@ const useStyles = makeStyles({
     gap: "6px",
   },
   footerRail: { alignItems: "center", padding: "8px 6px" },
-  iconButton: { width: "32px", height: "32px", flexShrink: 0 },
+  searchDivider: {
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+    margin: "0 10px 4px",
+  },
+  version: {
+    display: "block",
+    maxWidth: "174px",
+    padding: 0,
+    border: "none",
+    background: "transparent",
+    font: "inherit",
+    fontSize: "11px",
+    color: tokens.colorNeutralForeground3,
+    textAlign: "start",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    cursor: "copy",
+    ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}` },
+  },
+  iconButton: {
+    width: "32px",
+    minWidth: "32px",
+    height: "32px",
+    flexShrink: 0,
+  },
   account: {
     display: "flex",
     alignItems: "center",
@@ -145,7 +200,13 @@ const useStyles = makeStyles({
     },
   },
   accountRail: { justifyContent: "center", padding: "4px", width: "auto" },
-  accountText: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "1px" },
+  accountText: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    gap: "1px",
+  },
   accountName: {
     fontSize: "13px",
     fontWeight: tokens.fontWeightMedium,
@@ -198,6 +259,16 @@ function useCollapsed(): [boolean, (next: boolean) => void] {
 }
 
 export function Layout() {
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <LayoutContent />
+      </ConfirmProvider>
+    </ToastProvider>
+  );
+}
+
+function LayoutContent() {
   const styles = useStyles();
   const { t, i18n } = useTranslation();
   const { user, isStaff, isOwner, isRoleGroupAdmin, logout } = useAuth();
@@ -205,6 +276,17 @@ export function Layout() {
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useCollapsed();
+  const [brandHover, setBrandHover] = useState(false);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia("(max-width: 768px)").matches,
+  );
+  const versionCopy = useCopy();
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 768px)");
+    const update = () => setNarrow(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const palette = useCommandPalette();
   useShortcuts();
 
@@ -232,19 +314,14 @@ export function Layout() {
   );
 
   const build = buildLabel(config);
-  const displayName = user?.name || user?.username || user?.email || user?.sub || "User";
+  const displayName =
+    user?.name || user?.username || user?.email || user?.sub || "User";
   const handle =
     user?.username || user?.sub || user?.email || user?.name
       ? `${user.username || user.sub || user.email || user.name}#${user.id}`
       : "";
-  const otherLang = LANGUAGES.find((l) => l.code !== i18n.language)?.label ?? "";
-  const cycleLang = () => {
-    const next = LANGUAGES.find((l) => l.code !== i18n.language);
-    if (next) void i18n.changeLanguage(next.code);
-  };
-
   const accountMenu = (rail: boolean) => (
-    <Popover positioning="above-start">
+    <Popover positioning={{ position: "above", align: "start", offset: 8 }} withArrow={false}>
       <PopoverTrigger disableButtonEnhancement>
         {rail ? (
           <Tooltip content={displayName} relationship="label">
@@ -261,7 +338,11 @@ export function Layout() {
             </button>
           </Tooltip>
         ) : (
-          <button type="button" className={styles.account} aria-label={t("nav.accountMenu")}>
+          <button
+            type="button"
+            className={styles.account}
+            aria-label={t("nav.accountMenu")}
+          >
             <Avatar
               name={displayName}
               image={user?.picture ? { src: user.picture } : undefined}
@@ -274,22 +355,33 @@ export function Layout() {
           </button>
         )}
       </PopoverTrigger>
-      <PopoverSurface>
         <MenuPanel>
-          <MenuPanelHeader title={displayName} subtitle={<span className={styles.handle}>{handle}</span>} />
+          <MenuPanelHeader
+            title={displayName}
+            subtitle={<span className={styles.handle}>{handle}</span>}
+          />
           <MenuPanelDivider />
           <MenuPanelRow label={t("theme.label")}>
-            <ThemeMenu label={t("theme.label")} />
+            <ThemeSwitch label={t("theme.label")} />
           </MenuPanelRow>
           <MenuPanelRow label={t("nav.language")}>
-            <Button size="small" appearance="subtle" onClick={cycleLang}>
-              {otherLang}
-            </Button>
+            <Segmented
+              label={t("nav.language")}
+              value={i18n.resolvedLanguage?.startsWith("zh") ? "zh" : "en"}
+              options={LANGUAGES.map((language) => ({ value: language.code, label: language.label }))}
+              onChange={(language) => void i18n.changeLanguage(language)}
+            />
           </MenuPanelRow>
           <MenuPanelDivider />
           <MenuPanelButton
             icon={<BookOpenRegular />}
-            onClick={() => window.open(docsUrl(i18n.language), "_blank", "noopener,noreferrer")}
+            onClick={() =>
+              window.open(
+                docsUrl(i18n.language),
+                "_blank",
+                "noopener,noreferrer",
+              )
+            }
           >
             {tk("nav.docs")}
           </MenuPanelButton>
@@ -297,43 +389,88 @@ export function Layout() {
             {tk("nav.signOut")}
           </MenuPanelButton>
         </MenuPanel>
-      </PopoverSurface>
     </Popover>
   );
 
   const sidebar = (rail: boolean) => (
     <>
       <div className={mergeClasses(styles.brand, rail && styles.brandRail)}>
-        <span className={styles.brandMark} aria-hidden>
-          ⚡
-        </span>
+        <Tooltip content={tk(rail ? "nav.expandSidebar" : "nav.collapseSidebar")} relationship="label">
+          <button
+            type="button"
+            className={mergeClasses(styles.brandMark, styles.brandToggle)}
+            aria-label={tk(rail ? "nav.expandSidebar" : "nav.collapseSidebar")}
+            onClick={() => narrow ? setDrawerOpen(false) : setCollapsed(!rail)}
+          >
+            <span aria-hidden>⚡</span>
+            {rail ? <ChevronRightRegular /> : <ChevronLeftRegular />}
+          </button>
+        </Tooltip>
         {rail ? null : (
           <div style={{ minWidth: 0 }}>
             <Text className={styles.brandText}>{tk("nav.brand")}</Text>
-            <Tooltip
-              content={build ? `${tk("nav.brand")} ${build}` : tk("nav.tagline")}
-              relationship="description"
-              withArrow
+            <button
+              type="button"
+              className={styles.version}
+              onMouseEnter={() => setBrandHover(true)}
+              onMouseLeave={() => setBrandHover(false)}
+              onFocus={() => setBrandHover(true)}
+              onBlur={() => setBrandHover(false)}
+              onClick={() => build && void versionCopy.copy(build)}
+              aria-label={
+                build ? `${t("common.copy")} ${build}` : tk("nav.tagline")
+              }
+              title={build}
             >
-              <span className={styles.accountRole} style={{ display: "block" }}>
-                {tk("nav.tagline")}
-              </span>
-            </Tooltip>
+              {brandHover && build
+                ? versionCopy.state === "copied"
+                  ? t("common.copied")
+                  : versionCopy.state === "failed"
+                    ? t("common.copyFailed")
+                    : build
+                : tk("nav.tagline")}
+            </button>
           </div>
         )}
-        <AppShellClose />
       </div>
 
       <div className={styles.nav}>
         {rail ? null : (
-          <button type="button" className={styles.search} onClick={() => palette.open()}>
+          <button
+            type="button"
+            className={styles.search}
+            onClick={() => palette.open()}
+          >
             <SearchRegular />
             <span>{t("common.search")}</span>
             <kbd className={styles.kbd}>Ctrl K</kbd>
           </button>
         )}
+        {!rail && <div className={styles.searchDivider} />}
         <SideNav
-          groups={groups}
+          groups={
+            rail
+              ? groups.map((group) => ({
+                  ...group,
+                  label: undefined,
+                  items: group.items.map((item) => ({
+                    ...item,
+                    label: (
+                      <span className={styles.railLabel}>{item.label}</span>
+                    ),
+                    icon: (
+                      <Tooltip
+                        content={<span>{item.label}</span>}
+                        relationship="label"
+                      >
+                        <span>{item.icon}</span>
+                      </Tooltip>
+                    ),
+                  })),
+                }))
+              : groups
+          }
+          className={rail ? styles.navRail : undefined}
           label={t("nav.navigation")}
           onNavigate={() => setDrawerOpen(false)}
         />
@@ -352,31 +489,15 @@ export function Layout() {
           </Tooltip>
         ) : null}
         {accountMenu(rail)}
-        <Tooltip
-          content={tk(rail ? "nav.expandSidebar" : "nav.collapseSidebar")}
-          relationship="label"
-        >
-          <Button
-            appearance="subtle"
-            className={rail ? styles.iconButton : undefined}
-            style={rail ? undefined : { justifyContent: "flex-start", paddingLeft: 10 }}
-            icon={rail ? <ChevronRightRegular /> : <ChevronLeftRegular />}
-            onClick={() => setCollapsed(!rail)}
-            aria-label={tk(rail ? "nav.expandSidebar" : "nav.collapseSidebar")}
-          >
-            {rail ? null : tk("nav.collapseSidebar")}
-          </Button>
-        </Tooltip>
       </div>
     </>
   );
 
   return (
-    <ToastProvider>
-      <ConfirmProvider>
+    <>
         <AppShell
-          sidebar={sidebar(collapsed)}
-          sidebarWidth={collapsed ? RAIL_WIDTH : FULL_WIDTH}
+          sidebar={sidebar(collapsed && !narrow)}
+          sidebarWidth={collapsed && !narrow ? RAIL_WIDTH : FULL_WIDTH}
           open={drawerOpen}
           onOpenChange={setDrawerOpen}
           drawerBelow={768}
@@ -389,14 +510,21 @@ export function Layout() {
                 onClick={() => setDrawerOpen(true)}
                 aria-label={tk("nav.openSidebar")}
               />
-              <span className={styles.brandMark} aria-hidden style={{ width: 20, height: 20, fontSize: 12 }}>
+              <span
+                className={styles.brandMark}
+                aria-hidden
+                style={{ width: 20, height: 20, fontSize: 12 }}
+              >
                 ⚡
               </span>
               <Text size={300} weight="semibold">
                 {tk("nav.brand")}
               </Text>
               <span className={styles.spacer} />
-              <Tooltip content={`${t("common.search")} (Ctrl K)`} relationship="label">
+              <Tooltip
+                content={`${t("common.search")} (Ctrl K)`}
+                relationship="label"
+              >
                 <Button
                   appearance="subtle"
                   icon={<SearchRegular />}
@@ -410,9 +538,9 @@ export function Layout() {
           <div className="vs-page">
             <Outlet />
           </div>
-        </AppShell>        <AnnouncementsPopup />
+        </AppShell>{" "}
+        <AnnouncementsPopup />
         <CommandPalette {...palette} />
-      </ConfirmProvider>
-    </ToastProvider>
+    </>
   );
 }

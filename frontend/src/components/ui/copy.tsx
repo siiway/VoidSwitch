@@ -10,12 +10,110 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { CheckmarkRegular, CopyRegular } from "@fluentui/react-icons";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useCopy } from "@siiway/ui-react";
+import type { CopyButtonProps } from "@siiway/ui-react";
+import { writeClipboard } from "../../lib/clipboard";
+import { useNotify } from "./feedback";
 
-import { CopyButton } from "@siiway/ui-react";
-export { CopyButton, CopyIdText, CopyIdTrigger } from "@siiway/ui-react";
+export function useCopy(resetMs = 1500) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latest = useRef(0);
+  const notify = useNotify();
+  const { t } = useTranslation();
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    latest.current++;
+  }, []);
+
+  async function copy(text: string | (() => string)): Promise<"copied" | "failed"> {
+    const id = ++latest.current;
+    clearTimeout(timer.current);
+    setState("idle");
+    let outcome: "copied" | "failed";
+    try {
+      await writeClipboard(typeof text === "function" ? text() : text);
+      outcome = "copied";
+    } catch {
+      outcome = "failed";
+    }
+    if (id === latest.current) {
+      setState(outcome);
+      if (outcome === "failed") notify(t("common.copyFailed"), undefined, "error");
+      timer.current = setTimeout(() => setState("idle"), resetMs);
+    }
+    return outcome;
+  }
+
+  return { state, copy };
+}
+
+export function CopyButton({
+  text, label, children, icon, appearance = "subtle", size, disabled, className,
+}: CopyButtonProps) {
+  const { t } = useTranslation();
+  const { state, copy } = useCopy();
+  const outcome = state === "copied" ? t("common.copied") : state === "failed" ? t("common.copyFailed") : null;
+  const withText = children != null && typeof children !== "boolean" && children !== "";
+  const button = (
+    <Button
+      appearance={appearance}
+      size={size}
+      className={className}
+      disabledFocusable={disabled}
+      aria-label={withText ? undefined : outcome ?? label ?? t("common.copy")}
+      icon={state === "copied" ? <CheckmarkRegular /> : icon ?? <CopyRegular />}
+      onClick={() => { if (!disabled) void copy(text); }}
+    >
+      {withText ? outcome ?? children : undefined}
+    </Button>
+  );
+  return withText ? button : (
+    <Tooltip content={outcome ?? label ?? t("common.copy")} relationship="label">{button}</Tooltip>
+  );
+}
+
+export function CopyIdTrigger({ id, label, copiedLabel, className, children }: {
+  id: string;
+  label: string;
+  copiedLabel?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { state, copy } = useCopy();
+  return (
+    <Tooltip content={state === "copied" ? copiedLabel ?? t("common.copied") : state === "failed" ? t("common.copyFailed") : label} relationship="label">
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={label}
+        className={className}
+        style={{ cursor: "copy", display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0 }}
+        onClick={(event) => { event.stopPropagation(); void copy(id); }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            void copy(id);
+          }
+        }}
+      >
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
+export function CopyIdText({ id, label, copiedLabel }: { id: string; label: string; copiedLabel?: string }) {
+  return (
+    <CopyIdTrigger id={id} label={label} copiedLabel={copiedLabel}>
+      <span style={{ fontFamily: tokens.fontFamilyMonospace, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{id}</span>
+      <CopyRegular />
+    </CopyIdTrigger>
+  );
+}
 
 const useStyles = makeStyles({
   row: {

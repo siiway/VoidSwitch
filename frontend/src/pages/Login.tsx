@@ -27,7 +27,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { buildLabel, useSiteConfig } from "../site/SiteConfigContext";
 import { PasswordInput } from "../components/ui";
-import { peekRedirect, takeRedirect } from "../lib/redirect";
+import { isSessionExpired, peekRedirect, takeRedirect } from "../lib/redirect";
 import type { Translations } from "../i18n/locales/en";
 
 type TK = keyof Translations;
@@ -107,7 +107,7 @@ export function Login() {
         </Text>
       </div>
 
-      {redirectTo ? (
+      {isSessionExpired() ? (
         <MessageBar className={styles.returnBar} intent="info">
           <MessageBarBody>{t("common.signInExpired" as TK)}</MessageBarBody>
         </MessageBar>

@@ -10,6 +10,24 @@
 // never leave the app, and survives the reload the OAuth callback does.
 
 const KEY = "voidswitch.redirect";
+const SESSION_EXPIRED_KEY = "voidswitch.sessionExpired";
+
+export function setSessionExpired(expired: boolean): void {
+  try {
+    if (expired) sessionStorage.setItem(SESSION_EXPIRED_KEY, "1");
+    else sessionStorage.removeItem(SESSION_EXPIRED_KEY);
+  } catch {
+    return;
+  }
+}
+
+export function isSessionExpired(): boolean {
+  try {
+    return sessionStorage.getItem(SESSION_EXPIRED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether a path is safe to redirect to: a path inside this app. Rejects
@@ -62,6 +80,7 @@ export function peekRedirect(): string | null {
 
 /** Forgets the remembered path, e.g. when the person signs out on purpose. */
 export function clearRedirect(): void {
+  setSessionExpired(false);
   try {
     sessionStorage.removeItem(KEY);
   } catch {

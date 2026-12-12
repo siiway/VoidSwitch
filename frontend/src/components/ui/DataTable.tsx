@@ -19,18 +19,22 @@ import {
   type TableProps,
 } from "@fluentui/react-components";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CANVAS, useUiScheme } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
+  light: { "--vs-table-canvas": CANVAS.light },
+  dark: { "--vs-table-canvas": CANVAS.dark },
   viewport: {
     position: "relative",
     width: "100%",
     maxWidth: "100%",
     overflowX: "auto",
+    backgroundColor: "var(--siiway-canvas, var(--vs-table-canvas))",
     // Scroll shadows: the two gradients are the page's background, and scroll
     // with the content away from the edges; the two shadows stay at the
     // edges and are revealed as the gradients move.
-    backgroundImage: `linear-gradient(to right, ${tokens.colorNeutralBackground1} 30%, transparent),
-      linear-gradient(to left, ${tokens.colorNeutralBackground1} 30%, transparent),
+    backgroundImage: `linear-gradient(to right, var(--siiway-canvas, var(--vs-table-canvas)) 30%, transparent),
+      linear-gradient(to left, var(--siiway-canvas, var(--vs-table-canvas)) 30%, transparent),
       radial-gradient(farthest-side at 0% 50%, rgba(0, 0, 0, 0.18), transparent),
       radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.18), transparent)`,
     backgroundPosition: "0 0, 100% 0, 0 0, 100% 0",
@@ -46,11 +50,12 @@ const useStyles = makeStyles({
   },
   table: {
     width: "100%",
+    tableLayout: "auto",
     borderCollapse: "separate",
     borderSpacing: 0,
     // Solid, not transparent: the sticky header and first column must hide
     // the cells that pass under them.
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: "var(--siiway-canvas, var(--vs-table-canvas))",
     "& th": {
       whiteSpace: "nowrap",
       verticalAlign: "bottom",
@@ -60,6 +65,7 @@ const useStyles = makeStyles({
     },
     "& td": {
       verticalAlign: "top",
+      overflow: "hidden",
       // A long ID or a JSON fragment wraps rather than widening its column;
       // a cell that should stay on one line takes the `nowrap` class from
       // `useCellClasses`.
@@ -71,8 +77,6 @@ const useStyles = makeStyles({
   framed: {
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     borderRadius: tokens.borderRadiusLarge,
-    "& th:first-child": { borderTopLeftRadius: tokens.borderRadiusLarge },
-    "& th:last-child": { borderTopRightRadius: tokens.borderRadiusLarge },
   },
   // The header row stays in view while the page scrolls under a long table.
   // It sticks to the top of the page's scroll container (the app shell's main).
@@ -81,7 +85,7 @@ const useStyles = makeStyles({
       position: "sticky",
       top: 0,
       zIndex: 4,
-      backgroundColor: tokens.colorNeutralBackground1,
+      backgroundColor: "var(--siiway-canvas, var(--vs-table-canvas))",
     },
   },
   // The first column stays put when the table scrolls sideways.
@@ -90,7 +94,7 @@ const useStyles = makeStyles({
       position: "sticky",
       left: 0,
       zIndex: 3,
-      backgroundColor: tokens.colorNeutralBackground1,
+      backgroundColor: "var(--siiway-canvas, var(--vs-table-canvas))",
     },
     "& thead th:first-child": { zIndex: 5 },
   },
@@ -130,13 +134,14 @@ export function DataTable({
   children,
   ariaLabel,
   minWidth,
-  framed,
+  framed = true,
   pinFirstColumn,
   stickyHeader,
   className,
   ...rest
 }: DataTableProps) {
   const styles = useStyles();
+  const scheme = useUiScheme();
   const viewport = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(false);
 
@@ -152,13 +157,15 @@ export function DataTable({
   }, []);
 
   return (
-    <div ref={viewport} className={styles.viewport}>
+    <div
+      ref={viewport}
+      className={mergeClasses(styles.viewport, styles[scheme], framed && styles.framed)}
+    >
       <Table
         aria-label={ariaLabel}
         size="small"
         className={mergeClasses(
           styles.table,
-          framed && styles.framed,
           stickyHeader && styles.stickyHeader,
           pinFirstColumn && styles.pinFirst,
           pinFirstColumn && pinned && styles.pinned,

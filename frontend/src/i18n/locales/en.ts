@@ -1434,6 +1434,7 @@ const en = {
     switchToken: "Switch token",
   },
   myToken: {
+    totalTokens: "Total tokens",
     title: "My Tokens",
     subtitle: "Your Void-Tokens, for calling AI models",
     connectDesc: "Point any client at the gateway using a <code>vs-…</code> token from below.",

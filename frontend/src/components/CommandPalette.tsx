@@ -3,12 +3,35 @@
 // the sidebar's, filtered by the same rule; typing filters them by name and
 // path.
 
-import { CommandPalette as UiCommandPalette, useSearchShortcut, useUiNavigate, useUiThemeMode } from "@siiway/ui-react";
+import {
+  CommandPalette as UiCommandPalette,
+  useSearchShortcut,
+  useUiNavigate,
+  useUiThemeMode,
+} from "@siiway/ui-react";
 import { BookOpenRegular, WeatherMoonRegular } from "@fluentui/react-icons";
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
 import { docsUrl, visibleNav } from "./nav";
+import type { TranslationKey } from "../i18n/keys";
+
+const PAGE_DESCRIPTIONS: Record<string, TranslationKey> = {
+  "/dashboard": "dashboard.subtitle",
+  "/providers": "providers.subtitle",
+  "/models": "models.subtitle",
+  "/nodes": "nodes.subtitle",
+  "/tokens": "tokens.subtitle",
+  "/api-keys": "platformApiKeys.subtitle",
+  "/users": "users.subtitle",
+  "/role-groups": "roleGroups.subtitle",
+  "/stats": "stats.subtitle",
+  "/logs": "logs.subtitleStaff",
+  "/audit": "audit.subtitle",
+  "/settings": "settings.subtitle",
+  "/chat": "chat.onboardingTitle",
+  "/token": "myToken.subtitle",
+};
 
 interface Action {
   id: string;
@@ -36,7 +59,13 @@ export function useCommandPalette() {
         section.items.map((item) => ({
           id: item.to,
           title: t(item.labelKey),
-          subtitle: item.to,
+          subtitle: `${item.to} - ${t(
+            item.to === "/dashboard" && !isStaff
+              ? "dashboard.subtitleMember"
+              : item.to === "/logs" && !isStaff
+                ? "logs.subtitleMember"
+                : (PAGE_DESCRIPTIONS[item.to] ?? item.labelKey),
+          )}`,
           icon: item.icon,
           group: t(section.labelKey),
           to: item.to,
@@ -55,11 +84,14 @@ export function useCommandPalette() {
         id: "__docs",
         title: t("nav.docs"),
         icon: <BookOpenRegular />,
-        run: () => window.open(docsUrl(i18n.language), "_blank", "noopener,noreferrer"),
+        run: () =>
+          window.open(docsUrl(i18n.language), "_blank", "noopener,noreferrer"),
       },
       {
         id: "__theme",
-        title: t(next === "dark" ? "theme.switchToDark" : "theme.switchToLight"),
+        title: t(
+          next === "dark" ? "theme.switchToDark" : "theme.switchToLight",
+        ),
         icon: <WeatherMoonRegular />,
         run: () => themeMode?.setMode(next),
       },
@@ -74,9 +106,12 @@ export function useCommandPalette() {
     () => [
       {
         label: t("palette.pages"),
-        items: pages.filter((p) => matches(p.title) || matches(p.to)),
+        items: pages.filter((p) => matches(p.title) || matches(p.subtitle)),
       },
-      { label: t("palette.actions"), items: actions.filter((a) => matches(a.title)) },
+      {
+        label: t("palette.actions"),
+        items: actions.filter((a) => matches(a.title)),
+      },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [q, pages, actions, i18n.language],
@@ -113,6 +148,10 @@ export function useCommandPalette() {
 }
 
 /** The palette; give it what `useCommandPalette().palette` returned. */
-export function CommandPalette({ palette }: { palette: ReturnType<typeof useCommandPalette>["palette"] }) {
+export function CommandPalette({
+  palette,
+}: {
+  palette: ReturnType<typeof useCommandPalette>["palette"];
+}) {
   return <UiCommandPalette {...palette} />;
 }

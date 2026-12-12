@@ -17,6 +17,7 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Portal,
   Text,
   Tooltip,
   makeStyles,
@@ -73,6 +74,7 @@ const INTENT_META: Record<Intent, { icon: ReactElement; color: string }> = {
 };
 
 const useToastStyles = makeStyles({
+  portal: { zIndex: 2000001 },
   stack: {
     position: "fixed",
     top: "12px",
@@ -219,11 +221,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={notify}>
       {children}
       {/* Above every dialog and popover portal. */}
+      <Portal mountNode={{ className: styles.portal }}>
       <div className={styles.stack}>
         {toasts.map((toast) => (
           <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
         ))}
       </div>
+      </Portal>
     </ToastContext.Provider>
   );
 }

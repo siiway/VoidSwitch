@@ -36,6 +36,7 @@ import { useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
+import { writeClipboard } from "../lib/clipboard";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import { useFormatNumber } from "../lib/formatNumber";
 import type { ModelEntry, VoidToken, VoidTokenWithSecret } from "../api/types";
@@ -87,7 +88,7 @@ function CodeBlock({ code }: { code: string }) {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(code);
+      await writeClipboard(code);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -578,7 +579,7 @@ export function MyToken() {
               style={{ color: tokens.colorNeutralForeground3 }}
               block
             >
-              Total requests
+              {t("stats.totalRequests" as TK)}
             </Text>
             <Text size={700} weight="bold">
               {fmt(usage.data.requests)}
@@ -590,7 +591,7 @@ export function MyToken() {
               style={{ color: tokens.colorNeutralForeground3 }}
               block
             >
-              Total tokens
+              {t("myToken.totalTokens" as TK)}
             </Text>
             <Text size={700} weight="bold">
               {fmt(usage.data.tokens)}

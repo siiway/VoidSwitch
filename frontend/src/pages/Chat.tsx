@@ -30,6 +30,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation, Trans } from "react-i18next";
+import { writeClipboard } from "../lib/clipboard";
 import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
@@ -323,19 +324,20 @@ export function Chat() {
           <div className={styles.gateDivider}>
             <span>{t("chat.orPaste" as TK)}</span>
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
             <Textarea
               value={tokenDraft}
               onChange={(_, d) => setTokenDraft(d.value)}
               placeholder={t("chat.tokenPlaceholder" as TK)}
               resize="none"
-              style={{ flex: 1 }}
+              style={{ flex: "1 1 160px", minWidth: 0 }}
               textarea={{ style: { minHeight: 32 } }}
             />
             <Button
               icon={<KeyRegular />}
               onClick={applyToken}
               disabled={!tokenDraft.trim()}
+              style={{ flexShrink: 0 }}
             >
               {t("chat.use" as TK)}
             </Button>
@@ -625,7 +627,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
   async function copy() {
     const text = ref.current?.innerText ?? "";
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     } catch {
@@ -656,7 +658,7 @@ async function copyText(
   tFn: (key: string) => string,
 ) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     notify(tFn("chat.copied"), undefined, "success");
   } catch {
     notify(tFn("chat.copyFailed"), "Clipboard unavailable", "error");
@@ -731,6 +733,7 @@ const useStyles = makeStyles({
     flexDirection: "column",
     height: "100%",
     minHeight: 0,
+    minWidth: 0,
   },
   header: {
     display: "flex",
@@ -738,19 +741,23 @@ const useStyles = makeStyles({
     justifyContent: "space-between",
     paddingBottom: "10px",
     marginBottom: "6px",
+    gap: "8px",
+    flexWrap: "wrap",
     ...shorthands.borderBottom("1px", "solid", tokens.colorNeutralStroke2),
   },
   modelPick: {
-    minWidth: "200px",
+    minWidth: 0,
     maxWidth: "none",
     width: "auto",
-    flex: "1 1 auto",
+    flex: "1 1 200px",
+    "& input": { minWidth: 0, textOverflow: "ellipsis" },
   },
   modelButton: {
     fontWeight: tokens.fontWeightSemibold,
   },
   headerActions: {
     display: "flex",
+    flexShrink: 0,
     columnGap: "4px",
   },
   banner: {
@@ -758,6 +765,8 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "space-between",
     columnGap: "12px",
+    flexWrap: "wrap",
+    overflowWrap: "anywhere",
     ...shorthands.padding("8px", "12px"),
     marginBottom: "8px",
     borderRadius: tokens.borderRadiusMedium,
@@ -799,12 +808,15 @@ const useStyles = makeStyles({
   },
   examples: {
     display: "grid",
-    gridTemplateColumns: "1fr 1fr",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
     gap: "10px",
     width: "100%",
     marginTop: "4px",
+    "@media (max-width: 480px)": { gridTemplateColumns: "minmax(0, 1fr)" },
   },
   example: {
+    minWidth: 0,
+    overflowWrap: "anywhere",
     textAlign: "left",
     ...shorthands.padding("12px", "14px"),
     borderRadius: tokens.borderRadiusLarge,
@@ -986,6 +998,7 @@ const useStyles = makeStyles({
   },
   composerInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: "transparent",
     "&::after": { display: "none" },
     "&::before": { display: "none" },
@@ -998,6 +1011,9 @@ const useStyles = makeStyles({
     display: "flex",
     justifyContent: "space-between",
     columnGap: "12px",
+    flexWrap: "wrap",
+    overflowWrap: "anywhere",
+    "& > span": { minWidth: 0 },
     ...shorthands.padding("6px", "8px", "0"),
     color: tokens.colorNeutralForeground3,
   },
@@ -1008,6 +1024,8 @@ const useStyles = makeStyles({
     flexDirection: "column",
     rowGap: "8px",
     width: "340px",
+    maxWidth: "calc(100vw - 32px)",
+    boxSizing: "border-box",
   },
 
   // token gate
@@ -1015,12 +1033,16 @@ const useStyles = makeStyles({
     height: "100%",
     display: "grid",
     placeItems: "center",
+    minWidth: 0,
   },
   gateCard: {
     display: "flex",
     flexDirection: "column",
     rowGap: "14px",
     width: "min(420px, 100%)",
+    minWidth: 0,
+    boxSizing: "border-box",
+    overflowWrap: "anywhere",
     ...shorthands.padding("28px"),
     border: `1px solid ${tokens.colorNeutralStroke1}`,
     borderRadius: "10px",

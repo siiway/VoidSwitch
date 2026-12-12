@@ -40,6 +40,7 @@ import { Login } from "../src/pages/Login";
 import { AuthContext } from "../src/auth/AuthContext";
 import type { AuthState } from "../src/auth/AuthContext";
 import type { User } from "../src/api/types";
+import { clearRedirect, rememberRedirect, setSessionExpired } from "../src/lib/redirect";
 
 const SITE = {
   version: "0.3.0-test",
@@ -127,6 +128,28 @@ function Inner({ children }: { children: ReactNode }) {
 }
 
 describe("the shell renders without errors", () => {
+  test("a remembered first-visit target does not imply an expired session", async () => {
+    clearRedirect();
+    rememberRedirect("/models?filter=enabled");
+    const { text, errors } = await render(
+      shell(<AuthContext.Provider value={{ ...OWNER, user: null }}><Login /></AuthContext.Provider>),
+      "/login",
+    );
+    expect(errors).toEqual([]);
+    expect(text).not.toContain("Your session has expired");
+    clearRedirect();
+  });
+
+  test("an explicit expired-session flag shows the sign-in notice", async () => {
+    setSessionExpired(true);
+    const { text } = await render(
+      shell(<AuthContext.Provider value={{ ...OWNER, user: null }}><Login /></AuthContext.Provider>),
+      "/login",
+    );
+    expect(text).toContain("Your session has expired");
+    clearRedirect();
+  });
+
   test("the sign-in page", async () => {
     const { text, errors } = await render(
       shell(

@@ -1,7 +1,7 @@
 // Thin fetch wrapper that attaches the dashboard session token and
 // centralises error handling.
 
-import { rememberRedirect } from "../lib/redirect";
+import { rememberRedirect, setSessionExpired } from "../lib/redirect";
 
 // When VITE_API_BASE is set (local dev points it at :8080), use it. Otherwise
 // fall back to the current origin so a single-origin deployment — where a proxy
@@ -21,6 +21,7 @@ export function getToken(): string | null {
 
 export function setToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token);
+  setSessionExpired(false);
 }
 
 export function clearToken(): void {
@@ -65,11 +66,12 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
 
   if (res.status === 401) {
     clearToken();
+    if (token) setSessionExpired(true);
     // The session ran out: remember the page, so sign-in leads back to it.
     // The sign-in page itself, and a request made while already signed out
     // (the provider's first `/api/me`), don't redirect — a redirect loop
     // would keep the person from ever reaching the form.
-    if (!location.pathname.startsWith("/login")) {
+    if (token && !location.pathname.startsWith("/login")) {
       rememberRedirect();
       location.assign("/login");
     }
