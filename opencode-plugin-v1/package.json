@@ -19,8 +19,8 @@
   },
   "devDependencies": {
     "@opencode-ai/plugin": "*",
-    "@types/node": "^25.9.1",
-    "prettier": "^3.8.3",
-    "typescript": "^5"
+    "@types/node": "^25.9.13",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3"
   }
 }
