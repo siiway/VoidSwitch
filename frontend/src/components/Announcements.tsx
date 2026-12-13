@@ -31,7 +31,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import type { Announcement, RoleGroup } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
-import { formatDate, useConfirm, useNotify } from "./ui";
+import { EmptyState, formatDate, useConfirm, useNotify } from "./ui";
 
 type TK = keyof Translations;
 
@@ -433,9 +433,7 @@ export function AnnouncementsPanel() {
       </div>
 
       {items.length === 0 ? (
-        <Text size={200} className={styles.dim}>
-          {t("announcements.empty" as TK)}
-        </Text>
+        <EmptyState icon={<MegaphoneRegular />} title={t("announcements.empty" as TK)} description={t("announcements.emptyDesc" as TK)} />
       ) : (
         <div className={styles.list}>
           {preview.map((a) => (

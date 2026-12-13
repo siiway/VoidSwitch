@@ -71,9 +71,17 @@ export interface Provider {
   key_api_token_preview?: string | null;
   passthrough_enabled: boolean;
   passthrough_models: string[];
+  passthrough_mappings?: { exposed: string; upstream: string; pool: string; raw?: string }[];
+  passthrough_warnings?: string[];
   new_api_mode: NewApiMode;
   protected_error_retry_enabled: boolean;
   selective_ignore_rules: SelectiveIgnoreRule[];
+  // Model-catalog read-only summary (Phase 3 + 4). Optional until the backend
+  // lands; the table treats a missing value as "idle".
+  catalog_state?: "idle" | "syncing" | "ok" | "failed" | "auth_failed" | "disabled" | "anomaly";
+  catalog_model_count?: number;
+  catalog_last_success_at?: string | null;
+  catalog_anomaly?: boolean;
 }
 
 export type NewApiMode = "auto" | "enabled" | "disabled";
@@ -216,6 +224,8 @@ export interface VoidTokenWithSecret extends VoidToken {
 export interface PlatformAPIKey {
   id: number;
   user_id: number;
+  user_name?: string | null;
+  user_nickname?: string | null;
   name: string;
   key_prefix: string;
   scopes: string[];
@@ -307,6 +317,7 @@ export interface ModelCategory {
 }
 
 export interface RouteUpstream {
+  add_extra?: boolean;
   id?: number;
   provider_id?: number | null;
   provider_name?: string | null;
@@ -699,6 +710,7 @@ export interface UsageGroupRow extends UsageTotals {
   key: string;
   label: string;
   sublabel?: string | null;
+  avg_first_token_ms?: number | null;
 }
 
 export interface UsagePerformance {
@@ -795,6 +807,7 @@ export interface AuthConfig {
   proxy_switching_enabled?: boolean;
   /** The site's brand colour as a hex string; empty for the default blue. */
   accent_color?: string;
+  docs_url?: string;
   models_card_min_width?: number;
   models_card_max_width?: number;
   announcements_home_count?: number;

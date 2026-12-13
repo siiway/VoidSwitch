@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -77,6 +78,11 @@ const leaseRenewScript = `if redis.call('get', KEYS[1]) == ARGV[1] then return r
 // When acquired, a background goroutine renews it until released or the ctx is
 // cancelled.
 func (s *Service) AcquireLease(ctx context.Context, name string, ttl time.Duration) (func(), bool) {
+	release, _, ok := s.AcquireCheckedLease(ctx, name, ttl)
+	return release, ok
+}
+
+func (s *Service) AcquireCheckedLease(ctx context.Context, name string, ttl time.Duration) (func(), func() bool, bool) {
 	key := s.Key("lease", name)
 	owner := randomHex(16)
 	ttlMS := ttl.Milliseconds()
@@ -85,7 +91,7 @@ func (s *Service) AcquireLease(ctx context.Context, name string, ttl time.Durati
 	}
 	ok, err := s.client.SetNX(ctx, key, owner, time.Duration(ttlMS)*time.Millisecond).Result()
 	if err != nil || !ok {
-		return func() {}, false
+		return func() {}, func() bool { return false }, false
 	}
 
 	stop := make(chan struct{})
@@ -98,6 +104,8 @@ func (s *Service) AcquireLease(ctx context.Context, name string, ttl time.Durati
 		defer t.Stop()
 		for {
 			select {
+			case <-ctx.Done():
+				return
 			case <-stop:
 				return
 			case <-t.C:
@@ -109,15 +117,13 @@ func (s *Service) AcquireLease(ctx context.Context, name string, ttl time.Durati
 		}
 	}()
 
-	released := false
-	return func() {
-		if released {
-			return
-		}
-		released = true
-		close(stop)
-		_ = s.client.Eval(context.Background(), leaseReleaseScript, []string{key}, owner).Err()
-	}, true
+	return sync.OnceFunc(func() {
+			close(stop)
+			_ = s.client.Eval(context.Background(), leaseReleaseScript, []string{key}, owner).Err()
+		}), func() bool {
+			v, err := s.client.Get(ctx, key).Result()
+			return err == nil && v == owner
+		}, true
 }
 
 func randomHex(n int) string {

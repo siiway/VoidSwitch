@@ -173,7 +173,8 @@ func TestDispatchOpenAIToClaudeInjectsMaxTokens(t *testing.T) {
 
 			db := newTestDB(t)
 			secret := "test-secret"
-			seedDispatch(t, db, srv.URL, secret)
+			// The Anthropic base URL now carries /v1, so seed it that way.
+			seedDispatch(t, db, srv.URL+"/v1", secret)
 			if err := db.Model(&database.Provider{}).Where("slug = ?", "mock").
 				Update("type", "anthropic").Error; err != nil {
 				t.Fatal(err)

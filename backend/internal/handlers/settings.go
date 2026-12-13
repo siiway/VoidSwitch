@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -14,12 +16,38 @@ type settingsUpdateIn struct {
 	Values map[string]any `json:"values"`
 }
 
+const defaultDocsURL = "https://voidswitch.siiway.page/"
+
+func normalizeDocsURL(value any) (string, bool) {
+	raw, ok := value.(string)
+	if !ok {
+		return "", false
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultDocsURL, true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#\\") {
+		return "", false
+	}
+	return strings.TrimRight(u.String(), "/") + "/", true
+}
+
 // settingsUpdate persists settings changes (owner-only, enforced by route group).
 func (a *App) settingsUpdate(c *gin.Context) {
 	var in settingsUpdateIn
 	if err := c.ShouldBindJSON(&in); err != nil {
 		a.fail(c, http.StatusBadRequest, "Invalid settings payload.")
 		return
+	}
+	if raw, present := in.Values["docs_url"]; present {
+		base, valid := normalizeDocsURL(raw)
+		if !valid {
+			a.fail(c, http.StatusUnprocessableEntity, "Invalid documentation URL.")
+			return
+		}
+		in.Values["docs_url"] = base
 	}
 	merged, err := services.UpdateSettings(a.GDB, in.Values)
 	if err != nil {

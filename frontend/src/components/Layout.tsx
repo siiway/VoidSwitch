@@ -41,6 +41,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
+import { useOverlayModePreference, useResetPreferences } from "../lib/prefs";
 import { buildLabel, useSiteConfig } from "../site/SiteConfigContext";
 import { LANGUAGES } from "../i18n";
 import type { TranslationKey } from "../i18n/keys";
@@ -272,6 +273,8 @@ function LayoutContent() {
   const styles = useStyles();
   const { t, i18n } = useTranslation();
   const { user, isStaff, isOwner, isRoleGroupAdmin, logout } = useAuth();
+  const [overlayMode, setOverlayMode] = useOverlayModePreference();
+  const resetPreferences = useResetPreferences();
   const { config } = useSiteConfig();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -364,6 +367,11 @@ function LayoutContent() {
           <MenuPanelRow label={t("theme.label")}>
             <ThemeSwitch label={t("theme.label")} />
           </MenuPanelRow>
+          <MenuPanelRow label={t("nav.formStyle")}>
+            <Segmented label={t("nav.formStyle")} value={overlayMode}
+              options={[{ value: "popup", label: t("nav.popup") }, { value: "drawer", label: t("nav.drawer") }]}
+              onChange={(mode) => setOverlayMode(mode === "drawer" ? "drawer" : "popup")} />
+          </MenuPanelRow>
           <MenuPanelRow label={t("nav.language")}>
             <Segmented
               label={t("nav.language")}
@@ -372,12 +380,13 @@ function LayoutContent() {
               onChange={(language) => void i18n.changeLanguage(language)}
             />
           </MenuPanelRow>
+          <MenuPanelButton onClick={resetPreferences}>{t("nav.resetPreferences")}</MenuPanelButton>
           <MenuPanelDivider />
           <MenuPanelButton
             icon={<BookOpenRegular />}
             onClick={() =>
               window.open(
-                docsUrl(i18n.language),
+                docsUrl(i18n.language, config.docs_url),
                 "_blank",
                 "noopener,noreferrer",
               )

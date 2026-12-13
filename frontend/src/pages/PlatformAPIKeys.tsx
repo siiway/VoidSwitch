@@ -29,6 +29,7 @@ import {
   CheckmarkCircleRegular,
   CopyRegular,
   DeleteRegular,
+  DismissRegular,
   EditRegular,
   KeyRegular,
   ProhibitedRegular,
@@ -44,12 +45,15 @@ import type {
   PlatformAPIKeyWithSecret,
 } from "../api/types";
 import { queryEnum, useQueryState } from "../lib/queryState";
+import { useOverlayMode } from "../lib/prefs";
 import {
   DataTable,
   EmptyState,
   ErrorText,
   Loading,
   PageHeader,
+  FormOverlay, FilterBuilder, validFilter, type FilterCondition, type FilterField,
+  UserHandle,
   formatDate,
   useAsync,
   useConfirm,
@@ -105,10 +109,15 @@ function ScopePicker({
   catalogue,
   selected,
   onChange,
+  notGrantable,
 }: {
   catalogue: PlatformAPIKeyScopeCatalogue;
   selected: string[];
   onChange: (next: string[]) => void;
+  // Stored scopes that are no longer grantable by the owner's current role
+  // (e.g. a demoted owner's key). Shown flagged so an operator sees the drift
+  // and can prune them; saving without touching scopes leaves them intact.
+  notGrantable?: string[];
 }) {
   const { t } = useTranslation();
   type TK = keyof Translations;
@@ -133,6 +142,43 @@ function ScopePicker({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {notGrantable && notGrantable.length > 0 ? (
+        <div>
+          <Text weight="semibold" block style={{ marginBottom: 6 }}>
+            {t("platformApiKeys.notGrantableTitle" as TK)}
+          </Text>
+          <Text
+            size={200}
+            block
+            style={{ color: tokens.colorNeutralForeground3, marginBottom: 8 }}
+          >
+            {t("platformApiKeys.notGrantableHint" as TK)}
+          </Text>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {notGrantable.map((s) => (
+              <Badge
+                key={s}
+                size="small"
+                appearance="outline"
+                color="warning"
+                icon={<ProhibitedRegular />}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  {s}
+                  <Button
+                    size="small"
+                    appearance="transparent"
+                    icon={<DismissRegular />}
+                    aria-label={`${t("common.delete" as TK)}: ${s}`}
+                    onClick={() => onChange(selected.filter((v) => v !== s))}
+                    style={{ minWidth: 0, height: 16, padding: 0 }}
+                  />
+                </span>
+              </Badge>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div>
         <Text weight="semibold" block style={{ marginBottom: 6 }}>
           {t("platformApiKeys.wildcards" as TK)}
@@ -397,8 +443,17 @@ export function PlatformAPIKeys() {
   type TK = keyof Translations;
   const notify = useNotify();
   const confirm = useConfirm();
-  const { isOwner } = useAuth();
-  const list = useAsync<PlatformAPIKey[]>(() => api.get("/api/me/api-keys"));
+  const { isOwner, user } = useAuth();
+  const overlayMode = useOverlayMode();
+  // The cross-user view is owner/co-owner only and off by default: a staff
+  // member's own keys are the normal case, and revealing everyone's should be a
+  // deliberate action rather than the page's opening state.
+  const [showAllUsers, setShowAllUsers] = useState(false);
+  const adminMode = isOwner && showAllUsers;
+  const list = useAsync<PlatformAPIKey[]>(
+    () => api.get(adminMode ? "/api/admin/api-keys" : "/api/me/api-keys"),
+    [adminMode],
+  );
   const catalogue = useAsync<PlatformAPIKeyScopeCatalogue>(() =>
     api.get("/api/me/api-keys/scopes"),
   );
@@ -411,6 +466,24 @@ export function PlatformAPIKeys() {
   const [editing, setEditing] = useState<PlatformAPIKey | null>(null);
   const [editName, setEditName] = useState("");
   const [editScopes, setEditScopes] = useState<string[]>([]);
+
+  // Cross-user editing (owner only): name, scopes and expiry. Never secret,
+  // enable or rotate — those stay with the key's owner.
+  const [adminEditing, setAdminEditing] = useState<PlatformAPIKey | null>(null);
+  const [adminEditName, setAdminEditName] = useState("");
+  const [adminEditScopes, setAdminEditScopes] = useState<string[]>([]);
+  const [adminEditExpires, setAdminEditExpires] = useState("");
+  // The catalogue capped to the *target owner's* current role, so the picker
+  // never offers a scope the save would reject (owner-only scopes for an admin's
+  // key). Loaded when the dialog opens; falls back to the caller's catalogue.
+  const [adminCatalogue, setAdminCatalogue] = useState<{
+    data: PlatformAPIKeyScopeCatalogue | null;
+  }>({ data: null });
+
+  const [keyFilters, setKeyFilters] = useQueryState<FilterCondition[]>("keyFilters", [], {
+    parse: values => values.flatMap(raw => {try {const f = JSON.parse(raw); return f && typeof f.field === "string" && Array.isArray(f.values) ? [f] : []}catch{return []}}),
+    serialize: conditions => conditions.map(c => JSON.stringify(c)),
+  });
 
   function openCreate() {
     setName("default");
@@ -507,7 +580,7 @@ export function PlatformAPIKeys() {
     try {
       await api.patch(`/api/me/api-keys/${editing.id}`, {
         name: editName.trim() || "default",
-        scopes: editScopes,
+        ...(JSON.stringify(editScopes) !== JSON.stringify(editing.scopes) ? { scopes: editScopes } : {}),
       });
       setEditing(null);
       list.reload();
@@ -519,6 +592,118 @@ export function PlatformAPIKeys() {
       );
     }
   }
+
+  function openAdminEdit(key: PlatformAPIKey) {
+    setAdminEditing(key);
+    setAdminEditName(key.name);
+    setAdminEditScopes(key.scopes);
+    setAdminEditExpires(key.expires_at ? key.expires_at.slice(0, 10) : "");
+    setAdminCatalogue({ data: null });
+    // Fetch the catalogue capped to the key owner's current role. The stored
+    // scopes stay in the selection even when they are no longer grantable, so
+    // the picker can flag them rather than silently dropping or offering them.
+    void api
+      .get<PlatformAPIKeyScopeCatalogue>("/api/me/api-keys/scopes", {
+        user_id: key.user_id,
+      })
+      .then((data) => setAdminCatalogue({ data }))
+      .catch(() => setAdminCatalogue({ data: null }));
+  }
+
+  async function saveAdminEdit() {
+    if (!adminEditing) return;
+    // Send expires_at only when it changed, so a rename never rewrites (or
+    // accidentally keeps) an expiry the operator did not touch.
+    const prev = adminEditing.expires_at ? adminEditing.expires_at.slice(0, 10) : "";
+    const body: Record<string, unknown> = {
+      name: adminEditName.trim() || "default",
+      ...(JSON.stringify(adminEditScopes) !== JSON.stringify(adminEditing.scopes) ? { scopes: adminEditScopes } : {}),
+    };
+    if (adminEditExpires !== prev) {
+      body.expires_at = adminEditExpires ? new Date(adminEditExpires).toISOString() : null;
+    }
+    try {
+      await api.patch(`/api/admin/api-keys/${adminEditing.id}`, body);
+      setAdminEditing(null);
+      list.reload();
+    } catch (e) {
+      notify(
+        t("common.updateFailed" as TK),
+        e instanceof Error ? e.message : String(e),
+        "error",
+      );
+    }
+  }
+
+  async function adminDisable(key: PlatformAPIKey) {
+    const ok = await confirm({
+      title: t("platformApiKeys.adminDisableTitle" as TK),
+      message: t("platformApiKeys.adminDisableMsg" as TK).replace("{name}", key.name),
+      confirmLabel: t("platformApiKeys.disable" as TK),
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await api.post(`/api/admin/api-keys/${key.id}/disable`);
+      list.reload();
+    } catch (e) {
+      notify(
+        t("common.updateFailed" as TK),
+        e instanceof Error ? e.message : String(e),
+        "error",
+      );
+    }
+  }
+
+  async function adminRemove(key: PlatformAPIKey) {
+    const ok = await confirm({
+      title: t("platformApiKeys.adminDeleteTitle" as TK),
+      message: t("platformApiKeys.adminDeleteMsg" as TK).replace("{name}", key.name),
+      confirmLabel: t("common.delete" as TK),
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await api.del(`/api/admin/api-keys/${key.id}`);
+      list.reload();
+    } catch (e) {
+      notify(
+        t("common.deleteFailed" as TK),
+        e instanceof Error ? e.message : String(e),
+        "error",
+      );
+    }
+  }
+
+  const fields: FilterField[] = [
+    {id:"user", type:"text", label:t("platformApiKeys.user" as TK)},
+    {id:"name", type:"text", label:t("platformApiKeys.name" as TK)},
+    {id:"key_prefix", type:"text", label:t("platformApiKeys.prefix" as TK)},
+    {id:"enabled", type:"boolean", label:t("platformApiKeys.status" as TK)},
+    {id:"scopes", type:"set", label:t("platformApiKeys.scopes" as TK), options:[...new Set((list.data ?? []).flatMap(k=>k.scopes))].map(value=>({value,label:value}))},
+    {id:"created_at", type:"time", label:t("platformApiKeys.created" as TK)},
+    {id:"expires_at", type:"time", label:t("platformApiKeys.expires" as TK)},
+    {id:"last_used_at", type:"time", label:t("platformApiKeys.lastUsed" as TK)},
+  ];
+  const filters = keyFilters.filter(f=>validFilter(fields,f));
+  const shownKeys = (list.data ?? []).filter(k=>adminMode ? filters.every(({field,operator:op,values})=>{
+    const raw = field === "user" ? `${k.user_name ?? ""} ${k.user_nickname ?? ""} ${k.user_id}` : k[field as keyof PlatformAPIKey];
+    const empty = raw == null || raw === "" || (Array.isArray(raw) && !raw.length);
+    if(op === "empty" || op === "notEmpty") return op === "empty" ? empty : !empty;
+    if(Array.isArray(raw)) return op === "all" ? values.every(v=>raw.includes(v)) : values.some(v=>raw.includes(v)) !== (op === "none");
+    const text=String(raw ?? "").toLowerCase(); const value=values[0].toLowerCase();
+    switch(op){
+      case "eq": return text===value;
+      case "ne": return text!==value;
+      case "contains": return text.includes(value);
+      case "notContains": return !text.includes(value);
+      case "prefix": return text.startsWith(value);
+      case "before": return Date.parse(text)<Date.parse(value);
+      case "after": return Date.parse(text)>Date.parse(value);
+      case "between": return Date.parse(text)>=Date.parse(value)&&Date.parse(text)<=Date.parse(values[1]);
+      default: return false;
+    }
+  }) : k.user_id===user?.id);
 
   return (
     <div>
@@ -602,8 +787,9 @@ export function PlatformAPIKeys() {
         style={{
           display: "flex",
           gap: 8,
-          alignItems: "flex-end",
+          alignItems: "center",
           marginBottom: 20,
+          flexWrap: "wrap",
         }}
       >
         <Button
@@ -614,33 +800,63 @@ export function PlatformAPIKeys() {
         >
           {t("platformApiKeys.create" as TK)}
         </Button>
+        {isOwner ? (
+          <Tooltip
+            content={t("platformApiKeys.ownerOnlyToggle" as TK)}
+            relationship="description"
+          >
+            <Checkbox
+              checked={showAllUsers}
+              onChange={(_, d) => {
+                setShowAllUsers(d.checked === true);
+                setKeyFilters([]);
+              }}
+              label={t("platformApiKeys.showAllUsers" as TK)}
+            />
+          </Tooltip>
+        ) : null}
       </div>
+
+      {adminMode && <FilterBuilder fields={fields} value={filters} onChange={setKeyFilters} />}
 
       {list.loading ? (
         <Loading />
       ) : list.error ? (
         <ErrorText error={list.error} />
-      ) : (list.data ?? []).length === 0 ? (
+      ) : shownKeys.length === 0 ? (
         <EmptyState
           icon={<KeyRegular />}
-          title={t("platformApiKeys.emptyTitle" as TK)}
-          description={t("platformApiKeys.emptyDesc" as TK)}
+          title={t(((list.data ?? []).length ? "common.emptyResults" : "platformApiKeys.emptyTitle") as TK)}
+          description={t(((list.data ?? []).length ? "common.emptyResultsDesc" : "platformApiKeys.emptyDesc") as TK)}
         />
       ) : (
         <DataTable ariaLabel={t("platformApiKeys.title" as TK)}>
           <TableHeader>
             <TableRow>
+              {adminMode ? (
+                <TableHeaderCell>{t("platformApiKeys.user" as TK)}</TableHeaderCell>
+              ) : null}
               <TableHeaderCell>{t("platformApiKeys.name" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("platformApiKeys.prefix" as TK)}</TableHeaderCell>
               <TableHeaderCell style={{ width: 240 }}>{t("platformApiKeys.scopes" as TK)}</TableHeaderCell>
               <TableHeaderCell style={{ width: 120 }}>{t("platformApiKeys.status" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 190 }}>{t("platformApiKeys.lastUsed" as TK)}</TableHeaderCell>
+              <TableHeaderCell style={{ width: 150 }}>{t("platformApiKeys.created" as TK)}</TableHeaderCell>
+              <TableHeaderCell style={{ width: 130 }}>{t("platformApiKeys.expires" as TK)}</TableHeaderCell>
+              <TableHeaderCell style={{ width: 170 }}>{t("platformApiKeys.lastUsed" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("platformApiKeys.actions" as TK)}</TableHeaderCell>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(list.data ?? []).map((key) => (
+            {shownKeys.map((key) => (
               <TableRow key={key.id} className={!key.enabled ? rowClasses.disabled : undefined}>
+                {adminMode ? (
+                  <TableCell>
+                    <UserHandle
+                      handle={key.user_name ?? `#${key.user_id}`}
+                      nickname={key.user_nickname}
+                    />
+                  </TableCell>
+                ) : null}
                 <TableCell>{key.name}</TableCell>
                 <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
                   {key.key_prefix}
@@ -702,54 +918,95 @@ export function PlatformAPIKeys() {
                   ) : null}
                 </TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+                  {formatDate(key.created_at)}
+                </TableCell>
+                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+                  {key.expires_at ? formatDate(key.expires_at) : t("platformApiKeys.neverExpires" as TK)}
+                </TableCell>
+                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
                   {formatDate(key.last_used_at)}
                 </TableCell>
                 <TableCell>
-                  <Tooltip content={t("common.edit" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<EditRegular />}
-                      onClick={() => openEdit(key)}
-                      aria-label={t("common.edit" as TK)}
-                    />
-                  </Tooltip>
-                  <Tooltip
-                    content={
-                      key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)
-                    }
-                    relationship="label"
-                  >
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={
-                        key.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />
-                      }
-                      onClick={() => toggleEnabled(key)}
-                      aria-label={
-                        key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)
-                      }
-                    />
-                  </Tooltip>
-                  <Tooltip content={t("platformApiKeys.rotate" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<ArrowSyncRegular />}
-                      onClick={() => rotate(key)}
-                      aria-label={t("platformApiKeys.rotate" as TK)}
-                    />
-                  </Tooltip>
-                  <Tooltip content={t("common.delete" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<DeleteRegular />}
-                      onClick={() => remove(key)}
-                      aria-label={t("common.delete" as TK)}
-                    />
-                  </Tooltip>
+                  {adminMode && key.user_id !== user?.id ? (
+                    <>
+                      <Tooltip content={t("common.edit" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<EditRegular />}
+                          onClick={() => openAdminEdit(key)}
+                          aria-label={t("common.edit" as TK)}
+                        />
+                      </Tooltip>
+                      <Tooltip content={t("platformApiKeys.disable" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          disabled={!key.enabled}
+                          icon={<ProhibitedRegular />}
+                          onClick={() => adminDisable(key)}
+                          aria-label={t("platformApiKeys.disable" as TK)}
+                        />
+                      </Tooltip>
+                      <Tooltip content={t("common.delete" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<DeleteRegular />}
+                          onClick={() => adminRemove(key)}
+                          aria-label={t("common.delete" as TK)}
+                        />
+                      </Tooltip>
+                    </>
+                  ) : (
+                    <>
+                      <Tooltip content={t("common.edit" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<EditRegular />}
+                          onClick={() => openEdit(key)}
+                          aria-label={t("common.edit" as TK)}
+                        />
+                      </Tooltip>
+                      <Tooltip
+                        content={
+                          key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)
+                        }
+                        relationship="label"
+                      >
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={
+                            key.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />
+                          }
+                          onClick={() => toggleEnabled(key)}
+                          aria-label={
+                            key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)
+                          }
+                        />
+                      </Tooltip>
+                      <Tooltip content={t("platformApiKeys.rotate" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<ArrowSyncRegular />}
+                          onClick={() => rotate(key)}
+                          aria-label={t("platformApiKeys.rotate" as TK)}
+                        />
+                      </Tooltip>
+                      <Tooltip content={t("common.delete" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<DeleteRegular />}
+                          onClick={() => remove(key)}
+                          aria-label={t("common.delete" as TK)}
+                        />
+                      </Tooltip>
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -759,94 +1016,170 @@ export function PlatformAPIKeys() {
 
       <SecretDialog created={created} onClose={() => setCreated(null)} />
 
-      <Dialog open={creating} onOpenChange={(_, d) => !d.open && setCreating(false)}>
-        <DialogSurface style={{ maxWidth: 760 }}>
-          <DialogBody>
-            <DialogTitle>{t("platformApiKeys.createTitle" as TK)}</DialogTitle>
-            <DialogContent>
-              <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
-                <Input value={name} onChange={(_, d) => setName(d.value)} />
-              </Field>
-              <Divider style={{ marginBottom: 12 }} />
-              <Text weight="semibold" block style={{ marginBottom: 8 }}>
-                {t("platformApiKeys.pickScopes" as TK)}
-              </Text>
-              {catalogue.loading ? (
-                <Loading />
-              ) : catalogue.error ? (
-                <ErrorText error={catalogue.error} />
-              ) : catalogue.data ? (
-                <ScopePicker
-                  catalogue={catalogue.data}
-                  selected={scopes}
-                  onChange={setScopes}
-                />
-              ) : null}
-              {!isOwner ? (
-                <Text
-                  size={200}
-                  block
-                  style={{ color: tokens.colorNeutralForeground3, marginTop: 10 }}
-                >
-                  {t("platformApiKeys.ownerOnlyHint" as TK)}
-                </Text>
-              ) : null}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setCreating(false)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" icon={<KeyRegular />} onClick={create}>
-                {t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
-
-      <Dialog
-        open={editing !== null}
-        onOpenChange={(_, d) => !d.open && setEditing(null)}
+      <FormOverlay
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={t("platformApiKeys.createTitle" as TK)}
+        mode={overlayMode}
+        dirty={name !== "default" || scopes.length !== 1 || scopes[0] !== "read"}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" icon={<KeyRegular />} onClick={create}>
+              {t("common.create" as TK)}
+            </Button>
+          </>
+        )}
       >
-        <DialogSurface style={{ maxWidth: 760 }}>
-          <DialogBody>
-            <DialogTitle>{t("platformApiKeys.editTitle" as TK)}</DialogTitle>
-            <DialogContent>
-              <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
-                <Input value={editName} onChange={(_, d) => setEditName(d.value)} />
-              </Field>
-              <Divider style={{ marginBottom: 12 }} />
-              {catalogue.data ? (
-                <ScopePicker
-                  catalogue={catalogue.data}
-                  selected={editScopes}
-                  onChange={setEditScopes}
-                />
-              ) : (
-                <Textarea
-                  value={editScopes.join("\n")}
-                  onChange={(_, d) =>
-                    setEditScopes(
-                      d.value
-                        .split("\n")
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    )
-                  }
-                />
-              )}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setEditing(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" onClick={saveEdit}>
-                {t("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
+          <Input value={name} onChange={(_, d) => setName(d.value)} />
+        </Field>
+        <Divider style={{ marginBottom: 12 }} />
+        <Text weight="semibold" block style={{ marginBottom: 8 }}>
+          {t("platformApiKeys.pickScopes" as TK)}
+        </Text>
+        {catalogue.loading ? (
+          <Loading />
+        ) : catalogue.error ? (
+          <ErrorText error={catalogue.error} />
+        ) : catalogue.data ? (
+          <ScopePicker catalogue={catalogue.data} selected={scopes} onChange={setScopes} />
+        ) : null}
+        {!isOwner ? (
+          <Text
+            size={200}
+            block
+            style={{ color: tokens.colorNeutralForeground3, marginTop: 10 }}
+          >
+            {t("platformApiKeys.ownerOnlyHint" as TK)}
+          </Text>
+        ) : null}
+      </FormOverlay>
+
+      <FormOverlay
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={t("platformApiKeys.editTitle" as TK)}
+        mode={overlayMode}
+        dirty={
+          editing !== null &&
+          (editName !== editing.name ||
+            JSON.stringify(editScopes) !== JSON.stringify(editing.scopes))
+        }
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={saveEdit}>
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
+          <Input value={editName} onChange={(_, d) => setEditName(d.value)} />
+        </Field>
+        <Divider style={{ marginBottom: 12 }} />
+        {catalogue.data ? (
+          <ScopePicker
+            catalogue={catalogue.data}
+            selected={editScopes}
+            onChange={setEditScopes}
+          />
+        ) : (
+          <Textarea
+            value={editScopes.join("\n")}
+            onChange={(_, d) =>
+              setEditScopes(
+                d.value
+                  .split("\n")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              )
+            }
+          />
+        )}
+      </FormOverlay>
+
+      <FormOverlay
+        open={adminEditing !== null}
+        onClose={() => setAdminEditing(null)}
+        title={t("platformApiKeys.adminEditTitle" as TK)}
+        mode={overlayMode}
+        dirty={
+          adminEditing !== null &&
+          (adminEditName !== adminEditing.name ||
+            JSON.stringify(adminEditScopes) !== JSON.stringify(adminEditing.scopes) ||
+            adminEditExpires !== (adminEditing.expires_at ? adminEditing.expires_at.slice(0, 10) : ""))
+        }
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={saveAdminEdit}>
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <Text
+          size={200}
+          block
+          style={{ color: tokens.colorNeutralForeground3, marginBottom: 10 }}
+        >
+          {t("platformApiKeys.adminEditHint" as TK)}
+        </Text>
+        <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
+          <Input
+            value={adminEditName}
+            onChange={(_, d) => setAdminEditName(d.value)}
+          />
+        </Field>
+        <Field
+          label={t("platformApiKeys.expires" as TK)}
+          hint={t("platformApiKeys.expiresHint" as TK)}
+          style={{ marginBottom: 14 }}
+        >
+          <Input
+            type="date"
+            value={adminEditExpires}
+            onChange={(_, d) => setAdminEditExpires(d.value)}
+          />
+        </Field>
+        {adminEditing?.enabled &&
+        adminEditing.expires_at &&
+        new Date(adminEditing.expires_at) < new Date() ? (
+          <Text
+            size={200}
+            block
+            style={{ color: tokens.colorPaletteDarkOrangeForeground1, marginBottom: 12 }}
+          >
+            {t("platformApiKeys.renewsHint" as TK)}
+          </Text>
+        ) : null}
+        <Divider style={{ marginBottom: 12 }} />
+        {adminCatalogue.data ? (
+          <ScopePicker
+            catalogue={adminCatalogue.data}
+            selected={adminEditScopes}
+            onChange={setAdminEditScopes}
+            notGrantable={adminEditScopes.filter(
+              (s) =>
+                !adminCatalogue.data!.categories.some((g) =>
+                  g.actions.some((a) => a.scope === s),
+                ) &&
+                !adminCatalogue.data!.broad.some((b) => b.scope === s) &&
+                !adminCatalogue.data!.providers.some(
+                  (p) => s === `provider-key:${p.slug}.*`,
+                ),
+            )}
+          />
+        ) : null}
+      </FormOverlay>
     </div>
   );
 }

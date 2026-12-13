@@ -19,11 +19,12 @@ import (
 
 // App holds shared dependencies for every handler.
 type App struct {
-	DB    *database.DB
-	GDB   *gorm.DB
-	Cfg   *config.Settings
-	RDB   *redisx.Service
-	Tasks *tasks.Manager
+	QueueCatalog func(int)
+	DB           *database.DB
+	GDB          *gorm.DB
+	Cfg          *config.Settings
+	RDB          *redisx.Service
+	Tasks        *tasks.Manager
 }
 
 func (a *App) fail(c *gin.Context, status int, msg string) {

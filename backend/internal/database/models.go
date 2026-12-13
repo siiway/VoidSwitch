@@ -233,7 +233,7 @@ type UpstreamCooldown struct {
 	TriggerSource    string     `gorm:"column:trigger_source;type:varchar(32);not null"`
 	TriggeredAt      time.Time  `gorm:"column:triggered_at;type:timestamptz;not null"`
 	ConsecutiveTrips int        `gorm:"column:consecutive_trips;not null"`
-	LastSuccessAt    *time.Time `gorm:"column:last_success_at;type:timestamptz"`
+	LastSuccessAt    *time.Time `gorm:"column:last_success_at"`
 }
 
 func (UpstreamCooldown) TableName() string { return "upstream_cooldowns" }
@@ -279,6 +279,93 @@ type Provider struct {
 }
 
 func (Provider) TableName() string { return "providers" }
+
+// ---- provider_catalog_sync ------------------------------------------------
+
+// ProviderCatalogSync is one provider's discovery configuration and status. The
+// snapshot and extra models live in their own tables so a failed sync never
+// touches the last valid result.
+type ProviderCatalogSync struct {
+	ProviderID         int        `gorm:"column:provider_id;primaryKey"`
+	Enabled            bool       `gorm:"column:enabled;not null"`
+	IntervalSeconds    int        `gorm:"column:interval_seconds;not null"`
+	SyncURL            string     `gorm:"column:sync_url;type:varchar(512);not null"`
+	SyncMethod         string     `gorm:"column:sync_method;type:varchar(8);not null"`
+	SyncKeyID          *int       `gorm:"column:sync_key_id"`
+	ConfigVersion      int        `gorm:"column:config_version;not null"`
+	SourceFingerprint  string     `gorm:"column:source_fingerprint;type:varchar(512);not null"`
+	LastAttemptAt      *time.Time `gorm:"column:last_attempt_at"`
+	LastSuccessAt      *time.Time `gorm:"column:last_success_at"`
+	LastError          *string    `gorm:"column:last_error;type:text"`
+	AuthFailed         bool       `gorm:"column:auth_failed;not null"`
+	ConsecutiveFailure int        `gorm:"column:consecutive_failures;not null"`
+	ModelCount         int        `gorm:"column:model_count;not null"`
+	EmptyPending       bool       `gorm:"column:empty_pending;not null"`
+	OverlapPrompted    bool       `gorm:"column:overlap_prompted;not null"`
+	OverlapPrompt      JSON       `gorm:"column:overlap_prompt;type:json;not null"`
+	CreatedAt          time.Time  `gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt          time.Time  `gorm:"column:updated_at;autoUpdateTime"`
+}
+
+func (ProviderCatalogSync) TableName() string { return "provider_catalog_sync" }
+
+// ProviderCatalogModel is one model in a provider's last valid discovery
+// snapshot. Rows are replaced wholesale by a successful sync; a failure leaves
+// them untouched.
+type ProviderCatalogModel struct {
+	ID              int       `gorm:"column:id;primaryKey;autoIncrement"`
+	ProviderID      int       `gorm:"column:provider_id;not null"`
+	UpstreamModelID string    `gorm:"column:upstream_model_id;type:varchar(255);not null"`
+	DisplayName     *string   `gorm:"column:display_name;type:varchar(255)"`
+	Description     *string   `gorm:"column:description;type:text"`
+	LimitContext    *int      `gorm:"column:limit_context"`
+	LimitInput      *int      `gorm:"column:limit_input"`
+	LimitOutput     *int      `gorm:"column:limit_output"`
+	Modalities      JSON      `gorm:"column:modalities;type:json;not null"`
+	Capabilities    JSON      `gorm:"column:capabilities;type:json;not null"`
+	Extra           JSON      `gorm:"column:extra;type:json;not null"`
+	Structured      JSON      `gorm:"column:structured;type:json;not null"`
+	FirstSeenAt     time.Time `gorm:"column:first_seen_at;not null"`
+	LastSeenAt      time.Time `gorm:"column:last_seen_at;not null"`
+}
+
+func (ProviderCatalogModel) TableName() string { return "provider_catalog_models" }
+
+// ProviderExtraModel is an operator-entered (or migrated) upstream model id. It
+// survives a sync because discovery never removes it.
+type ProviderExtraModel struct {
+	ID              int       `gorm:"column:id;primaryKey;autoIncrement"`
+	ProviderID      int       `gorm:"column:provider_id;not null;uniqueIndex:provider_extra_models_unique"`
+	UpstreamModelID string    `gorm:"column:upstream_model_id;type:varchar(255);not null;uniqueIndex:provider_extra_models_unique"`
+	DisplayName     *string   `gorm:"column:display_name;type:varchar(255)"`
+	Description     *string   `gorm:"column:description;type:text"`
+	LimitContext    *int      `gorm:"column:limit_context"`
+	LimitInput      *int      `gorm:"column:limit_input"`
+	LimitOutput     *int      `gorm:"column:limit_output"`
+	Modalities      JSON      `gorm:"column:modalities;type:json;not null"`
+	Capabilities    JSON      `gorm:"column:capabilities;type:json;not null"`
+	Extra           JSON      `gorm:"column:extra;type:json;not null"`
+	Structured      JSON      `gorm:"column:structured;type:json;not null"`
+	Source          string    `gorm:"column:source;type:varchar(16);not null"`
+	CreatedAt       time.Time `gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt       time.Time `gorm:"column:updated_at;autoUpdateTime"`
+}
+
+func (ProviderExtraModel) TableName() string { return "provider_extra_models" }
+
+// ProviderCatalogChange is one actual snapshot change (added / removed /
+// metadata). Ordering and timestamp noise are not recorded.
+type ProviderCatalogChange struct {
+	ID              int       `gorm:"column:id;primaryKey;autoIncrement"`
+	ProviderID      int       `gorm:"column:provider_id;not null"`
+	CreatedAt       time.Time `gorm:"column:created_at;autoCreateTime"`
+	Kind            string    `gorm:"column:kind;type:varchar(16);not null"`
+	UpstreamModelID string    `gorm:"column:upstream_model_id;type:varchar(255);not null"`
+	Before          JSON      `gorm:"column:before;type:json"`
+	After           JSON      `gorm:"column:after;type:json"`
+}
+
+func (ProviderCatalogChange) TableName() string { return "provider_catalog_changes" }
 
 // ---- api_keys -------------------------------------------------------------
 
@@ -625,5 +712,7 @@ func AllModels() []any {
 		&ModelsDevCache{}, &RoleGroup{}, &RoleGroupMapping{}, &RoleGroupMembership{},
 		&RoleGroupAdminship{}, &Announcement{}, &AuditLog{}, &RequestLog{},
 		&UsageDaily{}, &SessionSpan{}, &PlatformAPIKey{},
+		&ProviderCatalogSync{}, &ProviderCatalogModel{}, &ProviderExtraModel{},
+		&ProviderCatalogChange{},
 	}
 }

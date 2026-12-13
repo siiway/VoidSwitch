@@ -129,7 +129,39 @@ func resolveFetchEndpoint(baseURL, path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid path: %w", err)
 	}
-	return base.ResolveReference(ref).String(), nil
+	resolved := base.ResolveReference(ref)
+	// A base URL now carries its own version segment ("…/v1"). If the caller
+	// still supplies that same leading version ("/v1/models"), treat it as
+	// already present rather than doubling it ("…/v1/v1/models").
+	resolved.Path = collapseDuplicateVersion(resolved.Path)
+	return resolved.String(), nil
+}
+
+// collapseDuplicateVersion removes a doubled version-like path segment
+// ("/v1/v1/…" → "/v1/…") introduced when a versioned base meets a path that
+// repeats its version.
+func collapseDuplicateVersion(p string) string {
+	segs := strings.Split(p, "/")
+	out := make([]string, 0, len(segs))
+	for i, seg := range segs {
+		if i > 0 && seg != "" && seg == segs[i-1] && isVersionSegment(seg) {
+			continue
+		}
+		out = append(out, seg)
+	}
+	return strings.Join(out, "/")
+}
+
+func isVersionSegment(seg string) bool {
+	if len(seg) < 2 || seg[0] != 'v' {
+		return false
+	}
+	for _, r := range seg[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // redactedHeaders copies response headers, masking credential-bearing values.
@@ -170,11 +202,10 @@ func isSensitiveResponseHeader(name string) bool {
 const anthropicVersion = "2023-06-01"
 
 // DefaultModelsPath is the models endpoint relative to a provider's base URL.
-// Anthropic keeps its API under /v1 while the base URL is the bare host.
+// A base URL now carries its own version segment ("…/v1"), so the models path is
+// simply "/models" for every style; the directory join in resolveFetchEndpoint
+// keeps the version ("…/v1" + "/models" → "…/v1/models").
 func DefaultModelsPath(style constants.ApiStyle) string {
-	if style == constants.ApiStyleAnthropic {
-		return "/v1/models"
-	}
 	return "/models"
 }
 
@@ -226,6 +257,9 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 			Endpoint: endpoint, Method: method, Reason: err.Error(), Err: err,
 		}
 	}
+	if !sameOrigin(baseURL, endpoint) {
+		token = ""
+	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
 		report(endpoint, 0, nil, nil, "cannot build the request")
@@ -241,7 +275,10 @@ func FetchUpstreamModels(ctx context.Context, baseURL, method, path, token, keyR
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
+	if req.URL.User != nil {
+		return nil, fmt.Errorf("model URL must not contain credentials")
+	}
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: catalogRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		report(endpoint, 0, nil, nil, err.Error())

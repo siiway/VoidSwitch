@@ -5,7 +5,14 @@ The **Settings** page contains operational thresholds and intervals that take ef
 
 Settings are rendered generically by type: booleans appear as toggles, numbers as spinners, and strings as input boxes. They are arranged in groups.
 
+The **Personal settings** card at the top holds only what belongs to you and is kept in this browser: the
+emergency login token, the **create / edit form style** (centred popup or right-hand drawer) and **reset view
+preferences**. The statistics over-time mode and the live-log row cap live on the pages they change (the
+statistics "Over time" section and under the log table) instead of here.
+
 ## Groups
+
+Under **Appearance → Documentation URL**, enter the HTTP or HTTPS root of the documentation site, including any deployment subpath. Clear and save to restore `https://voidswitch.siiway.page/`. The account menu, command palette and OpenCode guide on My Tokens use this address. English links append `/en/`. The URL is public; omit credentials, query strings and fragments.
 
 - **Nodes & Routing** — the proxy-switching master toggle (`proxy_switching_enabled`): `true` = the node /
   node-group routing system is on; `false` = routing is off and every request goes through

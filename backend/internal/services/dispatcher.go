@@ -157,20 +157,22 @@ func (d *Dispatcher) Attempts() []*AttemptRecord { return d.attempts }
 // callers use, `upstream` overrides the id sent to the provider, and `pool`
 // selects a key pool. A bare entry uses the exposed id for both.
 func ParsePassthroughEntry(entry string) (exposed, upstream, pool string) {
-	e := strings.TrimSpace(entry)
-	exposed, upstream = e, e
-	if i := strings.Index(e, "=>"); i >= 0 {
-		exposed = strings.TrimSpace(e[:i])
-		rest := strings.TrimSpace(e[i+2:])
-		upstream = rest
-		if j := strings.Index(rest, "@"); j >= 0 {
-			upstream = strings.TrimSpace(rest[:j])
-			pool = strings.TrimSpace(rest[j+1:])
-		}
-	} else if j := strings.Index(e, "@"); j >= 0 {
-		exposed = strings.TrimSpace(e[:j])
-		upstream = exposed
-		pool = strings.TrimSpace(e[j+1:])
+	left, right, mapped := strings.Cut(strings.TrimSpace(entry), "=>")
+	if !mapped {
+		right = left
+	}
+	upstream = strings.TrimSpace(right)
+	start := 0
+	if strings.HasPrefix(upstream, "@cf/") {
+		start = 4
+	}
+	if pos := strings.IndexByte(upstream[start:], '@'); pos >= 0 {
+		pool = strings.TrimSpace(upstream[start+pos+1:])
+		upstream = strings.TrimSpace(upstream[:start+pos])
+	}
+	exposed = upstream
+	if mapped {
+		exposed = strings.TrimSpace(left)
 	}
 	return exposed, upstream, pool
 }
@@ -192,10 +194,8 @@ func (d *Dispatcher) resolvePassthrough(model string) (*Candidate, error) {
 	if !provider.PassthroughEnabled {
 		return nil, nil
 	}
-	var list []string
-	database.DecodeJSON(provider.PassthroughModels, &list)
-	for _, entry := range list {
-		exposed, upstream, pool := ParsePassthroughEntry(entry)
+	for _, entry := range ReadMappings(provider.PassthroughModels) {
+		exposed, upstream, pool := entry.Exposed, entry.Upstream, entry.Pool
 		if exposed != exposedID {
 			continue
 		}

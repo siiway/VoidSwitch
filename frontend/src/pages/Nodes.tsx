@@ -1,13 +1,6 @@
 import {
   Badge,
   Button,
-  Combobox,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Dropdown,
   Field,
   Input,
@@ -22,8 +15,6 @@ import {
   Textarea,
   Tooltip,
   tokens,
-  type OptionOnSelectData,
-  type SelectionEvents,
 } from "@fluentui/react-components";
 import {
   AddRegular,
@@ -50,8 +41,10 @@ import type { Node, NodeGroup, NodeGroupMember, NodeHealth, NodeHealthSample, No
 import {
   DataTable,
   ErrorText,
+  FormOverlay,
   Loading,
   PageHeader,
+  SearchSelect,
   StatusBadge,
   formatDate,
   useAsync,
@@ -60,6 +53,8 @@ import {
   useRowClasses,
 } from "../components/ui";
 import { EmptyState } from "../components/ui";
+import { queryEnum, useQueryState } from "../lib/queryState";
+import { useOverlayMode } from "../lib/prefs";
 
 type TK = keyof Translations;
 
@@ -165,10 +160,45 @@ export function Nodes() {
     probe_interval_seconds: number;
   } | null>(null);
   const [savingGroup, setSavingGroup] = useState(false);
+  // The values the group overlay opened with, as JSON: the discard prompt only
+  // fires when the draft actually differs from what was loaded.
+  const [groupBase, setGroupBase] = useState("");
 
   // ---- Inline members editor ----
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(loadCollapsed);
   const [savingGroupId, setSavingGroupId] = useState<number | null>(null);
+  const overlayMode = useOverlayMode();
+
+  // Table filters, kept in the URL so a narrowed node list can be shared. The
+  // group list is filtered by the same search text (group name / probe URL).
+  const [nodeSearch, setNodeSearch] = useQueryState("q", "");
+  const [nodeStatus, setNodeStatus] = useQueryState(
+    "status",
+    "",
+    queryEnum(["enabled", "disabled"] as const, ""),
+  );
+  const filteredNodes = useMemo(() => {
+    const q = nodeSearch.trim().toLowerCase();
+    return (nodes.data ?? []).filter((n) => {
+      if (nodeStatus === "enabled" && !n.enabled) return false;
+      if (nodeStatus === "disabled" && n.enabled) return false;
+      if (!q) return true;
+      return [n.note ?? "", n.url, n.type, n.status]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [nodes.data, nodeSearch, nodeStatus]);
+  const filteredGroups = useMemo(() => {
+    const q = nodeSearch.trim().toLowerCase();
+    if (!q) return groups.data ?? [];
+    return (groups.data ?? []).filter((g) =>
+      [g.name, g.description ?? "", g.probe_url ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [groups.data, nodeSearch]);
 
   function reload() {
     nodes.reload();
@@ -289,22 +319,26 @@ export function Nodes() {
   }
 
   function openGroupCreate() {
-    setGroupForm({
+    const draft = {
       name: "",
       description: "",
       probe_url: "",
       probe_interval_seconds: 0,
-    });
+    };
+    setGroupForm(draft);
+    setGroupBase(JSON.stringify(draft));
   }
 
   function openGroupEdit(g: NodeGroup) {
-    setGroupForm({
+    const draft = {
       id: g.id,
       name: g.name,
       description: g.description ?? "",
       probe_url: g.probe_url ?? "",
       probe_interval_seconds: g.probe_interval_seconds ?? 0,
-    });
+    };
+    setGroupForm(draft);
+    setGroupBase(JSON.stringify(draft));
   }
 
   async function saveGroup() {
@@ -442,14 +476,10 @@ export function Nodes() {
 
   // ---- Combobox helpers ----
 
-  function handleAddNodes(
-    gId: number,
-    _e: SelectionEvents,
-    d: OptionOnSelectData,
-  ) {
+  function handleAddNodes(gId: number, selected: string[]) {
     const group = (groups.data ?? []).find((g) => g.id === gId);
     if (!group) return;
-    const refs = d.selectedOptions.map(Number).filter((n) => Number.isFinite(n));
+    const refs = selected.map(Number).filter((n) => Number.isFinite(n));
     addNodeMembers(group, refs);
   }
 
@@ -533,6 +563,51 @@ export function Nodes() {
       <div
         style={{
           display: "flex",
+          gap: 12,
+          flexWrap: "wrap",
+          alignItems: "center",
+          marginBottom: 12,
+        }}
+      >
+        <Input
+          placeholder={t("nodes.filterSearch" as TK)}
+          style={{ flex: "1 1 240px", minWidth: 200 }}
+          value={nodeSearch}
+          onChange={(_, d) => setNodeSearch(d.value)}
+        />
+        <Dropdown
+          aria-label={t("nodes.statusFilter" as TK)}
+          style={{ minWidth: 140 }}
+          clearable
+          placeholder={t("nodes.statusFilterAll" as TK)}
+          value={
+            nodeStatus === "enabled"
+              ? t("nodes.statusFilterEnabled" as TK)
+              : nodeStatus === "disabled"
+                ? t("nodes.statusFilterDisabled" as TK)
+                : t("nodes.statusFilterAll" as TK)
+          }
+          selectedOptions={nodeStatus ? [nodeStatus] : []}
+          onOptionSelect={(_, d) =>
+            setNodeStatus(d.optionValue === "all" ? "" : (d.optionValue ?? ""))
+          }
+        >
+          <Option value="all" text={t("nodes.statusFilterAll" as TK)}>
+            {t("nodes.statusFilterAll" as TK)}
+          </Option>
+          <Option value="enabled" text={t("nodes.statusFilterEnabled" as TK)}>
+            {t("nodes.statusFilterEnabled" as TK)}
+          </Option>
+          <Option value="disabled" text={t("nodes.statusFilterDisabled" as TK)}>
+            {t("nodes.statusFilterDisabled" as TK)}
+          </Option>
+        </Dropdown>
+
+      </div>
+
+      <div
+        style={{
+          display: "flex",
           flexDirection: "column",
           gap: 8,
           marginBottom: 16,
@@ -569,6 +644,12 @@ export function Nodes() {
           title={t("nodes.emptyTitle" as TK)}
           description={t("nodes.emptyDesc" as TK)}
         />
+      ) : filteredNodes.length === 0 ? (
+        <EmptyState
+          icon={<CloudRegular />}
+          title={t("common.emptyResults" as TK)}
+          description={t("nodes.filterHint" as TK)}
+        />
       ) : (
         <DataTable ariaLabel={t("nodes.nodesSection" as TK)}>
           <TableHeader>
@@ -586,7 +667,7 @@ export function Nodes() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(nodes.data ?? []).map((n) => (
+            {filteredNodes.map((n) => (
               <TableRow key={n.id} className={!n.enabled ? rowClasses.disabled : undefined}>
                 <TableCell style={{ maxWidth: 220 }}>
                   <span
@@ -694,6 +775,12 @@ export function Nodes() {
           title={t("nodes.groupsEmptyTitle" as TK)}
           description={t("nodes.groupsEmptyDesc" as TK)}
         />
+      ) : filteredGroups.length === 0 ? (
+        <EmptyState
+          icon={<AddRegular />}
+          title={t("common.emptyResults" as TK)}
+          description={t("nodes.filterHint" as TK)}
+        />
       ) : (
         <DataTable ariaLabel={t("nodes.groupsSection" as TK)}>
           <TableHeader>
@@ -705,7 +792,7 @@ export function Nodes() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(groups.data ?? []).map((g) => {
+            {filteredGroups.map((g) => {
               const isExpanded = !collapsedIds.has(g.id);
               const canEdit = canEditMembers(g);
               const addedNodeIds = new Set(g.members.map((m) => m.node_id));
@@ -941,29 +1028,22 @@ export function Nodes() {
                                 label={t("nodes.addNode" as TK)}
                                 style={{ minWidth: 260 }}
                               >
-                                <Combobox
-                                  multiselect
-                                  placeholder={t(
-                                    "nodes.addNodePlaceholder" as TK,
-                                  )}
-                                  selectedOptions={[]}
-                                  onOptionSelect={(e, d) =>
-                                    handleAddNodes(g.id, e, d)
+                                <SearchSelect
+                                  multiple
+                                  label={t("nodes.addNodePlaceholder" as TK)}
+                                  value={[]}
+                                  onChange={(next) =>
+                                    handleAddNodes(g.id, next)
                                   }
-                                >
-                                  {availableNodes.map((n) => (
-                                    <Option
-                                      key={n.id}
-                                      value={String(n.id)}
-                                      text={n.note || n.url || "(direct)"}
-                                    >
-                                      {n.note || n.url || "(direct)"}
-                                      {n.status !== "active"
-                                        ? ` (${n.status})`
-                                        : ""}
-                                    </Option>
-                                  ))}
-                                </Combobox>
+                                  options={availableNodes.map((n) => ({
+                                    value: String(n.id),
+                                    label: `${n.note || n.url || "(direct)"}${
+                                      n.status !== "active" ? ` (${n.status})` : ""
+                                    }`,
+                                  }))}
+                                  empty={t("nodes.nodesEmptyPick" as TK)}
+                                  noMatch={t("common.noMatch" as TK)}
+                                />
                               </Field>
                             </div>
                           )}
@@ -979,130 +1059,118 @@ export function Nodes() {
       )}
 
       {/* ---- Add / edit node group ---- */}
-      <Dialog
+      <FormOverlay
         open={groupForm !== null}
-        onOpenChange={(_, d) => !d.open && setGroupForm(null)}
-      >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>
-              {groupForm?.id
-                ? t("nodes.editGroupTitle" as TK)
-                : t("nodes.addGroupTitle" as TK)}
-            </DialogTitle>
-            <DialogContent
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-                paddingTop: 8,
-              }}
+        onClose={() => setGroupForm(null)}
+        title={
+          groupForm?.id
+            ? t("nodes.editGroupTitle" as TK)
+            : t("nodes.addGroupTitle" as TK)
+        }
+        mode={overlayMode}
+        dirty={groupForm !== null && JSON.stringify(groupForm) !== groupBase}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={savingGroup || !groupForm?.name.trim()}
+              onClick={saveGroup}
+              data-shortcut={groupForm?.id ? "save" : "apply"}
             >
-              <Field label={t("nodes.groupName" as TK)} required>
-                <Input
-                  value={groupForm?.name ?? ""}
-                  onChange={(_, d) =>
-                    setGroupForm((f) => (f ? { ...f, name: d.value } : f))
-                  }
-                />
-              </Field>
-              <Field label={t("nodes.groupDescription" as TK)}>
-                <Textarea
-                  value={groupForm?.description ?? ""}
-                  rows={2}
-                  onChange={(_, d) =>
-                    setGroupForm((f) => (f ? { ...f, description: d.value } : f))
-                  }
-                />
-              </Field>
-              <Field label={t("nodes.groupProbeUrl" as TK)}>
-                <Input
-                  value={groupForm?.probe_url ?? ""}
-                  placeholder="https://api.openai.com/v1/models"
-                  onChange={(_, d) =>
-                    setGroupForm((f) => (f ? { ...f, probe_url: d.value } : f))
-                  }
-                />
-              </Field>
-              <Field label={t("nodes.groupProbeInterval" as TK)}>
-                <SpinButton
-                  value={groupForm?.probe_interval_seconds ?? 0}
-                  min={0}
-                  onChange={(_, d) => {
-                    const next =
-                      d.value ??
-                      (d.displayValue ? Number(d.displayValue) : undefined);
-                    if (next != null && !Number.isNaN(next))
-                      setGroupForm((f) =>
-                        f ? { ...f, probe_interval_seconds: Math.max(0, next) } : f,
-                      );
-                  }}
-                />
-              </Field>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setGroupForm(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button
-                appearance="primary"
-                disabled={savingGroup || !groupForm?.name.trim()}
-                onClick={saveGroup}
-                data-shortcut={groupForm?.id ? "save" : "apply"}
-              >
-                {groupForm?.id ? t("common.save" as TK) : t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+              {groupForm?.id ? t("common.save" as TK) : t("common.create" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <Field label={t("nodes.groupName" as TK)} required>
+            <Input
+              value={groupForm?.name ?? ""}
+              onChange={(_, d) =>
+                setGroupForm((f) => (f ? { ...f, name: d.value } : f))
+              }
+            />
+          </Field>
+          <Field label={t("nodes.groupDescription" as TK)}>
+            <Textarea
+              value={groupForm?.description ?? ""}
+              rows={2}
+              onChange={(_, d) =>
+                setGroupForm((f) => (f ? { ...f, description: d.value } : f))
+              }
+            />
+          </Field>
+          <Field label={t("nodes.groupProbeUrl" as TK)}>
+            <Input
+              value={groupForm?.probe_url ?? ""}
+              placeholder="https://api.openai.com/v1/models"
+              onChange={(_, d) =>
+                setGroupForm((f) => (f ? { ...f, probe_url: d.value } : f))
+              }
+            />
+          </Field>
+          <Field label={t("nodes.groupProbeInterval" as TK)}>
+            <SpinButton
+              value={groupForm?.probe_interval_seconds ?? 0}
+              min={0}
+              onChange={(_, d) => {
+                const next =
+                  d.value ??
+                  (d.displayValue ? Number(d.displayValue) : undefined);
+                if (next != null && !Number.isNaN(next))
+                  setGroupForm((f) =>
+                    f ? { ...f, probe_interval_seconds: Math.max(0, next) } : f,
+                  );
+              }}
+            />
+          </Field>
+        </div>
+      </FormOverlay>
 
       {/* ---- Rename / edit node note ---- */}
-      <Dialog
+      <FormOverlay
         open={editing !== null}
-        onOpenChange={(_, d) => !d.open && setEditing(null)}
+        onClose={() => setEditing(null)}
+        title={t("nodes.editNameTitle" as TK)}
+        mode={overlayMode}
+        dirty={editing !== null && editNote !== (editing.note ?? "")}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" disabled={savingNode} onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={savingNode}
+              onClick={saveNode}
+              data-shortcut="save"
+            >
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
       >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("nodes.editNameTitle" as TK)}</DialogTitle>
-            <DialogContent>
-              <div
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  fontFamily: tokens.fontFamilyMonospace,
-                  marginBottom: 8,
-                }}
-              >
-                {editing?.url || "(direct)"}
-              </div>
-              <Field label={t("nodes.nameLabel" as TK)}>
-                <Input
-                  value={editNote}
-                  placeholder={t("nodes.notePlaceholder" as TK)}
-                  onChange={(_, d) => setEditNote(d.value)}
-                />
-              </Field>
-            </DialogContent>
-            <DialogActions>
-              <Button
-                appearance="subtle"
-                disabled={savingNode}
-                onClick={() => setEditing(null)}
-              >
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button
-                appearance="primary"
-                disabled={savingNode}
-                onClick={saveNode}
-                data-shortcut="save"
-              >
-                {t("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        <Text
+          block
+          style={{
+            color: tokens.colorNeutralForeground3,
+            fontFamily: tokens.fontFamilyMonospace,
+            marginBottom: 8,
+          }}
+        >
+          {editing?.url || "(direct)"}
+        </Text>
+        <Field label={t("nodes.nameLabel" as TK)}>
+          <Input
+            value={editNote}
+            placeholder={t("nodes.notePlaceholder" as TK)}
+            onChange={(_, d) => setEditNote(d.value)}
+          />
+        </Field>
+      </FormOverlay>
     </div>
   );
 }

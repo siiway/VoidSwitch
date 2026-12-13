@@ -39,14 +39,17 @@ export class ApiError extends Error {
 type Options = {
   method?: string;
   body?: unknown;
-  query?: Record<string, string | number | boolean | undefined>;
+  query?: Record<string, string | number | boolean | string[] | undefined>;
 };
 
 async function request<T>(path: string, opts: Options = {}): Promise<T> {
   const url = new URL(API_BASE + path);
   if (opts.query) {
     for (const [k, v] of Object.entries(opts.query)) {
-      if (v !== undefined) url.searchParams.set(k, String(v));
+      if (Array.isArray(v)) {
+        url.searchParams.delete(k);
+        for (const entry of v) url.searchParams.append(k, entry);
+      } else if (v !== undefined) url.searchParams.set(k, String(v));
     }
   }
   const headers: Record<string, string> = {

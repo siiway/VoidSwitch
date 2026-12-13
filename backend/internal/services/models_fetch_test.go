@@ -142,6 +142,8 @@ func TestResolveFetchEndpoint(t *testing.T) {
 		{"https://api.example.com/client/v4/accounts/x/ai", "../models", "https://api.example.com/client/v4/accounts/x/models"},
 		{"https://api.example.com", "/models", "https://api.example.com/models"},
 		{"https://api.example.com/v1", "https://other.example.com/models", "https://other.example.com/models"},
+		// A versioned base plus an explicit same-version path must not double it.
+		{"https://api.anthropic.com/v1", "/v1/models", "https://api.anthropic.com/v1/models"},
 	}
 	for _, c := range cases {
 		path := c.path

@@ -34,13 +34,42 @@ clicking a model card opens a detail dialog with each upstream candidate's healt
 Nodes page shows rank score and probe trend as table columns. Owners can still clear cooldowns from the
 route page.
 
+## Cards and detail
+
+**Model group** filters by category. **Role group** matches any selected access group, while **Capabilities** requires all selected capabilities. Clear either selection at the bottom of its dropdown.
+
+Each model card shows the brand icon (from the Simple Icons registry in `components/brand_icons.ts`,
+rendered in monochrome `currentColor` so it adapts to the light/dark theme, falling back to the first
+letter when no brand matches), the display name, `model_id`, provider name and description. The registry
+covers major model vendors, cloud inference platforms, subscription tools and local runtimes, deduped via
+aliases and safely falling back when missing.
+
+The **detail dialog** shows the full description, a **regular / passthrough** marker,
+capability/modality badges, context and output limits, input/output modalities, the brand, and the
+**actual names** of the access role groups (or a "staff only" note when none are set). Staff also get
+permission-scoped **route / edit / role groups / delete** actions, plus each upstream candidate's success
+rate, TTFT, sample count and cooldown; members see only the model's own information and aggregated health.
+
 ## Creating models
 
-Staff can click **Create model** to register a new `model_id` (leave the display name
-empty and a placeholder is auto-generated from the `model_id`). Use the **Choose existing
-model** icon beside the model ID to select an existing provider and model, which fills the
-model ID and first upstream candidate. Creation now exposes the same metadata fields as
-editing, including brand, limits, capabilities, reasoning, and custom OpenCode config.
+Staff can click **Create model**. The form first asks for an **upstream model**: a single search box
+searches every provider across name, slug and upstream model ID (case-insensitive, tokenized) and marks
+disabled or stale candidates; or click **Skip, create manually** to type it in. Picking an upstream
+prefills the model ID, display name and description (all editable), and the first upstream route is
+created **atomically with the model only when the form is saved** — cancelling writes nothing. If the ID
+is already taken, creation is rejected (a conflict) and the **draft is kept** with a prompt to change the
+ID; an existing model or its route is never overwritten.
+
+Leave the display name empty and a placeholder is auto-generated from the `model_id`. Creation exposes
+the same metadata fields as editing, including brand, limits, capabilities, reasoning, and custom
+OpenCode config; context, input/output limits, modalities, capabilities and OpenCode config sit in the
+manual section with equal-width numeric inputs.
+
+**models.dev autofill**: once the create (or edit) form has a candidate model ID, it searches
+**models.dev** automatically once. Org prefixes and separators are normalised, version differences
+(`v4`, `flash`/`pro`/`thinking`, …) are preserved, and results are stably ordered. Only an **unambiguous
+exact match** fills still-blank name, description and limits; a fuzzy hit must be picked manually. What
+you typed always wins, and a stale async response never overwrites the draft.
 
 Groups group models (e.g. "Coding", "Writing"). The **Models** page supports
 filtering by group; models without a group are **Ungrouped**. Provider passthrough
@@ -88,7 +117,8 @@ The **context window** (`limit_context`) is the shared input + output budget, so
 
 ### models.dev integration
 
-- Search **models.dev** on the Models page and **map** a model onto the exposed model;
+- Search **models.dev** on the Models page and **map** a model onto the exposed model (the create/edit
+  form also searches it automatically once at the top);
 - its data is used as **placeholder metadata** (anything you fill in overrides it);
 - the sync interval is the `models_dev_sync_interval_minutes` setting (default `1440` = daily);
 - endpoints: `/api/models/models-dev/search?q=`, `/api/models/models-dev/sync`.

@@ -35,6 +35,9 @@ type usageGroupRow struct {
 	Key      string  `json:"key"`
 	Label    string  `json:"label"`
 	Sublabel *string `json:"sublabel"`
+	// AvgFirstTokenMs is the group's mean first-token latency, so the
+	// breakdowns can be sorted by it like any other column.
+	AvgFirstTokenMs *float64 `json:"avg_first_token_ms"`
 }
 
 type usagePerformance struct {
@@ -343,7 +346,8 @@ func (a *App) usageAnalytics(c *gin.Context) {
 			COALESCE(SUM(CASE WHEN success THEN 1 ELSE 0 END),0) AS success,
 			COALESCE(SUM(prompt_tokens),0) AS prompt_tokens,
 			COALESCE(SUM(completion_tokens),0) AS completion_tokens,
-			COALESCE(SUM(total_tokens),0) AS total_tokens
+			COALESCE(SUM(total_tokens),0) AS total_tokens,
+			AVG(first_token_ms) AS avg_first_token_ms
 			FROM request_logs WHERE `+where+` AND `+col+` IS NOT NULL
 			GROUP BY `+col+` ORDER BY SUM(total_tokens) DESC LIMIT 500`, args...).Scan(&rows)
 		for i := range rows {

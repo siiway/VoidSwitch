@@ -16,7 +16,7 @@ func TestDefaultModelsPath(t *testing.T) {
 		style constants.ApiStyle
 		want  string
 	}{
-		{constants.ApiStyleAnthropic, "/v1/models"},
+		{constants.ApiStyleAnthropic, "/models"},
 		{constants.ApiStyleOpenAI, "/models"},
 		{constants.ApiStyleOpenAIResponses, "/models"},
 		{"", "/models"},
@@ -54,7 +54,8 @@ func modelsServer(t *testing.T) (*httptest.Server, func() seenRequest) {
 
 func TestFetchUpstreamModelsAnthropicStyle(t *testing.T) {
 	srv, last := modelsServer(t)
-	ids, err := FetchUpstreamModels(context.Background(), srv.URL, "", "", "sk-ant-key", "", constants.ApiStyleAnthropic)
+	// The base URL now carries the version, so the joined endpoint keeps /v1.
+	ids, err := FetchUpstreamModels(context.Background(), srv.URL+"/v1", "", "", "sk-ant-key", "", constants.ApiStyleAnthropic)
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}

@@ -604,6 +604,22 @@ func (p *CloudflareProvider) Headers(apiKey string, extra map[string]string) map
 	return p.OpenAIProvider.Headers(p.cfToken, extra)
 }
 
+// CatalogEndpoint resolves the Cloudflare models URL for a credential, since the
+// account id only exists inside the composite key.
+func (p *CloudflareProvider) CatalogEndpoint(apiKey string) (string, error) {
+	accountID, _ := parseCFKey(apiKey)
+	if strings.ContainsAny(accountID, "/?#%: ") {
+		return "", fmt.Errorf("invalid Cloudflare account")
+	}
+	base := strings.TrimSuffix(p.baseURLFor(accountID), "/ai/v1")
+	return base + "/ai/models/search?per_page=50", nil
+}
+
+func (p *CloudflareProvider) CatalogToken(apiKey string) string {
+	_, token := parseCFKey(apiKey)
+	return token
+}
+
 type OpenAIResponsesProvider struct {
 	OpenAIProvider
 }

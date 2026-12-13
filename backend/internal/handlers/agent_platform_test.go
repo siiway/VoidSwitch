@@ -40,6 +40,7 @@ func platformTestApp(t *testing.T, role string, scopes []string) (*App, string) 
 	if err := db.AutoMigrate(
 		&database.User{}, &database.AuditLog{},
 		&database.Provider{}, &database.ApiKey{}, &database.ExposedModel{},
+		&database.ProviderCatalogSync{}, &database.ProviderExtraModel{}, &database.ProviderCatalogModel{},
 		&database.Route{}, &database.RouteUpstream{}, &database.RoleGroup{},
 		&database.RoleGroupMembership{}, &database.RoleGroupAdminship{},
 		&database.Node{}, &database.NodeGroup{}, &database.NodeGroupMember{},

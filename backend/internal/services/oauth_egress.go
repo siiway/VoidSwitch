@@ -72,7 +72,7 @@ func SendViaEgress(ctx context.Context, e Egress, method, url string, headers ma
 		// so the whole exchange keeps the deadline; SendThroughAgent itself only
 		// bounds connect + response headers to leave streaming relays uncut.
 		reqCtx, cancel := context.WithTimeout(ctx, timeout)
-		resp, err := SendThroughAgent(reqCtx, e, method, url, headers, body, timeout)
+		resp, err := SendThroughAgent(reqCtx, e, method, url, headers, body, 0)
 		if err != nil {
 			cancel()
 			return nil, err

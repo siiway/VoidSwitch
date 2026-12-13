@@ -16,6 +16,7 @@ import {
 } from "@fluentui/react-components";
 import {
   CheckmarkCircleRegular,
+  PeopleListRegular,
   SignOutRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
@@ -28,10 +29,12 @@ import type { Role, User } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import {
   DataTable,
+  EmptyState,
   ErrorText,
   Loading,
   MultiSelectFilter,
   PageHeader,
+  SearchSelect,
   UserHandle,
   formatDate,
   useAsync,
@@ -63,7 +66,6 @@ export function Users() {
   const [userSearch, setUserSearch] = useQueryState("q", "");
   const [userFilterRolesList, setUserFilterRolesList] = useQueryState("role", [], queryStrings);
   const userFilterRoles = useMemo(() => new Set(userFilterRolesList), [userFilterRolesList]);
-  const setUserFilterRoles = (next: Set<string>) => setUserFilterRolesList([...next]);
   const [userFilterStatus, setUserFilterStatus] = useQueryState(
     "status",
     "",
@@ -74,7 +76,8 @@ export function Users() {
   // CONTEXT.md § "Role groups" for the model.
   const [groupFiltersList, setGroupFiltersList] = useQueryState("group", [], queryStrings);
   const groupFilters = useMemo(() => new Set(groupFiltersList), [groupFiltersList]);
-  const setGroupFilters = (next: Set<string>) => setGroupFiltersList([...next]);
+
+  const setUserFilterRoles = (next: Set<string>) => setUserFilterRolesList([...next]);
 
   const filteredUsers = useMemo(() => {
     if (!users.data) return [];
@@ -241,9 +244,12 @@ export function Users() {
               }
               selectedOptions={userFilterStatus ? [userFilterStatus] : []}
               onOptionSelect={(_, d) =>
-                setUserFilterStatus(d.optionValue ?? "")
+                setUserFilterStatus(d.optionValue === "all" ? "" : (d.optionValue ?? ""))
               }
             >
+              <Option value="all" text={t("users.userFilterAllStatus" as TK)}>
+                {t("users.userFilterAllStatus" as TK)}
+              </Option>
               <Option value="enabled" text={t("users.userFilterEnabled" as TK)}>
                 {t("users.userFilterEnabled" as TK)}
               </Option>
@@ -252,24 +258,46 @@ export function Users() {
               </Option>
             </Dropdown>
             {isRoleGroupAdmin && managedGroupIds.length > 1 && (
-              // Only surface the "narrow to one group" dropdown when there's
-              // more than one group to choose from — a single-group admin's
-              // view is already unambiguous.
-              <MultiSelectFilter
-                ariaLabel={t("users.groupFilterAll" as TK)}
-                placeholder={t("users.groupFilterAll" as TK)}
-                clearLabel={t("common.clearSelection" as TK)}
-                options={managedGroupIds.map((gid, idx) => ({
-                  value: String(gid),
-                  label: managedGroupNames[idx] ?? String(gid),
-                }))}
-                selected={groupFilters}
-                onChange={setGroupFilters}
-                minWidth={160}
-              />
+              // Only surface the "narrow to one group" picker when there's more
+              // than one group to choose from — a single-group admin's view is
+              // already unambiguous. Groups are user-generated and can grow, so
+              // this is a searchable multi-select.
+              <div style={{ minWidth: 180 }}>
+                <SearchSelect
+                  multiple
+                  label={t("users.groupFilterAll" as TK)}
+                  value={groupFiltersList}
+                  onChange={setGroupFiltersList}
+                  options={managedGroupIds.map((gid, idx) => ({
+                    value: String(gid),
+                    label: managedGroupNames[idx] ?? String(gid),
+                  }))}
+                  empty={t("users.groupFilterAll" as TK)}
+                  noMatch={t("common.noMatch" as TK)}
+                />
+              </div>
+            )}
+            {(userSearch ||
+              userFilterRolesList.length > 0 ||
+              userFilterStatus ||
+              groupFiltersList.length > 0) && (
+              <Button
+                size="small"
+                appearance="subtle"
+                onClick={() => {
+                  setUserSearch("");
+                  setUserFilterRolesList([]);
+                  setUserFilterStatus("");
+                  setGroupFiltersList([]);
+                }}
+              >
+                {t("common.clearFilters" as TK)}
+              </Button>
             )}
           </div>
-          <DataTable ariaLabel={t("users.title" as TK)}>
+          {filteredUsers.length === 0 ? (
+            <EmptyState icon={<PeopleListRegular />} title={t(((users.data ?? []).length ? "common.emptyResults" : "users.emptyTitle") as TK)} description={t(((users.data ?? []).length ? "common.emptyResultsDesc" : "users.emptyDesc") as TK)} />
+          ) : <DataTable ariaLabel={t("users.title" as TK)}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t("users.user" as TK)}</TableHeaderCell>
@@ -438,7 +466,7 @@ export function Users() {
               </TableRow>
             ))}
           </TableBody>
-          </DataTable>
+          </DataTable>}
         </>
       )}
     </div>

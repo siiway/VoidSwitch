@@ -175,47 +175,54 @@ func decodeAny(j database.JSON, dst *any) error {
 
 // ProviderView is the admin provider payload (matches the frontend Provider type).
 type ProviderView struct {
-	ID                             int               `json:"id"`
-	UUID                           string            `json:"uuid"`
-	Name                           string            `json:"name"`
-	Slug                           string            `json:"slug"`
-	Type                           string            `json:"type"`
-	BaseURL                        string            `json:"base_url"`
-	Enabled                        bool              `json:"enabled"`
-	Priority                       int               `json:"priority"`
-	Weight                         int               `json:"weight"`
-	Models                         []string          `json:"models"`
-	BalanceURL                     *string           `json:"balance_url"`
-	ExtraHeaders                   map[string]string `json:"extra_headers"`
-	TimeoutSeconds                 int               `json:"timeout_seconds"`
-	RetryOnZeroToken               bool              `json:"retry_on_zero_token"`
-	DropOpenCodeIdentityBlock      bool              `json:"drop_opencode_identity_block"`
-	NormalizeDeveloperRoleToSystem bool              `json:"normalize_developer_role_to_system"`
-	NodeGroupID                    *int              `json:"node_group_id"`
-	KeySelectMode                  string            `json:"key_select_mode"`
-	RateLimitCooldownSeconds       int               `json:"rate_limit_cooldown_seconds"`
-	CreatedAt                      time.Time         `json:"created_at"`
-	UpdatedAt                      time.Time         `json:"updated_at"`
-	KeyCount                       int               `json:"key_count"`
-	ActiveKeyCount                 int               `json:"active_key_count"`
-	SupportsBalance                bool              `json:"supports_balance"`
-	SupportsImport                 bool              `json:"supports_import"`
-	SupportsRefresh                bool              `json:"supports_refresh"`
-	SupportsOAuth                  bool              `json:"supports_oauth"`
-	AddedBy                        *int              `json:"added_by"`
-	AddedByName                    *string           `json:"added_by_name"`
-	PassthroughEnabled             bool              `json:"passthrough_enabled"`
-	PassthroughModels              []string          `json:"passthrough_models"`
-	NewAPIMode                     string            `json:"new_api_mode"`
-	ProtectedErrorRetryEnabled     bool              `json:"protected_error_retry_enabled"`
-	SelectiveIgnoreRules           any               `json:"selective_ignore_rules"`
+	ID                             int                  `json:"id"`
+	UUID                           string               `json:"uuid"`
+	Name                           string               `json:"name"`
+	Slug                           string               `json:"slug"`
+	Type                           string               `json:"type"`
+	BaseURL                        string               `json:"base_url"`
+	Enabled                        bool                 `json:"enabled"`
+	Priority                       int                  `json:"priority"`
+	Weight                         int                  `json:"weight"`
+	Models                         []string             `json:"models"`
+	BalanceURL                     *string              `json:"balance_url"`
+	ExtraHeaders                   map[string]string    `json:"extra_headers"`
+	TimeoutSeconds                 int                  `json:"timeout_seconds"`
+	RetryOnZeroToken               bool                 `json:"retry_on_zero_token"`
+	DropOpenCodeIdentityBlock      bool                 `json:"drop_opencode_identity_block"`
+	NormalizeDeveloperRoleToSystem bool                 `json:"normalize_developer_role_to_system"`
+	NodeGroupID                    *int                 `json:"node_group_id"`
+	KeySelectMode                  string               `json:"key_select_mode"`
+	RateLimitCooldownSeconds       int                  `json:"rate_limit_cooldown_seconds"`
+	CreatedAt                      time.Time            `json:"created_at"`
+	UpdatedAt                      time.Time            `json:"updated_at"`
+	KeyCount                       int                  `json:"key_count"`
+	ActiveKeyCount                 int                  `json:"active_key_count"`
+	SupportsBalance                bool                 `json:"supports_balance"`
+	SupportsImport                 bool                 `json:"supports_import"`
+	SupportsRefresh                bool                 `json:"supports_refresh"`
+	SupportsOAuth                  bool                 `json:"supports_oauth"`
+	AddedBy                        *int                 `json:"added_by"`
+	AddedByName                    *string              `json:"added_by_name"`
+	PassthroughEnabled             bool                 `json:"passthrough_enabled"`
+	PassthroughModels              []string             `json:"passthrough_models"`
+	PassthroughMappings            []PassthroughMapping `json:"passthrough_mappings"`
+	PassthroughWarnings            []string             `json:"passthrough_warnings"`
+	NewAPIMode                     string               `json:"new_api_mode"`
+	ProtectedErrorRetryEnabled     bool                 `json:"protected_error_retry_enabled"`
+	SelectiveIgnoreRules           any                  `json:"selective_ignore_rules"`
+	CatalogState                   string               `json:"catalog_state"`
+	CatalogModelCount              int                  `json:"catalog_model_count"`
+	CatalogLastSuccess             *time.Time           `json:"catalog_last_success_at"`
+	CatalogAnomaly                 bool                 `json:"catalog_anomaly"`
 }
 
 // BuildProviderView maps a provider row to the admin payload.
 func BuildProviderView(p *database.Provider, keys []database.ApiKey) ProviderView {
 	var models, ptModels, rules []string
 	database.DecodeJSON(p.Models, &models)
-	database.DecodeJSON(p.PassthroughModels, &ptModels)
+	mappings := ReadMappings(p.PassthroughModels)
+	ptModels, warnings := LegacyMappings(mappings)
 	if models == nil {
 		models = []string{}
 	}
@@ -259,6 +266,7 @@ func BuildProviderView(p *database.Provider, keys []database.ApiKey) ProviderVie
 		KeyCount: keyCount, ActiveKeyCount: active,
 		AddedBy: p.AddedBy, AddedByName: p.AddedByName,
 		PassthroughEnabled: p.PassthroughEnabled, PassthroughModels: ptModels,
+		PassthroughMappings: mappings, PassthroughWarnings: warnings,
 		NewAPIMode: p.NewAPIMode, ProtectedErrorRetryEnabled: p.ProtectedErrorRetryEnabled,
 		SelectiveIgnoreRules: ignoreRules,
 	}

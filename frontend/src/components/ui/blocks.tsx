@@ -111,11 +111,13 @@ export function Pager({
   offset,
   limit,
   onChange,
+  onLimitChange,
 }: {
   total: number;
   offset: number;
   limit: number;
   onChange: (offset: number) => void;
+  onLimitChange?: (limit: number) => void;
 }) {
   const page = Math.floor(offset / limit) + 1;
   return (
@@ -123,6 +125,7 @@ export function Pager({
       page={page}
       total={total}
       pageSize={limit}
+      onPageSizeChange={onLimitChange}
       onChange={(next) => onChange((next - 1) * limit)}
     />
   );
@@ -183,7 +186,7 @@ export function MultiSelectFilter<T extends string>({
   const summary =
     selected.size === 0
       ? placeholder
-      : t("common.selectedCount").replace("{count}", String(selected.size));
+      : `${ariaLabel} · ${t("common.selectedCount").replace("{count}", String(selected.size))}`;
 
   return (
     <Dropdown
@@ -201,14 +204,6 @@ export function MultiSelectFilter<T extends string>({
         onChange(new Set((d.selectedOptions ?? []) as T[]));
       }}
     >
-      {selected.size > 0 && (
-        <>
-          <Option value={MULTISELECT_CLEAR} text={clearLabel}>
-            {clearLabel}
-          </Option>
-          <Divider />
-        </>
-      )}
       {options.map((o) => (
         <Option key={o.value} value={o.value} text={o.label} checkIcon={null}>
           <Checkbox
@@ -219,6 +214,14 @@ export function MultiSelectFilter<T extends string>({
           />
         </Option>
       ))}
+      {selected.size > 0 && (
+        <>
+          <Divider />
+          <Option value={MULTISELECT_CLEAR} text={clearLabel} checkIcon={null}>
+            {clearLabel}
+          </Option>
+        </>
+      )}
     </Dropdown>
   );
 }

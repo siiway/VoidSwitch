@@ -195,8 +195,13 @@ func (a *App) requestLogsQuery(c *gin.Context, uv *core.UserView) *gorm.DB {
 	if rs := c.Query("req_status"); rs != "" {
 		q = q.Where("req_status = ?", rs)
 	}
-	q = applyStatusFilter(q, c.Query("status_code"))
-	q = applyStatusFilter(q, c.Query("status"))
+	// The list endpoint's own filters arrive as a validated filter set; this
+	// path keeps the legacy single-value parameters the live stream and the
+	// locate helper still send.
+	if _, ok := c.GetQueryArray("filters"); !ok {
+		q = applyStatusFilter(q, c.Query("status_code"))
+		q = applyStatusFilter(q, c.Query("status"))
+	}
 	if v := c.Query("success"); v != "" {
 		q = q.Where("success = ?", v == "true" || v == "1")
 	}
@@ -359,20 +364,40 @@ func toRequestLogView(r *database.RequestLog) requestLogView {
 
 func (a *App) logsRequestsList(c *gin.Context) {
 	uv := core.GetUser(c)
-	def := "50"
+	def := logPageSizeDefault
 	if v, ok := a.settingInt("logs_page_size"); ok && v > 0 {
-		def = strconv.Itoa(v)
+		def = v
 	}
-	offset, limit := paginate(c.Query("offset"), c.Query("limit"), def)
+	limit := parseLimit(c, def)
+	offset := max(mustAtoi(c.Query("offset")), 0)
 
-	q := a.requestLogsQuery(c, uv)
+	conditions, err := parseLogFilters(c)
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	sortBy, err := parseLogSort(c, requestLogFields, "id")
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	q, err := applyLogFilters(a.requestLogsQuery(c, uv), requestLogFields, conditions)
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		a.internal(c, err)
 		return
 	}
 
-	dq := a.requestLogsQuery(c, uv)
+	dq, err := applyLogFilters(a.requestLogsQuery(c, uv), requestLogFields, conditions)
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if b := c.Query("before_id"); b != "" {
 		dq = dq.Where("id < ?", mustAtoi(b))
 	}
@@ -380,7 +405,7 @@ func (a *App) logsRequestsList(c *gin.Context) {
 		dq = dq.Where("id > ?", mustAtoi(af))
 	}
 	var rows []database.RequestLog
-	if err := dq.Order("id DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := sortBy.order(dq).Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
 		a.internal(c, err)
 		return
 	}
@@ -954,16 +979,37 @@ func (a *App) enrichAuditCredentials(items []auditLogView) error {
 
 func (a *App) logsAuditList(c *gin.Context) {
 	uv := core.GetUser(c)
-	offset, limit := paginate(c.Query("offset"), c.Query("limit"), "50")
+	limit := parseLimit(c, logPageSizeDefault)
+	offset := max(mustAtoi(c.Query("offset")), 0)
 
-	q := a.auditLogsQuery(c, uv)
+	conditions, err := parseLogFilters(c)
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	sortBy, err := parseLogSort(c, auditLogFields, "id")
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	q, err := applyLogFilters(a.auditLogsQuery(c, uv), auditLogFields, conditions)
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		a.internal(c, err)
 		return
 	}
+	paged, err := applyLogFilters(a.auditLogsQuery(c, uv), auditLogFields, conditions)
+	if err != nil {
+		a.fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	var rows []database.AuditLog
-	if err := a.auditLogsQuery(c, uv).Order("id DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := sortBy.order(paged).Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
 		a.internal(c, err)
 		return
 	}

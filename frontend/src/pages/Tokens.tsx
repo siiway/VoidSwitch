@@ -8,7 +8,6 @@ import {
   DialogSurface,
   DialogTitle,
   Dropdown,
-  Field,
   Input,
   Option,
   TableBody,
@@ -42,6 +41,7 @@ import {
   ErrorText,
   Loading,
   PageHeader,
+  FormOverlay,
   UserHandle,
   formatDate,
   useAsync,
@@ -52,7 +52,7 @@ import {
 } from "../components/ui";
 import { queryEnum, useQueryState } from "../lib/queryState";
 import { EmptyState } from "../components/ui";
-import { ModelSelectField } from "../components/ModelSelectField";
+import { TokenForm, liftsRestriction } from "../components/TokenForm";
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
 
 export function Tokens() {
@@ -66,12 +66,12 @@ export function Tokens() {
   const list = useAsync<VoidToken[]>(() => api.get("/api/admin/tokens"));
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("default");
-  const [allowed, setAllowed] = useState("");
+  const [allowed, setAllowed] = useState<string[]>([]);
   const [userId, setUserId] = useState("");
   const [secret, setSecret] = useState<VoidTokenWithSecret | null>(null);
   const [editing, setEditing] = useState<VoidToken | null>(null);
   const [editName, setEditName] = useState("");
-  const [editAllowed, setEditAllowed] = useState("");
+  const [editAllowed, setEditAllowed] = useState<string[]>([]);
   const [revealOpen, setRevealOpen] = useState(false);
   // Search and status filter are kept in the URL, so the view can be shared.
   const [tokenSearch, setTokenSearch] = useQueryState("q", "");
@@ -103,20 +103,16 @@ export function Tokens() {
   }, [list.data, tokenSearch, tokenFilterStatus]);
 
   async function create() {
-    const allowed_models = allowed
-      .split(/[\n,]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
     try {
       const created = await api.post<VoidTokenWithSecret>("/api/admin/tokens", {
-        name,
-        allowed_models,
+        name: name.trim() || "default",
+        allowed_models: allowed,
         user_id: userId ? Number(userId) : undefined,
       });
       setSecret(created);
       setCreating(false);
       setName("default");
-      setAllowed("");
+      setAllowed([]);
       setUserId("");
       list.reload();
     } catch (e) {
@@ -177,18 +173,24 @@ export function Tokens() {
   function openEdit(t: VoidToken) {
     setEditing(t);
     setEditName(t.name);
-    setEditAllowed((t.allowed_models ?? []).join("\n"));
+    setEditAllowed(t.allowed_models ?? []);
   }
 
   async function saveEdit() {
     if (!editing) return;
+    if (liftsRestriction(editing.allowed_models ?? [], editAllowed)) {
+      const ok = await confirm({
+        title: tr("tokens.liftConfirmTitle" as TK),
+        message: tr("tokens.liftConfirmMsg" as TK),
+        confirmLabel: tr("common.save" as TK),
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     try {
       await api.patch(`/api/admin/tokens/${editing.id}`, {
         name: editName.trim() || "default",
-        allowed_models: editAllowed
-          .split(/[\n,]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        allowed_models: editAllowed,
       });
       setEditing(null);
       list.reload();
@@ -240,15 +242,6 @@ export function Tokens() {
           icon={<KeyRegular />}
           title={tr("tokens.emptyTitle" as TK)}
           description={tr("tokens.emptyDesc" as TK)}
-          action={
-            <Button
-              appearance="primary"
-              icon={<AddRegular />}
-              onClick={() => setCreating(true)}
-            >
-              {tr("tokens.mint" as TK)}
-            </Button>
-          }
         />
       ) : (
         <>
@@ -290,7 +283,9 @@ export function Tokens() {
               </Option>
             </Dropdown>
           </div>
-        <DataTable ariaLabel={tr("tokens.title" as TK)}>
+        {filteredTokens.length === 0 ? (
+          <EmptyState icon={<KeyRegular />} title={tr("common.emptyResults" as TK)} description={tr("common.emptyResultsDesc" as TK)} />
+        ) : <DataTable ariaLabel={tr("tokens.title" as TK)}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{tr("tokens.id" as TK)}</TableHeaderCell>
@@ -383,72 +378,67 @@ export function Tokens() {
               </TableRow>
             ))}
           </TableBody>
-        </DataTable>
+        </DataTable>}
         </>
       )}
 
-      <Dialog open={creating} onOpenChange={(_, d) => setCreating(d.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{tr("tokens.mintTitle" as TK)}</DialogTitle>
-            <DialogContent
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
-            >
-              <Field label={tr("tokens.mintName" as TK)}>
-                <Input
-                  placeholder={tr("tokens.mintNamePlaceholder" as TK)}
-                  value={name}
-                  onChange={(_, d) => setName(d.value)}
-                />
-              </Field>
-              <Field label={tr("tokens.userIdHint" as TK)}>
-                <Input value={userId} onChange={(_, d) => setUserId(d.value)} />
-              </Field>
-              <ModelSelectField
-                label={tr("tokens.allowedModelsHint" as TK)}
-                hint={tr("tokens.allowedModelsNote" as TK)}
-                value={allowed}
-                onChange={setAllowed}
-              />
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setCreating(false)}>
-                {tr("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" onClick={create} data-shortcut="apply">
-                {tr("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      <FormOverlay
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={tr("tokens.mintTitle" as TK)}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {tr("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={create} data-shortcut="apply">
+              {tr("common.create" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <TokenForm
+          name={name}
+          allowedModels={allowed}
+          onChange={(d) => {
+            setName(d.name);
+            setAllowed(d.allowedModels);
+          }}
+          userIdField
+          userId={userId}
+          onUserIdChange={setUserId}
+        />
+      </FormOverlay>
 
-      <Dialog open={editing !== null} onOpenChange={(_, d) => !d.open && setEditing(null)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{tr("tokens.renameTitle" as TK)}</DialogTitle>
-            <DialogContent>
-              <Field label={tr("tokens.name" as TK)}>
-                <Input value={editName} onChange={(_, d) => setEditName(d.value)} />
-              </Field>
-              <ModelSelectField
-                label={tr("tokens.allowedModelsHint" as TK)}
-                hint={tr("tokens.allowedModelsNote" as TK)}
-                value={editAllowed}
-                onChange={setEditAllowed}
-              />
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setEditing(null)}>
-                {tr("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" onClick={saveEdit} data-shortcut="save">
-                {tr("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      <FormOverlay
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={tr("tokens.editTitle" as TK)}
+        dirty={
+          editing !== null &&
+          (editName !== editing.name ||
+            JSON.stringify(editAllowed) !== JSON.stringify(editing.allowed_models ?? []))
+        }
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {tr("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={saveEdit} data-shortcut="save">
+              {tr("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <TokenForm
+          name={editName}
+          allowedModels={editAllowed}
+          onChange={(d) => {
+            setEditName(d.name);
+            setEditAllowed(d.allowedModels);
+          }}
+        />
+      </FormOverlay>
 
       <SecretDialog secret={secret} onClose={() => setSecret(null)} />
     </div>

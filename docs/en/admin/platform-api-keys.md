@@ -80,6 +80,26 @@ entry above; `*` also does not collapse to nothing after a demotion.
 `api-key.*` reaches **only the caller's own keys** — another staff member's
 credential can neither be read nor modified.
 
+## Managing other users' keys (owners only)
+
+The page's **Show everyone's API keys** toggle is off by default. Turned on (owner / co-owner only), it lists
+every user's keys, adds **User** and **Created** columns, and lets you filter by user, status, scope and expiry.
+The create entry always mints a key for **yourself** — there is no way to create one on someone's behalf.
+
+An owner/co-owner can act on **another user's** key to: view its metadata, rename it, **add or remove scopes**,
+shorten or extend (or remove) its expiry, disable it, or delete it. They **cannot** create one for someone else,
+read its plaintext, **re-enable** it, or rotate it — those stay with the key's owner.
+
+The cap matters: when editing someone else's scopes, the limit is the **target user's current role**, not the
+operator's. So an owner cannot stuff an owner-only scope into an admin's key, and a demoted admin cannot be
+granted more than their new role allows. The picker is filtered the same way; any stored scope that exceeds the
+target's role is shown separately as **no longer in effect**, individually removable, and left intact if you do
+not touch scopes. The status column always distinguishes **granted** (stored) scopes from those still **in effect**.
+
+The API distinguishes **an omitted `expires_at`** from **an explicit clear**: renaming a key never drops its
+existing expiry, and only an explicit `null` removes it. Every change is audited with the operator, target user,
+key ID, and the before/after scopes and expiry — never the plaintext.
+
 The dashboard shows the **stored** scopes; after a demotion the `in effect` count
 shrinks, and that effective set is what `/api/v1`, MCP and `/whoami` enforce.
 

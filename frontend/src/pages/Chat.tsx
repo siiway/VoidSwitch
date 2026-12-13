@@ -1,7 +1,5 @@
 import {
   Button,
-  Combobox,
-  Option,
   Popover,
   PopoverSurface,
   PopoverTrigger,
@@ -35,7 +33,7 @@ import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import type { VoidTokenWithSecret } from "../api/types";
-import { useNotify } from "../components/ui";
+import { useNotify, SearchSelect } from "../components/ui";
 
 // The composer talks to the *gateway* (`/v1/chat/completions`), authenticated
 // with a `vs-…` Void-Token — not the dashboard session — so we keep that token
@@ -57,16 +55,6 @@ interface ModelOption {
   id: string;
   display_name?: string;
   owned_by?: string;
-}
-
-// Rank a model against a search query: id matches outrank custom-name matches,
-// which outrank provider matches. Returns -1 when nothing matches.
-function rankModel(m: ModelOption, query: string): number {
-  if (!query) return 0;
-  if (m.id.toLowerCase().includes(query)) return 0;
-  if ((m.display_name ?? "").toLowerCase().includes(query)) return 1;
-  if ((m.owned_by ?? "").toLowerCase().includes(query)) return 2;
-  return -1;
 }
 
 export function Chat() {
@@ -351,32 +339,21 @@ export function Chat() {
     <div className={styles.page}>
       {/* header */}
       <div className={styles.header}>
-        <Combobox
-          className={styles.modelPick}
-          value={model}
-          selectedOptions={model ? [model] : []}
-          placeholder={t("chat.selectModel" as TK)}
-          disabled={models.length === 0}
-          freeform
-          autoComplete="list"
-          onOptionSelect={(_, d) => d.optionValue && setModel(d.optionValue)}
-          onChange={(e) => setModel((e.target as HTMLInputElement).value)}
-        >
-          {models
-            .map((m) => ({ m, rank: rankModel(m, model.trim().toLowerCase()) }))
-            .filter((x) => x.rank >= 0)
-            .sort(
-              (a, b) =>
-                a.rank - b.rank || a.m.id.localeCompare(b.m.id),
-            )
-            .map(({ m }) => (
-              <Option key={m.id} value={m.id} text={m.id}>
-                {m.display_name ? `${m.display_name}  ·  ` : ""}
-                {m.id}
-                {m.owned_by ? `  ·  ${m.owned_by}` : ""}
-              </Option>
-            ))}
-        </Combobox>
+        <div className={styles.modelPick}>
+          <SearchSelect
+            label={t("chat.selectModel" as TK)}
+            value={model ? [model] : []}
+            onChange={([next]) => setModel(next ?? "")}
+            options={models.map((m) => ({
+              value: m.id,
+              label: m.display_name ? `${m.display_name} · ${m.id}` : m.id,
+              keywords: [m.id, m.display_name ?? "", m.owned_by ?? ""].filter(Boolean),
+            }))}
+            disabled={models.length === 0}
+            empty={t("chat.noModelDesc" as TK)}
+            noMatch={t("upstream.noMatch" as TK)}
+          />
+        </div>
 
         <div className={styles.headerActions}>
           <Tooltip content={t("chat.reloadModels" as TK)} relationship="label">

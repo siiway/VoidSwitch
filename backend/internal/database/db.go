@@ -158,6 +158,10 @@ func (d *DB) Migrate(ctx context.Context) (MigrateResult, error) {
 		}
 	}
 
+	before, err := goose.EnsureDBVersionContext(ctx, d.SQL)
+	if err != nil {
+		return res, fmt.Errorf("read starting version: %w", err)
+	}
 	if err := goose.UpContext(ctx, d.SQL, "migrations"); err != nil {
 		return res, fmt.Errorf("goose up: %w", err)
 	}
@@ -167,6 +171,13 @@ func (d *DB) Migrate(ctx context.Context) (MigrateResult, error) {
 		return res, err
 	}
 	res.Version = ver
+	if ver > before {
+		migrations, err := goose.CollectMigrations("migrations", before, ver)
+		if err != nil {
+			return res, fmt.Errorf("count applied migrations: %w", err)
+		}
+		res.Applied = len(migrations)
+	}
 	return res, nil
 }
 

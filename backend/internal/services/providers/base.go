@@ -48,7 +48,7 @@ func NewBaseProvider(record *database.Provider) *BaseProvider {
 		Style:            constants.ApiStyleOpenAI,
 		DefaultModels:    []string{},
 		ChatSuffix:       "/chat/completions",
-		MessagesSuffix:   "/v1/messages",
+		MessagesSuffix:   "/messages",
 		ModelsSuffix:     "/models",
 		AnthropicVersion: "2023-06-01",
 		Record:           record,

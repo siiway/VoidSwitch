@@ -23,6 +23,9 @@ func TestParsePassthroughEntry(t *testing.T) {
 		exposed, upstream, pool string
 	}{
 		{"bare id", "gpt-4o", "gpt-4o", "gpt-4o", ""},
+		{"cloudflare", "@cf/meta/llama", "@cf/meta/llama", "@cf/meta/llama", ""},
+		{"cloudflare alias", "fast => @cf/meta/llama @ pool", "fast", "@cf/meta/llama", "pool"},
+		{"compact", "a=>b@pool", "a", "b", "pool"},
 		{"upstream override", "fast-model => gpt-4o-mini", "fast-model", "gpt-4o-mini", ""},
 		{"key pool", "gpt-4o @ team-a", "gpt-4o", "gpt-4o", "team-a"},
 		{"all three", "fast => gpt-4o-mini @ team-a", "fast", "gpt-4o-mini", "team-a"},
@@ -179,7 +182,7 @@ func TestPassthroughOpenAIToClaudeInjectsDefaultMaxTokens(t *testing.T) {
 
 	db := newTestDB(t)
 	secret := "test-secret"
-	p := seedPassthrough(t, db, srv.URL, secret, []string{"fast-model => upstream-model"})
+	p := seedPassthrough(t, db, srv.URL+"/v1", secret, []string{"fast-model => upstream-model"})
 	if err := db.Model(&database.Provider{}).Where("id = ?", p.ID).
 		Update("type", "anthropic").Error; err != nil {
 		t.Fatal(err)

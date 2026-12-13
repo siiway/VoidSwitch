@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/siiway/voidswitch/internal/core"
 	"github.com/siiway/voidswitch/internal/database"
@@ -36,6 +38,87 @@ type modelUpsertIn struct {
 	ModelsDevID         *string         `json:"models_dev_id"`
 	Brand               *string         `json:"brand"`
 	CategoryID          *int            `json:"category_id"`
+}
+
+// newExposedModel returns a model row with the same defaults the upsert path
+// has always used for a brand-new id, so a create and an upsert-create produce
+// indistinguishable rows.
+func newExposedModel(modelID string, uv *core.UserView) database.ExposedModel {
+	m := database.ExposedModel{
+		ModelID: modelID, Enabled: true,
+		OpenCodeConfig:      database.JSONOf(map[string]any{}),
+		OpenCodeConfigV2:    database.JSONOf(map[string]any{}),
+		AllowedRoleGroupIDs: database.JSONOf([]int{}),
+		Capabilities:        database.JSONOf(map[string]any{}),
+		Modalities:          database.JSONOf(map[string]any{}),
+	}
+	if uv != nil && uv.User != nil {
+		m.AddedBy = &uv.User.ID
+		m.AddedByName = uv.User.Username
+	}
+	return m
+}
+
+// applyModelUpsertInput copies the present fields of an upsert payload onto m.
+// Both PUT upsert and POST create go through here, so the two endpoints cannot
+// drift on how a field is stored (blank brand, category 0, and so on).
+func applyModelUpsertInput(m *database.ExposedModel, in *modelUpsertIn) {
+	if in.DisplayName != nil {
+		m.DisplayName = in.DisplayName
+	}
+	if in.Description != nil {
+		m.Description = in.Description
+	}
+	if len(in.OpenCodeConfig) > 0 {
+		m.OpenCodeConfig = database.JSON(in.OpenCodeConfig)
+	}
+	if len(in.OpenCodeConfigV2) > 0 {
+		m.OpenCodeConfigV2 = database.JSON(in.OpenCodeConfigV2)
+	}
+	if in.Enabled != nil {
+		m.Enabled = *in.Enabled
+	}
+	if in.AllowedRoleGroupIDs != nil {
+		m.AllowedRoleGroupIDs = database.JSONOf(*in.AllowedRoleGroupIDs)
+	}
+	if in.LimitContext != nil {
+		m.LimitContext = in.LimitContext
+	}
+	if in.LimitInput != nil {
+		m.LimitInput = in.LimitInput
+	}
+	if in.LimitOutput != nil {
+		m.LimitOutput = in.LimitOutput
+	}
+	if in.Reasoning != nil {
+		m.Reasoning = in.Reasoning
+	}
+	if len(in.Capabilities) > 0 {
+		m.Capabilities = database.JSON(in.Capabilities)
+	}
+	if len(in.Modalities) > 0 {
+		m.Modalities = database.JSON(in.Modalities)
+	}
+	if in.ModelsDevID != nil {
+		m.ModelsDevID = in.ModelsDevID
+	}
+	if in.Brand != nil {
+		if strings.TrimSpace(*in.Brand) == "" {
+			m.Brand = nil
+		} else {
+			m.Brand = in.Brand
+		}
+	}
+	if in.CategoryID != nil {
+		// 0 means "no category", the same encoding the batch editor uses. Nil
+		// stays "unchanged" because a JSON null is indistinguishable from an
+		// omitted field here.
+		if *in.CategoryID <= 0 {
+			m.CategoryID = nil
+		} else {
+			m.CategoryID = in.CategoryID
+		}
+	}
 }
 
 // validateRoleGroupIDs rejects unknown ids and drops duplicates instead of
@@ -104,72 +187,9 @@ func (a *App) modelsUpsert(c *gin.Context) {
 	created := false
 	if err != nil {
 		created = true
-		m = database.ExposedModel{
-			ModelID: in.ModelID, Enabled: true,
-			OpenCodeConfig:      database.JSONOf(map[string]any{}),
-			OpenCodeConfigV2:    database.JSONOf(map[string]any{}),
-			AllowedRoleGroupIDs: database.JSONOf([]int{}),
-			Capabilities:        database.JSONOf(map[string]any{}),
-			Modalities:          database.JSONOf(map[string]any{}),
-			AddedBy:             &uv.User.ID, AddedByName: uv.User.Username,
-		}
+		m = newExposedModel(in.ModelID, uv)
 	}
-	if in.DisplayName != nil {
-		m.DisplayName = in.DisplayName
-	}
-	if in.Description != nil {
-		m.Description = in.Description
-	}
-	if len(in.OpenCodeConfig) > 0 {
-		m.OpenCodeConfig = database.JSON(in.OpenCodeConfig)
-	}
-	if len(in.OpenCodeConfigV2) > 0 {
-		m.OpenCodeConfigV2 = database.JSON(in.OpenCodeConfigV2)
-	}
-	if in.Enabled != nil {
-		m.Enabled = *in.Enabled
-	}
-	if in.AllowedRoleGroupIDs != nil {
-		m.AllowedRoleGroupIDs = database.JSONOf(*in.AllowedRoleGroupIDs)
-	}
-	if in.LimitContext != nil {
-		m.LimitContext = in.LimitContext
-	}
-	if in.LimitInput != nil {
-		m.LimitInput = in.LimitInput
-	}
-	if in.LimitOutput != nil {
-		m.LimitOutput = in.LimitOutput
-	}
-	if in.Reasoning != nil {
-		m.Reasoning = in.Reasoning
-	}
-	if len(in.Capabilities) > 0 {
-		m.Capabilities = database.JSON(in.Capabilities)
-	}
-	if len(in.Modalities) > 0 {
-		m.Modalities = database.JSON(in.Modalities)
-	}
-	if in.ModelsDevID != nil {
-		m.ModelsDevID = in.ModelsDevID
-	}
-	if in.Brand != nil {
-		if strings.TrimSpace(*in.Brand) == "" {
-			m.Brand = nil
-		} else {
-			m.Brand = in.Brand
-		}
-	}
-	if in.CategoryID != nil {
-		// 0 means "no category", the same encoding the batch editor uses. Nil
-		// stays "unchanged" because a JSON null is indistinguishable from an
-		// omitted field here.
-		if *in.CategoryID <= 0 {
-			m.CategoryID = nil
-		} else {
-			m.CategoryID = in.CategoryID
-		}
-	}
+	applyModelUpsertInput(&m, &in)
 	if created {
 		if err := a.GDB.Create(&m).Error; err != nil {
 			a.internal(c, err)
@@ -188,6 +208,145 @@ func (a *App) modelsUpsert(c *gin.Context) {
 		detail["created"] = true
 	}
 	a.auditModel(c, "model.upsert", "model", strPtr(strconv.Itoa(m.ID)), detail)
+}
+
+// ---- model create (POST /api/models) -------------------------------------
+
+// errModelExists marks a create whose id is already taken, so the transaction
+// can abort before writing anything and the handler can answer 409.
+var errModelExists = errors.New("model id already exists")
+
+// modelCreateIn is the create-only payload: the same fields as the upsert
+// editor plus an optional first route.
+type modelCreateIn struct {
+	modelUpsertIn
+	InitialRoute *modelCreateRouteIn `json:"initial_route"`
+}
+
+// modelCreateRouteIn is the provider/upstream pair the create form picks from
+// the upstream selector. Only provider_id and upstream_model are required; the
+// rest fall back to the route editor's defaults.
+type modelCreateRouteIn struct {
+	AddExtra      bool   `json:"add_extra"`
+	ProviderID    *int   `json:"provider_id"`
+	UpstreamModel string `json:"upstream_model"`
+	Weight        *int   `json:"weight"`
+	Enabled       *bool  `json:"enabled"`
+	KeyPool       string `json:"key_pool"`
+}
+
+// modelCreate creates a model and, optionally, its first route atomically.
+//
+// Unlike PUT (which upserts and would silently overwrite an existing id and its
+// route), a duplicate id answers 409 and writes nothing — the create form keeps
+// its draft. The model row and initial route commit together, so a failed route
+// insert never leaves a model with no upstream and never clobbers an existing
+// one.
+func (a *App) modelCreate(c *gin.Context) {
+	uv := core.GetUser(c)
+	var in modelCreateIn
+	if err := c.ShouldBindJSON(&in); err != nil || strings.TrimSpace(in.ModelID) == "" {
+		a.fail(c, http.StatusUnprocessableEntity, "model_id is required.")
+		return
+	}
+	in.ModelID = strings.TrimSpace(in.ModelID)
+	if in.AllowedRoleGroupIDs != nil {
+		kept, unknown := a.validateRoleGroupIDs(*in.AllowedRoleGroupIDs)
+		if len(unknown) > 0 {
+			a.fail(c, http.StatusUnprocessableEntity, fmt.Sprintf("Unknown role group id(s): %v.", unknown))
+			return
+		}
+		in.AllowedRoleGroupIDs = &kept
+	}
+	// Validate the optional initial route before touching the database, so a
+	// malformed route is a 422 rather than a half-written model.
+	var upstream *database.RouteUpstream
+	if in.InitialRoute != nil {
+		r := in.InitialRoute
+		if r.ProviderID == nil || strings.TrimSpace(r.UpstreamModel) == "" {
+			a.fail(c, http.StatusUnprocessableEntity, "initial_route requires provider_id and upstream_model.")
+			return
+		}
+		var provider database.Provider
+		if err := a.GDB.First(&provider, *r.ProviderID).Error; err != nil {
+			a.fail(c, http.StatusUnprocessableEntity, fmt.Sprintf("Unknown provider id %d.", *r.ProviderID))
+			return
+		}
+		weight := 1
+		if r.Weight != nil {
+			weight = *r.Weight
+		}
+		enabled := true
+		if r.Enabled != nil {
+			enabled = *r.Enabled
+		}
+		upstream = &database.RouteUpstream{
+			ProviderID: r.ProviderID, UpstreamModel: strings.TrimSpace(r.UpstreamModel),
+			Weight: weight, Enabled: enabled, KeyPool: r.KeyPool,
+			CooldownStatusCodes: database.JSONOf([]int{}),
+		}
+	}
+
+	var m database.ExposedModel
+	createErr := a.GDB.Transaction(func(tx *gorm.DB) error {
+		var clash int64
+		if err := tx.Model(&database.ExposedModel{}).Where("model_id = ?", in.ModelID).Count(&clash).Error; err != nil {
+			return err
+		}
+		if clash > 0 {
+			return errModelExists
+		}
+		m = newExposedModel(in.ModelID, uv)
+		applyModelUpsertInput(&m, &in.modelUpsertIn)
+		if err := tx.Create(&m).Error; err != nil {
+			return err
+		}
+		if upstream != nil {
+			route := database.Route{ExposedModelID: m.ID}
+			if err := tx.Create(&route).Error; err != nil {
+				return err
+			}
+			upstream.RouteID = route.ID
+			if in.InitialRoute.AddExtra {
+				if err := saveRouteExtra(tx, *upstream.ProviderID, upstream.UpstreamModel); err != nil {
+					return err
+				}
+			}
+			if err := tx.Create(upstream).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(createErr, errModelExists) || isUniqueViolation(createErr, "exposed_models") {
+		a.fail(c, http.StatusConflict, "A model with this id already exists.")
+		return
+	}
+	if createErr != nil {
+		a.internal(c, createErr)
+		return
+	}
+	a.modelsOut(c, &m, http.StatusCreated)
+	detail := map[string]any{"model_id": m.ModelID, "created": true}
+	if upstream != nil {
+		detail["initial_route"] = map[string]any{
+			"provider_id": *upstream.ProviderID, "upstream_model": upstream.UpstreamModel,
+		}
+	}
+	a.auditModel(c, "model.create", "model", strPtr(strconv.Itoa(m.ID)), detail)
+}
+
+// isUniqueViolation reports whether err is a unique-constraint failure on table.
+// The pre-check above runs inside the transaction, but a concurrent create can
+// still slip in between the count and the insert; the database constraint is
+// the real arbiter, so its violation maps to the same 409 as the pre-check.
+func isUniqueViolation(err error, table string) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505" && pgErr.TableName == table
+	}
+	// SQLite (tests) reports "UNIQUE constraint failed: <table>.<column>".
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: "+table)
 }
 
 func (a *App) modelsOut(c *gin.Context, m *database.ExposedModel, status int) {
@@ -544,21 +703,17 @@ func (a *App) deletePassthroughEntries(modelIDs []string) (map[string]bool, erro
 		if len(targets) == 0 {
 			continue
 		}
-		var list []string
-		database.DecodeJSON(p.PassthroughModels, &list)
-		kept := make([]string, 0, len(list))
-		for _, entry := range list {
-			exposed := parsePassthroughExposed(entry)
+		kept, n := services.KeepMappings(p.PassthroughModels, func(exposed string) bool {
 			if targets[exposed] {
 				removed[p.Slug+"/"+exposed] = true
-				continue
+				return true
 			}
-			kept = append(kept, entry)
-		}
-		if len(kept) == len(list) {
+			return false
+		})
+		if n == 0 {
 			continue
 		}
-		if err := a.GDB.Model(p).Update("passthrough_models", database.JSONOf(kept)).Error; err != nil {
+		if err := a.GDB.Model(p).Update("passthrough_models", kept).Error; err != nil {
 			return nil, err
 		}
 	}
@@ -621,10 +776,8 @@ func (a *App) passthroughModelIDs() (map[string]bool, error) {
 	out := make(map[string]bool)
 	for pi := range providers {
 		p := &providers[pi]
-		var list []string
-		database.DecodeJSON(p.PassthroughModels, &list)
-		for _, entry := range list {
-			exposed := parsePassthroughExposed(entry)
+		for _, entry := range services.ReadMappings(p.PassthroughModels) {
+			exposed := entry.Exposed
 			if exposed != "" {
 				out[p.Slug+"/"+exposed] = true
 			}
@@ -782,17 +935,7 @@ func (a *App) passthroughDelete(c *gin.Context) {
 		a.fail(c, http.StatusNotFound, "Passthrough provider not found.")
 		return
 	}
-	var list []string
-	database.DecodeJSON(p.PassthroughModels, &list)
-	kept := make([]string, 0, len(list))
-	removedEntries := 0
-	for _, e := range list {
-		if parsePassthroughExposed(e) == exposed {
-			removedEntries++
-			continue
-		}
-		kept = append(kept, e)
-	}
+	kept, removedEntries := services.KeepMappings(p.PassthroughModels, func(id string) bool { return id == exposed })
 	modelID := slug + "/" + exposed
 	var stale database.ExposedModel
 	staleErr := a.GDB.Where("model_id = ?", modelID).First(&stale).Error
@@ -806,7 +949,7 @@ func (a *App) passthroughDelete(c *gin.Context) {
 		return
 	}
 	if removedEntries > 0 {
-		if err := a.GDB.Model(&p).Update("passthrough_models", database.JSONOf(kept)).Error; err != nil {
+		if err := a.GDB.Model(&p).Update("passthrough_models", kept).Error; err != nil {
 			a.internal(c, err)
 			return
 		}
@@ -901,6 +1044,7 @@ func (a *App) modelRouteGet(c *gin.Context) {
 }
 
 type routeUpstreamIn struct {
+	AddExtra            bool   `json:"add_extra"`
 	ID                  *int   `json:"id"`
 	ProviderID          *int   `json:"provider_id"`
 	UpstreamModel       string `json:"upstream_model"`
@@ -911,6 +1055,18 @@ type routeUpstreamIn struct {
 	Position            *int   `json:"position"`
 	CooldownStatusCodes *[]int `json:"cooldown_status_codes"`
 	CooldownSeconds     *int   `json:"cooldown_seconds"`
+}
+
+func saveRouteExtra(tx *gorm.DB, providerID int, id string) error {
+	var provider database.Provider
+	if err := tx.Select("id").First(&provider, providerID).Error; err != nil {
+		return err
+	}
+	empty := database.JSONOf(map[string]any{})
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&database.ProviderExtraModel{
+		ProviderID: providerID, UpstreamModelID: strings.TrimSpace(id), Source: "route",
+		Modalities: empty, Capabilities: empty, Extra: empty, Structured: empty,
+	}).Error
 }
 
 func (a *App) modelRoutePut(c *gin.Context) {
@@ -931,57 +1087,74 @@ func (a *App) modelRoutePut(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
-	var route database.Route
-	if err := a.GDB.Where("exposed_model_id = ?", m.ID).First(&route).Error; err != nil {
-		route = database.Route{ExposedModelID: m.ID}
-		a.GDB.Create(&route)
-	}
-	route.UpstreamSelectMode = in.UpstreamSelectMode
-	route.UpstreamRankAlgorithm = in.UpstreamRankAlgorithm
-	route.MaxUpstreamAttempts = in.MaxUpstreamAttempts
-	route.UpstreamAllCooledBehavior = in.UpstreamAllCooledBehavior
-	if err := a.GDB.Save(&route).Error; err != nil {
+	err := a.GDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&m, m.ID).Error; err != nil {
+			return err
+		}
+		var route database.Route
+		if err := tx.Where("exposed_model_id = ?", m.ID).First(&route).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			route = database.Route{ExposedModelID: m.ID}
+		}
+		route.UpstreamSelectMode = in.UpstreamSelectMode
+		route.UpstreamRankAlgorithm = in.UpstreamRankAlgorithm
+		route.MaxUpstreamAttempts = in.MaxUpstreamAttempts
+		route.UpstreamAllCooledBehavior = in.UpstreamAllCooledBehavior
+		if err := tx.Save(&route).Error; err != nil {
+			return err
+		}
+		// Replace upstreams. Keep cooldown records keyed by tuple (they may be stale).
+		if err := tx.Where("route_id = ?", route.ID).Delete(&database.RouteUpstream{}).Error; err != nil {
+			return err
+		}
+		for _, u := range in.Upstreams {
+			if u.ProviderID == nil || strings.TrimSpace(u.UpstreamModel) == "" {
+				continue
+			}
+			weight := 1
+			if u.Weight != nil {
+				weight = *u.Weight
+			}
+			enabled := true
+			if u.Enabled != nil {
+				enabled = *u.Enabled
+			}
+			gp, pos := 0, 0
+			if u.GroupPosition != nil {
+				gp = *u.GroupPosition
+			}
+			if u.Position != nil {
+				pos = *u.Position
+			}
+			codes := []int{}
+			if u.CooldownStatusCodes != nil {
+				codes = *u.CooldownStatusCodes
+			}
+			cs := 0
+			if u.CooldownSeconds != nil {
+				cs = *u.CooldownSeconds
+			}
+			row := database.RouteUpstream{
+				RouteID: route.ID, ProviderID: u.ProviderID, UpstreamModel: u.UpstreamModel,
+				GroupPosition: gp, Position: pos, Weight: weight, Enabled: enabled,
+				KeyPool: u.KeyPool, CooldownStatusCodes: database.JSONOf(codes), CooldownSeconds: cs,
+			}
+			if u.AddExtra {
+				if err := saveRouteExtra(tx, *u.ProviderID, u.UpstreamModel); err != nil {
+					return err
+				}
+			}
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		a.internal(c, err)
 		return
-	}
-	// Replace upstreams. Keep cooldown records keyed by tuple (they may be stale).
-	if err := a.GDB.Where("route_id = ?", route.ID).Delete(&database.RouteUpstream{}).Error; err != nil {
-		a.internal(c, err)
-		return
-	}
-	for _, u := range in.Upstreams {
-		if u.ProviderID == nil || strings.TrimSpace(u.UpstreamModel) == "" {
-			continue
-		}
-		weight := 1
-		if u.Weight != nil {
-			weight = *u.Weight
-		}
-		enabled := true
-		if u.Enabled != nil {
-			enabled = *u.Enabled
-		}
-		gp, pos := 0, 0
-		if u.GroupPosition != nil {
-			gp = *u.GroupPosition
-		}
-		if u.Position != nil {
-			pos = *u.Position
-		}
-		codes := []int{}
-		if u.CooldownStatusCodes != nil {
-			codes = *u.CooldownStatusCodes
-		}
-		cs := 0
-		if u.CooldownSeconds != nil {
-			cs = *u.CooldownSeconds
-		}
-		row := database.RouteUpstream{
-			RouteID: route.ID, ProviderID: u.ProviderID, UpstreamModel: u.UpstreamModel,
-			GroupPosition: gp, Position: pos, Weight: weight, Enabled: enabled,
-			KeyPool: u.KeyPool, CooldownStatusCodes: database.JSONOf(codes), CooldownSeconds: cs,
-		}
-		a.GDB.Create(&row)
 	}
 	a.modelRouteGet(c)
 }
@@ -1074,6 +1247,7 @@ func registerModelRoutesImpl(r *gin.RouterGroup, a *App) {
 
 	w := g.Group("", core.RequireStaff())
 	w.PUT("", a.modelsUpsert)
+	w.POST("", a.modelCreate)
 	w.POST("/batch", a.modelsBatch)
 	w.POST("/batch-delete", a.modelsBatchDelete)
 	w.POST("/clean", a.modelsClean)

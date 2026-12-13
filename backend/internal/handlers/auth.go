@@ -44,6 +44,7 @@ func (a *App) authConfig(c *gin.Context) {
 		),
 		"proxy_switching_enabled":  services.GetBool("proxy_switching_enabled", true),
 		"accent_color":             services.GetString("accent_color", ""),
+		"docs_url":                 services.GetString("docs_url", defaultDocsURL),
 		"models_card_min_width":    services.GetInt("models_card_min_width", 280),
 		"models_card_max_width":    services.GetInt("models_card_max_width", 0),
 		"announcements_home_count": services.GetInt("announcements_home_count", 3),

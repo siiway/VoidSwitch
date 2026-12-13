@@ -2,12 +2,6 @@ import {
   Badge,
   Button,
   Checkbox,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Dropdown,
   Field,
   Input,
@@ -21,6 +15,7 @@ import {
   TableCell,
   TableHeader,
   TableHeaderCell,
+  SearchBox,
   TableRow,
   Text,
   Textarea,
@@ -33,6 +28,7 @@ import {
   ArrowLeftRegular,
   ArrowRightRegular,
   ArrowSwapRegular,
+  ArrowSyncRegular,
   ArrowUpRegular,
   CheckmarkCircleRegular,
   ChevronDownRegular,
@@ -41,7 +37,10 @@ import {
   EditRegular,
   EyeRegular,
   KeyRegular,
+  PinOffRegular,
+  PinRegular,
   ProhibitedRegular,
+  StackRegular,
 } from "@fluentui/react-icons";
 import { useEffect, useState, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -64,12 +63,23 @@ import {
   ErrorText,
   Loading,
   PageHeader,
+  Pager,
+  EmptyState,
   useAsync,
   useConfirm,
   useNotify,
   useRowClasses,
 } from "../components/ui";
-import { queryEnum, useQueryState } from "../lib/queryState";
+import { queryNumber, useQueryState } from "../lib/queryState";
+import { usePageSize, useOverlayMode, usePreference } from "../lib/prefs";
+import { FilterBuilder, FormOverlay, validFilter, ColumnOptions, ColumnResizeHandle, columnTableStyle, visibleColumns, nextSort, type ColumnLayout, type LayoutColumn, type ListSort } from "../components/ui";
+import type { FilterCondition, FilterField } from "@siiway/ui-react";
+import { ProviderCatalogPanel } from "../components/ProviderCatalogPanel";
+import {
+  CATALOG_STATE_COLORS,
+  providerCatalogApi,
+  type CatalogState,
+} from "../components/providerCatalog";
 
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
 
@@ -96,6 +106,9 @@ interface FormState {
   rate_limit_cooldown_seconds: number;
   passthrough_enabled: boolean;
   passthrough_models: string;
+  sync_enabled?: boolean;
+  sync_interval_seconds?: number;
+  sync_url?: string;
   new_api_mode: NewApiMode;
   protected_error_retry_enabled: boolean;
   selective_ignore_rules: RuleFormState[];
@@ -165,6 +178,42 @@ function ruleValidation(rule: RuleFormState) {
   } as const;
 }
 
+// The catalog states a provider row can carry; mirrored for the filter choices
+// and the status badge.
+const CATALOG_STATE_OPTIONS: CatalogState[] = [
+  "idle",
+  "syncing",
+  "ok",
+  "failed",
+  "auth_failed",
+  "disabled",
+  "anomaly",
+];
+
+// Whether the dialog's draft differs from the values it opened with. Compared
+// field by field so the many nested rule objects do not rely on key order.
+function formDirty(a: FormState, b: FormState): boolean {
+  const keys = Object.keys(b) as (keyof FormState)[];
+  return keys.some((key) => {
+    if (key === "selective_ignore_rules") {
+      return (
+        JSON.stringify(a.selective_ignore_rules.map(stripRule)) !==
+        JSON.stringify(b.selective_ignore_rules.map(stripRule))
+      );
+    }
+    return a[key] !== b[key];
+  });
+}
+
+function stripRule(rule: RuleFormState) {
+  return {
+    name: rule.name,
+    enabled: rule.enabled,
+    status_codes: rule.status_codes,
+    body_substrings_text: rule.body_substrings_text,
+  };
+}
+
 const EMPTY: FormState = {
   name: "",
   slug: "",
@@ -181,6 +230,7 @@ const EMPTY: FormState = {
   rate_limit_cooldown_seconds: 0,
   passthrough_enabled: false,
   passthrough_models: "",
+  sync_enabled: true, sync_interval_seconds: 0, sync_url: "",
   new_api_mode: "auto",
   protected_error_retry_enabled: false,
   selective_ignore_rules: [],
@@ -400,6 +450,7 @@ export function Providers() {
   const notify = useNotify();
   const confirm = useConfirm();
   const { user: me, isStaff, isOwner } = useAuth();
+  const overlayMode = useOverlayMode();
   const canEdit = (p: Provider) => isStaff || p.added_by === me?.id;
   const providers = useAsync<Provider[]>(() => api.get("/api/admin/providers"));
   const catalog = useAsync<AdapterMeta[]>(() =>
@@ -407,6 +458,9 @@ export function Providers() {
   );
   const nodeGroups = useAsync<NodeGroup[]>(() => api.get("/api/admin/node-groups"));
   const [form, setForm] = useState<FormState | null>(null);
+  // The values the dialog opened with, so a close only asks to discard a real
+  // unsaved change.
+  const [initialForm, setInitialForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [fetchToken, setFetchToken] = useState("");
   const [fetching, setFetching] = useState(false);
@@ -434,16 +488,36 @@ export function Providers() {
   const keyPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const [keyPickerKeys, setKeyPickerKeys] = useState<{ id: number; index: number; note: string; pool: string; status: string }[]>([]);
   const [keyPickerLoading, setKeyPickerLoading] = useState(false);
-  // Provider filtering, kept in the URL so a filtered view can be reloaded
-  // and shared.
-  const [providerSearch, setProviderSearch] = useQueryState("q", "");
-  const [providerFilterType, setProviderFilterType] = useQueryState("type", "");
-  const [providerFilterAddedBy, setProviderFilterAddedBy] = useQueryState("added_by", "");
-  const [providerFilterEnabled, setProviderFilterEnabled] = useQueryState(
-    "enabled",
-    "",
-    queryEnum(["enabled", "disabled"] as const, ""),
-  );
+  const [catalogId,setCatalogId]=useQueryState("catalog",null,queryNumber);
+  const catalogFor=providers.data?.find(p=>p.id===catalogId);
+  const [encoded,setEncoded]=useQueryState("filters", "");
+  const [search, setSearch] = useQueryState("q", "");
+  const [sortKey,setSortKey]=useQueryState("sort", "");
+  const [layout,setLayout]=usePreference<ColumnLayout>("providers.table.layout",{});
+  const columns: LayoutColumn[] = [
+    {id:"name",label:t("providers.name" as TK),width:200,required:true},
+    {id:"type",label:t("providers.type" as TK),width:130},
+    {id:"base_url",label:t("providers.baseUrl" as TK),width:250},
+    {id:"key_count",label:t("providers.keys" as TK),width:100},
+    {id:"added_by_name",label:t("providers.addedBy" as TK),width:150},
+    {id:"catalog_state",label:t("providers.catalogState" as TK),width:175},
+    {id:"enabled",label:t("providers.status" as TK),width:120},
+    {id:"actions",label:t("providers.actions" as TK),width:280,required:true},
+  ];
+  const visible=visibleColumns(columns,layout);
+  const [sortId,direction]=sortKey.split(":");
+  const sort:ListSort|undefined=columns.some(c=>c.id===sortId&&c.id!=="actions")&&(direction==="asc"||direction==="desc")?{id:sortId,direction}:undefined;
+  const [pinnedIds, setPinnedIds] = usePreference<number[]>("providers.table.pins", []);
+  const [pageSizePref, setPageSize] = usePageSize("providers.table.pageSize");
+  const pageSize = pageSizePref ?? 25;
+  const [page,setPage]=useQueryState("page",null,queryNumber);
+  const offset=Math.max(0,Math.floor(page??1)-1)*pageSize;
+  const setOffset=(n:number)=>setPage(n>0?Math.floor(n/pageSize)+1:null);
+  // Which provider a one-off sync is running for (disables its row button).
+  const [syncingId, setSyncingId] = useState<number | null>(null);
+  // Selection spans pages: a Set of provider ids, cleared on filter change.
+  const [checked, setChecked] = useState<Set<number>>(new Set());
+  useEffect(()=>setChecked(new Set()),[encoded, search]);
 
   const phKeys = [
     ...new Set(
@@ -453,6 +527,10 @@ export function Providers() {
     ),
   ];
   const allPhFilled = phKeys.every((k) => (placeholderVals[k] ?? "").trim());
+
+  const passthroughCount = form
+    ? (form.passthrough_models || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean).length
+    : 0;
 
   const KEY_SELECT_MODE_LABEL: Record<KeySelectMode, string> = {
     round_robin: t("providers.keyModeRoundRobin" as TK),
@@ -464,12 +542,13 @@ export function Providers() {
 
   function openCreate() {
     setFetchPanelOpen(false);
+    setInitialForm({ ...EMPTY });
     setForm({ ...EMPTY });
   }
 
   function openEdit(p: Provider) {
     setFetchPanelOpen(false);
-    setForm({
+    const next: FormState = {
       id: p.id,
       name: p.name,
       slug: p.slug ?? "",
@@ -491,7 +570,9 @@ export function Providers() {
       selective_ignore_rules: (p.selective_ignore_rules ?? []).map(makeRule),
       initial_keys: "",
       initial_keys_pool: "",
-    });
+    };
+    setInitialForm(next);
+    setForm(next);
   }
 
   function applyType(type: string) {
@@ -569,57 +650,200 @@ export function Providers() {
     setKeyPickerOpen(false);
   }
 
-  // Filtered providers list
+  // Trigger an immediate sync straight from a row, without opening the panel.
+  async function syncRow(p: Provider) {
+    setSyncingId(p.id);
+    try {
+      const r = await providerCatalogApi.sync(p.id);
+      notify(t("providerCatalog.syncDone" as TK), r.message, "success");
+      providers.reload();
+    } catch (e) {
+      notify(t("providerCatalog.state.failed" as TK), e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setSyncingId(null);
+    }
+  }
+
+  // The filterable fields, with the operators the backend validates.
+  const filterFields = useMemo<FilterField[]>(() => {
+    const types = new Set<string>();
+    const names = new Set<string>();
+    for (const p of providers.data ?? []) {
+      types.add(p.type);
+      if (p.added_by_name) names.add(p.added_by_name);
+    }
+    return [
+      { id: "name", label: t("providers.name" as TK), type: "text" },
+      { id: "slug", label: t("providers.slug" as TK), type: "text" },
+      { id: "base_url", label: t("providers.baseUrl" as TK), type: "text" },
+      {
+        id: "type",
+        label: t("providers.type" as TK),
+        type: "choice",
+        options: [...types].sort().map((v) => ({ value: v, label: v })),
+      },
+      {
+        id: "added_by",
+        label: t("providers.addedBy" as TK),
+        type: "choice",
+        options: [...names].sort().map((v) => ({ value: v, label: v })),
+      },
+      { id: "enabled", label: t("providers.status" as TK), type: "boolean", defaultOperator: "eq" },
+      {
+        id: "catalog_state",
+        label: t("providers.catalogState" as TK),
+        type: "choice",
+        options: CATALOG_STATE_OPTIONS.map((v) => ({
+          value: v,
+          label: t(`providerCatalog.state.${v}` as TK),
+        })),
+      },
+    ];
+  }, [providers.data, t]);
+
+  const conditions=useMemo(()=>{
+    try {const data:unknown=JSON.parse(encoded);return Array.isArray(data)?data.filter((c): c is FilterCondition=>!!c&&validFilter(filterFields,c)):[];}catch{return []}
+  },[encoded,filterFields]);
+
+  function testCondition(p: Provider, c: FilterCondition): boolean {
+    const num = (v: unknown) => Number(v);
+    const text = (v: unknown) => String(v ?? "").toLowerCase();
+    const values = c.values.map((v) => v.toLowerCase());
+    const unary = c.operator === "empty" || c.operator === "notEmpty";
+    const actual = ((): string | number | boolean | null => {
+      switch (c.field) {
+        case "name":
+          return p.name;
+        case "slug":
+          return p.slug ?? "";
+        case "base_url":
+          return p.base_url ?? "";
+        case "type":
+          return p.type;
+        case "added_by":
+          return p.added_by_name ?? "";
+        case "enabled":
+          return p.enabled;
+        case "catalog_state":
+          return p.catalog_anomaly ? "anomaly" : p.catalog_state ?? "idle";
+        default:
+          return null;
+      }
+    })();
+    if (c.field === "enabled" && !unary) {
+      const want = values[0] === "true";
+      return c.operator === "ne" ? actual !== want : actual === want;
+    }
+    if (actual === null) return false;
+    const s = text(actual);
+    if (unary) return (s === "") === (c.operator === "empty");
+    switch (c.operator) {
+      case "eq":
+        return s === values[0];
+      case "ne":
+        return s !== values[0];
+      case "contains":
+        return values.every((v) => s.includes(v));
+      case "notContains":
+        return !values.some((v) => s.includes(v));
+      case "prefix":
+        return s.startsWith(values[0] ?? "");
+      case "in":
+        return values.includes(s);
+      case "notIn":
+        return !values.includes(s);
+      case "lt":
+        return num(actual) < num(values[0]);
+      case "lte":
+        return num(actual) <= num(values[0]);
+      case "gt":
+        return num(actual) > num(values[0]);
+      case "gte":
+        return num(actual) >= num(values[0]);
+      default:
+        return true;
+    }
+  }
+
+  // Every committed condition must hold (AND). Then pin the matched providers to
+  // the top, sort within each group by id, and paginate — filters apply to the
+  // whole set first, pins only reorder it.
   const filteredProviders = useMemo(() => {
     if (!providers.data) return [];
-    let list = providers.data;
-    const s = providerSearch.trim().toLowerCase();
-    if (s) {
-      // Rank each provider by the highest-priority field that matches, then
-      // sort best-first: id/slug > name > type > base URL > model id > added by.
-      list = list
-        .map((p) => {
-          let rank = 6;
-          if (String(p.id).toLowerCase().includes(s)) rank = Math.min(rank, 0);
-          if ((p.slug ?? "").toLowerCase().includes(s)) rank = Math.min(rank, 0);
-          if (p.name.toLowerCase().includes(s)) rank = Math.min(rank, 1);
-          if (p.type.toLowerCase().includes(s)) rank = Math.min(rank, 2);
-          if ((p.base_url ?? "").toLowerCase().includes(s)) rank = Math.min(rank, 3);
-          if ((p.models ?? []).some((m) => m.toLowerCase().includes(s)))
-            rank = Math.min(rank, 4);
-          if ((p.added_by_name ?? "").toLowerCase().includes(s))
-            rank = Math.min(rank, 5);
-          return { p, rank };
-        })
-        .filter(({ rank }) => rank < 6)
-        .sort((a, b) => a.rank - b.rank || a.p.id - b.p.id)
-        .map(({ p }) => p);
-    }
-    if (providerFilterType) {
-      list = list.filter((p) => p.type === providerFilterType);
-    }
-    if (providerFilterAddedBy) {
-      list = list.filter((p) => (p.added_by_name ?? "") === providerFilterAddedBy);
-    }
-    if (providerFilterEnabled === "enabled") {
-      list = list.filter((p) => p.enabled);
-    } else if (providerFilterEnabled === "disabled") {
-      list = list.filter((p) => !p.enabled);
-    }
-    return list;
-  }, [providers.data, providerSearch, providerFilterType, providerFilterAddedBy, providerFilterEnabled]);
+    const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return providers.data.filter((p) => {
+      if (terms.length) {
+        const haystack = [p.id, p.name, p.slug, p.type, p.base_url, p.added_by_name, ...(p.models ?? [])].join(" ").toLowerCase();
+        if (!terms.every((term) => haystack.includes(term))) return false;
+      }
+      return conditions.every((c) => testCondition(p,c));
+    });
+  },[providers.data,conditions,search]);
 
-  const allTypes = useMemo(() => {
-    const types = new Set<string>();
-    (providers.data ?? []).forEach((p) => types.add(p.type));
-    return [...types].sort();
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  // Drop pins that no longer name an existing provider, so a stale id never
+  // lingers in the preference.
+  useEffect(() => {
+    if (!providers.data || !pinnedIds.length) return;
+    const live = new Set(providers.data.map((p) => p.id));
+    const next = pinnedIds.filter((id) => live.has(id));
+    if (next.length !== pinnedIds.length) setPinnedIds(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providers.data]);
 
-  const allAddedBy = useMemo(() => {
-    const names = new Set<string>();
-    (providers.data ?? []).forEach((p) => { if (p.added_by_name) names.add(p.added_by_name); });
-    return [...names].sort();
-  }, [providers.data]);
+  const orderedProviders = useMemo(() => {
+    const groupA: Provider[] = [];
+    const groupB: Provider[] = [];
+    for (const p of filteredProviders) (pinnedSet.has(p.id) ? groupA : groupB).push(p);
+    const compare=(a:Provider,b:Provider)=>{
+      if(!sort)return a.id-b.id;
+      const field=sort.id as keyof Provider;
+      return (sort.direction==="asc"?1:-1)*String(a[field]??"").localeCompare(String(b[field]??""),undefined,{numeric:true})||a.id-b.id;
+    };
+    groupA.sort(compare);
+    groupB.sort(compare);
+    return [...groupA, ...groupB];
+  }, [filteredProviders, pinnedSet,sortKey]);
+
+  const total = orderedProviders.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const maxOffset = (pageCount - 1) * pageSize;
+  const clampedOffset = Math.min(offset, maxOffset);
+  const pageProviders = orderedProviders.slice(clampedOffset, clampedOffset + pageSize);
+
+  const pageAllChecked = pageProviders.length > 0 && pageProviders.every((p) => checked.has(p.id));
+  const pageSomeChecked = pageProviders.some((p) => checked.has(p.id));
+
+  function togglePage(checkedNow: boolean) {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      for (const p of pageProviders) checkedNow ? next.add(p.id) : next.delete(p.id);
+      return next;
+    });
+  }
+
+  async function batchEnable(enabled: boolean) {
+    const ids = [...checked];
+    if (!ids.length) return;
+    const ok = await confirm({
+      title: enabled ? t("providers.batchEnableTitle" as TK) : t("providers.batchDisableTitle" as TK),
+      message: (enabled ? t("providers.batchEnableMsg" as TK) : t("providers.batchDisableMsg" as TK)).replace(
+        "{count}",
+        String(ids.length),
+      ),
+      confirmLabel: t("common.confirm" as TK),
+      tone: enabled ? "primary" : "danger",
+    });
+    if (!ok) return;
+    try {
+      const r = await providerCatalogApi.batchEnable(ids, enabled);
+      notify(t("providers.batchDone" as TK), String(r.updated), "success");
+      setChecked(new Set());
+      providers.reload();
+    } catch (e) {
+      notify(t("common.updateFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    }
+  }
 
   function applyFetchedModels(mode: "prepend" | "append" | "replace") {
     if (!form || !selectedIds.size) return;
@@ -667,10 +891,7 @@ export function Providers() {
         form.rate_limit_cooldown_seconds,
       ),
       passthrough_enabled: form.passthrough_enabled,
-      passthrough_models: form.passthrough_models
-        .split(/[\n,]/)
-        .map((s) => s.trim())
-        .filter(Boolean),
+      sync_enabled: form.sync_enabled, sync_interval_seconds: form.sync_interval_seconds, sync_url: form.sync_url,
       new_api_mode: form.new_api_mode,
       protected_error_retry_enabled: form.protected_error_retry_enabled,
       selective_ignore_rules: form.selective_ignore_rules.map((rule) => ({
@@ -721,6 +942,7 @@ export function Providers() {
         }
       }
       setForm(null);
+      setInitialForm(null);
       providers.reload();
     } catch (e) {
       notify(
@@ -823,185 +1045,266 @@ export function Providers() {
         <ErrorText error={providers.error} />
       ) : (
         <>
-          <div
-            style={{
-              display: "flex",
-              gap: 12,
-              flexWrap: "wrap",
-              alignItems: "center",
-              marginBottom: 12,
-            }}
-          >
-            <Input
-              placeholder={t("providers.providerFilterSearch" as TK)}
-              style={{ flex: "1 1 240px", minWidth: 200 }}
-              value={providerSearch}
-              onChange={(_, d) => setProviderSearch(d.value)}
-            />
-            <Dropdown
-              style={{ minWidth: 150 }}
-              placeholder={t("providers.providerFilterAllTypes" as TK)}
-              value={
-                providerFilterType
-                  ? providerFilterType
-                  : t("providers.providerFilterAllTypes" as TK)
-              }
-              selectedOptions={providerFilterType ? [providerFilterType] : []}
-              onOptionSelect={(_, d) =>
-                setProviderFilterType(d.optionValue ?? "")
-              }
-            >
-              {allTypes.map((tpe) => (
-                <Option key={tpe} value={tpe} text={tpe}>
-                  {tpe}
-                </Option>
-              ))}
-            </Dropdown>
-            <Dropdown
-              style={{ minWidth: 150 }}
-              placeholder={t("providers.providerFilterAllAddedBy" as TK)}
-              value={
-                providerFilterAddedBy
-                  ? providerFilterAddedBy
-                  : t("providers.providerFilterAllAddedBy" as TK)
-              }
-              selectedOptions={providerFilterAddedBy ? [providerFilterAddedBy] : []}
-              onOptionSelect={(_, d) =>
-                setProviderFilterAddedBy(d.optionValue ?? "")
-              }
-            >
-              {allAddedBy.map((name) => (
-                <Option key={name} value={name} text={name}>
-                  {name}
-                </Option>
-              ))}
-            </Dropdown>
-            <Dropdown
-              style={{ minWidth: 150 }}
-              placeholder={t("providers.providerFilterAllStatus" as TK)}
-              value={
-                providerFilterEnabled === "enabled"
-                  ? t("providers.providerFilterEnabled" as TK)
-                  : providerFilterEnabled === "disabled"
-                    ? t("providers.providerFilterDisabled" as TK)
-                    : t("providers.providerFilterAllStatus" as TK)
-              }
-              selectedOptions={providerFilterEnabled ? [providerFilterEnabled] : []}
-              onOptionSelect={(_, d) =>
-                setProviderFilterEnabled(d.optionValue ?? "")
-              }
-            >
-              <Option
-                value="enabled"
-                text={t("providers.providerFilterEnabled" as TK)}
-              >
-                {t("providers.providerFilterEnabled" as TK)}
-              </Option>
-              <Option
-                value="disabled"
-                text={t("providers.providerFilterDisabled" as TK)}
-              >
-                {t("providers.providerFilterDisabled" as TK)}
-              </Option>
-            </Dropdown>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+              <SearchBox
+                aria-label={t("providers.providerFilterSearch" as TK)}
+                placeholder={t("providers.providerFilterSearch" as TK)}
+                style={{ flex: "1 1 320px", minWidth: 180, maxWidth: "100%" }}
+                value={search}
+                onChange={(_, d) => { setSearch(d.value); setOffset(0); }}
+              />
+              <FilterBuilder fields={filterFields} value={conditions} onChange={next=>{setEncoded(next.length?JSON.stringify(next):"");setOffset(0)}}/>
+              <ColumnOptions columns={columns} value={layout} onChange={setLayout}/>
+              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                {t("providers.count" as TK)
+                  .replace("{filtered}", String(total))
+                  .replace("{total}", String(providers.data?.length ?? 0))}
+              </Text>
+            </div>
           </div>
-          <DataTable ariaLabel={t("providers.title" as TK)}>
+
+          {checked.size > 0 ? (
+            <div
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                flexWrap: "wrap",
+                padding: "8px 12px",
+                marginBottom: 8,
+                borderRadius: tokens.borderRadiusLarge,
+                background: tokens.colorNeutralBackground2,
+                border: `1px solid ${tokens.colorNeutralStroke2}`,
+              }}
+            >
+              <Text>
+                {t("providers.selectedSummary" as TK).replace("{count}", String(checked.size))}
+              </Text>
+              {pageAllChecked && checked.size < total ? (
+                <Button size="small" appearance="subtle" onClick={() => setChecked(new Set(orderedProviders.map((p) => p.id)))}>
+                  {t("providers.selectAllMatching" as TK).replace("{count}", String(total))}
+                </Button>
+              ) : null}
+              <Button size="small" appearance="subtle" onClick={() => setChecked(new Set())}>
+                {t("providers.clearSelection" as TK)}
+              </Button>
+              <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+                <Button size="small" icon={<ArrowSyncRegular />} onClick={() => batchEnable(true)}>
+                  {t("providers.batchEnable" as TK)}
+                </Button>
+                <Button size="small" icon={<ProhibitedRegular />} onClick={() => batchEnable(false)}>
+                  {t("providers.batchDisable" as TK)}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {total === 0 ? (
+            <EmptyState icon={<StackRegular />} title={t((conditions.length || search.trim() ? "common.emptyResults" : "providers.emptyTitle") as TK)} description={t((conditions.length || search.trim() ? "common.emptyResultsDesc" : "providers.emptyDesc") as TK)} />
+          ) : <DataTable ariaLabel={t("providers.title" as TK)} style={columnTableStyle(visible, 36)}>
+            <colgroup>
+              <col style={{ width: 36 }} />
+              {visible.map((column) => <col key={column.id} style={{ width: column.width }} />)}
+            </colgroup>
             <TableHeader>
               <TableRow>
-                <TableHeaderCell>{t("providers.name" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{t("providers.type" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{t("providers.baseUrl" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{t("providers.keys" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{t("providers.addedBy" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{t("providers.status" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{t("providers.actions" as TK)}</TableHeaderCell>
+                <TableHeaderCell style={{ width: 36 }}>
+                  <Checkbox
+                    checked={pageAllChecked ? true : pageSomeChecked ? "mixed" : false}
+                    disabled={pageProviders.length === 0}
+                    onChange={(_, d) => togglePage(!!d.checked)}
+                    aria-label={t("providers.selectPage" as TK).replace("{count}", String(pageProviders.length))}
+                  />
+                </TableHeaderCell>
+                {visible.map(c=><TableHeaderCell key={c.id} style={{position:"relative",width:c.width,minWidth:c.width}}>
+                  {c.id==="actions" ? c.label : <Button appearance="subtle" onClick={()=>{const next=nextSort(sort,c.id);setSortKey(next?`${next.id}:${next.direction}`:"")}}>{c.label}{sort?.id===c.id?(sort.direction==="asc"?" ↑":" ↓"):null}</Button>}
+                  <ColumnResizeHandle label={c.label} width={c.width} onChange={w=>{const widths={...layout.widths};if(w===undefined)delete widths[c.id];else widths[c.id]=w;setLayout({...layout,widths})}}/>
+                </TableHeaderCell>)}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredProviders.map((p) => (
-              <TableRow key={p.id} className={!p.enabled ? rowClasses.disabled : undefined}>
-                <TableCell>{p.name}</TableCell>
-                <TableCell>{p.type}</TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {p.base_url}
-                </TableCell>
-                <TableCell>
-                  {p.active_key_count}/{p.key_count}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {p.added_by_name ?? "—"}
-                </TableCell>
-                <TableCell>
-                  <Badge color={p.enabled ? "success" : "subtle"} appearance="filled">
-                    {p.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  <Tooltip content={t("providers.keys" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      icon={<KeyRegular />}
-                      appearance="subtle"
-                      onClick={() => navigate(`/providers/${p.id}/keys`)}
-                      aria-label={t("providers.keys" as TK)}
-                    />
-                  </Tooltip>
-                  {canEdit(p) && (
-                    <Tooltip
-                      content={p.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
-                      relationship="label"
-                    >
-                      <Button
-                        icon={p.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />}
-                        appearance="subtle"
-                        onClick={() => toggleEnabled(p)}
-                        aria-label={p.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
-                      />
-                    </Tooltip>
-                  )}
-                  {canEdit(p) && (
-                    <Tooltip content={t("common.edit" as TK)} relationship="label">
-                      <Button
-                        size="small"
-                        icon={<EditRegular />}
-                        appearance="subtle"
-                        onClick={() => openEdit(p)}
-                        aria-label={t("common.edit" as TK)}
-                      />
-                    </Tooltip>
-                  )}
-                  {isOwner && (
-                    <Tooltip content={t("common.delete" as TK)} relationship="label">
-                      <Button
-                        size="small"
-                        icon={<DeleteRegular />}
-                        appearance="subtle"
-                        onClick={() => remove(p)}
-                        aria-label={t("common.delete" as TK)}
-                      />
-                    </Tooltip>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </DataTable>
+              {pageProviders.map((p) => {
+                  const state: CatalogState = p.catalog_anomaly ? "anomaly" : p.catalog_state ?? "idle";
+                  const isPinned = pinnedSet.has(p.id);
+                  return (
+                    <TableRow key={p.id} className={!p.enabled ? rowClasses.disabled : undefined}>
+                      <TableCell>
+                        <Checkbox
+                          checked={checked.has(p.id)}
+                          onChange={(_, d) =>
+                            setChecked((prev) => {
+                              const next = new Set(prev);
+                              d.checked ? next.add(p.id) : next.delete(p.id);
+                              return next;
+                            })
+                          }
+                          aria-label={p.name}
+                        />
+                      </TableCell>
+                      {(()=>{
+                        const cells: Record<string,React.ReactNode>={
+                          name: <>
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          {isPinned ? <PinRegular /> : null}
+                          {p.name}
+                        </div>
+                      </>,
+                          type: <>{p.type}</>,
+                          base_url: <>
+                        {p.base_url}
+                      </>,
+                          key_count: <>
+                        {p.active_key_count}/{p.key_count}
+                      </>,
+                          added_by_name: <>
+                        {p.added_by_name ?? "—"}
+                      </>,
+                          catalog_state: <>
+                        <Tooltip content={t("providerCatalog.stateHint" as TK)} relationship="label">
+                          <Button
+                            size="small"
+                            appearance="transparent"
+                            onClick={() => setCatalogId(p.id)}
+                            aria-label={t("providers.catalogManage" as TK)}
+                          >
+                            <Badge appearance="filled" color={CATALOG_STATE_COLORS[state] ?? "subtle"}>
+                              {t(`providerCatalog.state.${state}` as TK)}
+                            </Badge>
+                            {typeof p.catalog_model_count === "number" ? (
+                              <Text size={200} style={{ marginLeft: 4 }}>
+                                {p.catalog_model_count}
+                              </Text>
+                            ) : null}
+                          </Button>
+                        </Tooltip>
+                        {p.catalog_last_success_at && <Text block size={200}>{new Date(p.catalog_last_success_at).toLocaleString()}</Text>}
+                      </>,
+                          enabled: <>
+                        <Badge color={p.enabled ? "success" : "subtle"} appearance="filled">
+                          {p.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
+                        </Badge>
+                      </>,
+                          actions: <>
+                        <Tooltip content={isPinned ? t("providers.unpin" as TK) : t("providers.pin" as TK)} relationship="label">
+                          <Button
+                            size="small"
+                            icon={isPinned ? <PinOffRegular /> : <PinRegular />}
+                            appearance="subtle"
+                            onClick={() =>
+                              setPinnedIds(
+                                isPinned ? pinnedIds.filter((id) => id !== p.id) : [...pinnedIds, p.id],
+                              )
+                            }
+                            aria-label={isPinned ? t("providers.unpin" as TK) : t("providers.pin" as TK)}
+                          />
+                        </Tooltip>
+                        <Tooltip content={t("providers.keys" as TK)} relationship="label">
+                          <Button
+                            size="small"
+                            icon={<KeyRegular />}
+                            appearance="subtle"
+                            onClick={() => navigate(`/providers/${p.id}/keys`)}
+                            aria-label={t("providers.keys" as TK)}
+                          />
+                        </Tooltip>
+                        <Tooltip content={t("providers.catalogManage" as TK)} relationship="label">
+                          <Button
+                            size="small"
+                            icon={<StackRegular />}
+                            appearance="subtle"
+                            onClick={() => setCatalogId(p.id)}
+                            aria-label={t("providers.catalogManage" as TK)}
+                          />
+                        </Tooltip>
+                        <Tooltip content={t("providers.catalogSyncNow" as TK)} relationship="label">
+                          <Button
+                            size="small"
+                            icon={<ArrowSyncRegular />}
+                            appearance="subtle"
+                            disabled={syncingId === p.id}
+                            onClick={() => syncRow(p)}
+                            aria-label={t("providers.catalogSyncNow" as TK)}
+                          />
+                        </Tooltip>
+                        {canEdit(p) && (
+                          <Tooltip
+                            content={p.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
+                            relationship="label"
+                          >
+                            <Button
+                              icon={p.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />}
+                              appearance="subtle"
+                              onClick={() => toggleEnabled(p)}
+                              aria-label={p.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
+                            />
+                          </Tooltip>
+                        )}
+                        {canEdit(p) && (
+                          <Tooltip content={t("common.edit" as TK)} relationship="label">
+                            <Button
+                              size="small"
+                              icon={<EditRegular />}
+                              appearance="subtle"
+                              onClick={() => openEdit(p)}
+                              aria-label={t("common.edit" as TK)}
+                            />
+                          </Tooltip>
+                        )}
+                        {isOwner && (
+                          <Tooltip content={t("common.delete" as TK)} relationship="label">
+                            <Button
+                              size="small"
+                              icon={<DeleteRegular />}
+                              appearance="subtle"
+                              onClick={() => remove(p)}
+                              aria-label={t("common.delete" as TK)}
+                            />
+                          </Tooltip>
+                        )}
+                      </>};
+                        return visible.map(c=><TableCell key={c.id} style={{width:c.width,maxWidth:c.width}}>{cells[c.id]}</TableCell>);
+                      })()}
+                    </TableRow>
+                  );
+                })}
+            </TableBody>
+          </DataTable>}
+          {total > 0 ? (
+            <Pager
+              total={total}
+              offset={clampedOffset}
+              limit={pageSize}
+              onChange={setOffset}
+              onLimitChange={(limit) => setPageSize(limit)}
+            />
+          ) : null}
         </>
       )}
 
-      <Dialog
-        modalType="non-modal"
-        open={form !== null}
-        onOpenChange={(_, d) => !d.open && setForm(null)}
-      >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>
-              {form?.id
-                ? t("providers.edit" as TK)
-                : t("providers.add" as TK)}
-            </DialogTitle>
-            <DialogContent
+      <FormOverlay mode={overlayMode} open={form !== null} onClose={()=>setForm(null)}
+        title={form?.id ? t("providers.edit" as TK) : t("providers.add" as TK)}
+        dirty={!!form && !!initialForm && formDirty(form,initialForm)} actions={cancel => <>
+              <Button appearance="secondary" onClick={cancel}>
+                {t("common.cancel" as TK)}
+              </Button>
+              <Button
+                appearance="primary"
+                disabled={
+                  saving ||
+                  !form?.name ||
+                  !!form?.selective_ignore_rules.some((rule) => {
+                    const validation = ruleValidation(rule);
+                    return validation.name || validation.status || validation.conditions;
+                  })
+                }
+                onClick={save}
+                data-shortcut={form?.id ? "save" : "apply"}
+              >
+                {form?.id ? t("common.save" as TK) : t("common.create" as TK)}
+              </Button>
+</>}>
+            <div
               style={{
                 display: "flex",
                 flexDirection: "column",
@@ -1499,7 +1802,15 @@ export function Providers() {
                   />
                 </Field>
               </div>
-              <Field label={t("providers.passthroughEnabled" as TK)}>
+              <div style={{display:form?.id ? "none":"grid", gap:12}}>
+                <Switch label={t("providerCatalog.syncEnabled" as TK)} checked={!!form?.sync_enabled} onChange={(_,d)=>setForm(f=>f&&{...f,sync_enabled:d.checked})}/>
+                <Field label={t("providerCatalog.interval" as TK)} hint={t("providerCatalog.intervalHint" as TK)}><Input type="number" min={0} value={String(form?.sync_interval_seconds??0)} onChange={(_,d)=>setForm(f=>f&&{...f,sync_interval_seconds:Math.max(0,Math.floor(Number(d.value)||0))})}/></Field>
+                <Field label={t("providerCatalog.syncUrl" as TK)} hint={t("providerCatalog.syncUrlHint" as TK)}><Input value={form?.sync_url??""} onChange={(_,d)=>setForm(f=>f&&{...f,sync_url:d.value})}/></Field>
+              </div>
+              <Field
+                label={t("providers.passthroughEnabled" as TK)}
+                hint={t("providers.passthroughEditHint" as TK)}
+              >
                 <Switch
                   checked={form?.passthrough_enabled ?? false}
                   onChange={(_, d) =>
@@ -1509,23 +1820,12 @@ export function Providers() {
                   }
                 />
               </Field>
-              <div style={{ display: form?.passthrough_enabled ? "block" : "none" }}>
-                <Field
-                  label={t("providers.passthroughModels" as TK)}
-                  hint={t("providers.passthroughModelsHint" as TK)}
-                >
-                  <Textarea
-                    value={form?.passthrough_models ?? ""}
-                    rows={4}
-                    placeholder={t("providers.passthroughModelsPlaceholder" as TK)}
-                    onChange={(_, d) =>
-                      setForm((f) =>
-                        f ? { ...f, passthrough_models: d.value } : f,
-                      )
-                    }
-                  />
-                </Field>
-              </div>
+              <Text style={{ color: tokens.colorNeutralForeground3 }}>
+                {(form?.passthrough_enabled
+                  ? t("providerCatalog.passthroughOn" as TK)
+                  : t("providerCatalog.passthroughOff" as TK)
+                ).replace("{count}", String(passthroughCount))}
+              </Text>
               {!form?.id && (
                 <>
                   <Field
@@ -1556,30 +1856,8 @@ export function Providers() {
                   )}
                 </>
               )}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setForm(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button
-                appearance="primary"
-                disabled={
-                  saving ||
-                  !form?.name ||
-                  !!form?.selective_ignore_rules.some((rule) => {
-                    const validation = ruleValidation(rule);
-                    return validation.name || validation.status || validation.conditions;
-                  })
-                }
-                onClick={save}
-                data-shortcut={form?.id ? "save" : "apply"}
-              >
-                {form?.id ? t("common.save" as TK) : t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+            </div>
+      </FormOverlay>
 
       <Popover
         open={keyPickerOpen}
@@ -1630,6 +1908,15 @@ export function Providers() {
           </div>
         </PopoverSurface>
       </Popover>
+
+      {catalogFor ? (
+        <ProviderCatalogPanel
+          provider={catalogFor}
+          overlayMode={overlayMode}
+          onClose={() => setCatalogId(null)}
+          onSaved={providers.reload}
+        />
+      ) : null}
 
     </div>
   );

@@ -242,7 +242,7 @@ func SendThroughAgent(ctx context.Context, e Egress, method, upstreamURL string,
 	}
 	dialer := &net.Dialer{Timeout: timeout}
 	transport.DialContext = dialer.DialContext
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return client.Do(req)
 }
 

@@ -1,7 +1,6 @@
 import {
   Button,
   Checkbox,
-  Combobox,
   Dropdown,
   Field,
   Input,
@@ -27,7 +26,6 @@ import { api } from "../api/client";
 import type {
   ApiKey,
   ModelWithRoute,
-  Provider,
   Route,
   RouteUpstream,
   UpstreamAllCooledBehavior,
@@ -35,7 +33,8 @@ import type {
   UpstreamSelectMode,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
-import { ErrorText, Loading, useAsync, useNotify } from "../components/ui";
+import { ErrorText, Loading, SearchSelect, useAsync, useNotify } from "../components/ui";
+import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
 import type { Translations } from "../i18n/locales/en";
 
 type TK = keyof Translations;
@@ -100,7 +99,7 @@ export function ModelRoute() {
     () => decoded ? api.get(`/api/models/${encodeURIComponent(decoded)}/route`) : Promise.resolve(null),
     [decoded],
   );
-  const providers = useAsync<Provider[]>(() => api.get("/api/admin/providers"));
+  const providers = useUpstreams();
   const health = routeData.data?.health;
   const [groups, setGroups] = useState<DraftGroup[] | null>(null);
   const [selectMode, setSelectMode] = useState<UpstreamSelectMode>("");
@@ -123,7 +122,6 @@ export function ModelRoute() {
   const [maxAttempts, setMaxAttempts] = useState(3);
   const [allCooled, setAllCooled] = useState<UpstreamAllCooledBehavior>("");
   const [saving, setSaving] = useState(false);
-  const [providerQuery, setProviderQuery] = useState<Record<string, string>>({});
   const [poolsByProvider, setPoolsByProvider] = useState<Record<number, string[]>>({});
   const loadedPools = useRef(new Set<number>());
 
@@ -268,8 +266,6 @@ export function ModelRoute() {
             <Tooltip content={t("common.delete" as TK)} relationship="label"><Button appearance="subtle" icon={<DeleteRegular />} onClick={() => setGroups((current) => (current ?? []).filter((item) => item.pk !== group.pk))} aria-label={t("common.delete" as TK)} /></Tooltip>
           </div>
           {group.upstreams.map((entry, index) => {
-          const provider = (providers.data ?? []).find((item) => item.id === entry.provider_id);
-          const query = providerQuery[entry.pk];
           const upstreamHealth = health?.upstreams?.find((item) => item.upstream_id === entry.id);
           const useModelHistory = health?.sufficient_data && (health.upstreams?.length ?? 0) === 1;
           const shownStatus = useModelHistory ? health.status : upstreamHealth?.status;
@@ -280,20 +276,18 @@ export function ModelRoute() {
           return (
             <div key={entry.pk} className={styles.entry}>
               <Checkbox checked={entry.enabled} onChange={(_, d) => patchUpstream(group.pk, entry.pk, { enabled: d.checked === true })} aria-label={t("common.enabled" as TK)} />
-              <Field label={t("models.routeProvider" as TK)} style={{ flex: "1 1 180px" }}>
-                <Combobox freeform autoComplete="list" value={query !== undefined ? query : provider ? `${provider.name} · ${provider.slug}` : ""} selectedOptions={query === undefined && provider ? [String(provider.id)] : []} onChange={(event) => setProviderQuery((current) => ({ ...current, [entry.pk]: event.target.value }))} onOptionSelect={(_, d) => {
-                  if (d.optionValue) patchUpstream(group.pk, entry.pk, { provider_id: Number(d.optionValue), key_pool: "" });
-                  setProviderQuery((current) => { const next = { ...current }; delete next[entry.pk]; return next; });
-                }} onBlur={() => setProviderQuery((current) => { const next = { ...current }; delete next[entry.pk]; return next; })}>
-                  {(providers.data ?? []).filter((item) => !query || `${item.name} ${item.slug}`.toLowerCase().includes(query.toLowerCase())).map((item) => <Option key={item.id} value={String(item.id)} text={`${item.name} · ${item.slug}`}>{item.name} · {item.slug}</Option>)}
-                </Combobox>
+              <Field label={t("models.routeSearch" as TK)} style={{ flex: "1 1 360px" }}>
+                <UpstreamPicker source={providers} value={entry.provider_id ? { provider_id: entry.provider_id, upstream_model: entry.upstream_model } : null}
+                  onChange={(choice) => patchUpstream(group.pk, entry.pk, {
+                    provider_id: choice?.provider_id ?? null, upstream_model: choice?.upstream_model ?? "",
+                    key_pool: choice?.provider_id === entry.provider_id ? entry.key_pool : "", add_extra: choice?.add_extra,
+                  })} />
               </Field>
-              <Field label={t("models.routeUpstream" as TK)} style={{ flex: "1 1 180px" }}>
-                <Combobox freeform value={entry.upstream_model} onChange={(event) => patchUpstream(group.pk, entry.pk, { upstream_model: event.target.value })} onOptionSelect={(_, d) => d.optionValue && patchUpstream(group.pk, entry.pk, { upstream_model: d.optionValue })}>
-                  {(provider?.models ?? []).map((name) => <Option key={name} value={name}>{name}</Option>)}
-                </Combobox>
+              <Field label={t("models.routeKeyPool" as TK)}>
+                <SearchSelect label={t("models.routeKeyPoolAny" as TK)} empty={t("models.routeKeyPoolAny" as TK)} noMatch={t("upstream.noMatch" as TK)}
+                  value={entry.key_pool ? [entry.key_pool] : []} options={(poolsByProvider[entry.provider_id ?? 0] ?? []).map((pool) => ({ value: pool, label: pool }))}
+                  onChange={([pool]) => patchUpstream(group.pk, entry.pk, { key_pool: pool ?? "" })} />
               </Field>
-              <Field label={t("models.routeKeyPool" as TK)}><Dropdown value={entry.key_pool || t("models.routeKeyPoolAny" as TK)} selectedOptions={entry.key_pool ? [entry.key_pool] : []} onOptionSelect={(_, d) => patchUpstream(group.pk, entry.pk, { key_pool: d.optionValue ?? "" })}><Option value="">{t("models.routeKeyPoolAny" as TK)}</Option>{(poolsByProvider[entry.provider_id ?? 0] ?? []).map((pool) => <Option key={pool} value={pool}>{pool}</Option>)}</Dropdown></Field>
               <Field label={t("models.routeWeight" as TK)}><Input type="number" min={1} style={{ width: 72 }} value={String(entry.weight)} onChange={(_, d) => patchUpstream(group.pk, entry.pk, { weight: Math.max(1, Number(d.value) || 1) })} /></Field>
               <Tooltip content={t("common.up" as TK)} relationship="label"><Button appearance="subtle" icon={<ArrowUpRegular />} disabled={index === 0} onClick={() => moveUpstream(group.pk, index, -1)} aria-label={t("common.up" as TK)} /></Tooltip>
               <Tooltip content={t("common.down" as TK)} relationship="label"><Button appearance="subtle" icon={<ArrowDownRegular />} disabled={index === group.upstreams.length - 1} onClick={() => moveUpstream(group.pk, index, 1)} aria-label={t("common.down" as TK)} /></Tooltip>

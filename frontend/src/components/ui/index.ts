@@ -17,6 +17,21 @@ export {
   BackButton,
   LoadingPage,
   // Lists
+  FilterBuilder,
+  validFilter,
+  ColumnOptions,
+  ColumnResizeHandle,
+  columnTableStyle,
+  visibleColumns,
+  nextSort,
+  isRowAction,
+  type LayoutColumn,
+  type ColumnLayout,
+  type ListSort,
+  type FilterCondition,
+  type FilterField,
+  type FilterOperator,
+  FormOverlay,
   DataList,
   DataListRow,
   DataListName,
@@ -49,7 +64,21 @@ export {
   type DataListColumn,
 } from "@siiway/ui-react";
 
+export { SearchSelect, type SearchChoice, type SearchSelectProps } from "@siiway/ui-react";
+
 export { PageHeader } from "./PageHeader";
+export {
+  OPERATORS_BY_TYPE,
+  defaultOperator,
+  filterQuery,
+  firstValue,
+  isoToLocalInput,
+  localInputToIso,
+  settingValue,
+  valuesOf,
+  windowSince,
+  withCondition,
+} from "./filters";
 export { DataTable, TableEmptyRow, useCellClasses, useRowClasses } from "./DataTable";
 export {
   Loading,

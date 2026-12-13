@@ -87,6 +87,68 @@ The diagnostic contains:
   non-JSON response, and a JSON document with no `data`/`models`/`result` list (typically an HTML
   login page) are each named explicitly.
 
+## Model catalog sync
+
+Before upgrading, stop every old instance and back up PostgreSQL. Start one new instance to migrate, verify that revision 11 was applied, then check effective provider URLs, extra models, routes, aliases and key pools. Pay particular attention to proxy prefixes, version suffixes and `@cf/` IDs. Confirm that automatic sync is off for existing providers and that passthrough toggles and access rules are intact before starting other instances and restoring traffic. If verification fails, stay offline and restore the backup before restarting the old version.
+
+Anthropic and Claude Code base URLs include the version, for example `https://api.anthropic.com/v1`. Catalog sync resolves `models` relative to that directory and `/v1/models` from the site root. The legacy manual fetch endpoint still joins paths to the directory. Keep credentials out of URLs; cross-origin discovery is anonymous.
+
+Every provider has its own **model catalog**: a snapshot from syncing (discovery) merged with
+hand-entered **extra models**. Discovery is metadata only — it does **not** register models, create
+routes, grant access, or enable passthrough. Click the sync status badge or the **Manage models** button
+in the table to open the panel.
+
+- **Automatic sync** — new providers default on; providers that existed before the upgrade default off and
+  can be batch-enabled from the table. An interval of `0` uses the system default (6 hours) and can be
+  overridden per provider. Disabling the whole provider pauses the schedule but still allows manual
+  refresh and selecting the old snapshot; turning off only automatic sync still allows manual refresh.
+- **Sync URL / method / credential** — blank uses the provider's built-in models endpoint; a proxy
+  directory (e.g. `https://example.com/proxy/v1`) joins `models` onto it. **Preview** shows the resolved
+  real URL and warns when the configuration is ambiguous. Cross-origin sources (protocol/host/port
+  change) are always **anonymous** and never inherit a key; a key is used only for same-origin sources.
+- **Failure protection** — a failure or incomplete pagination never overwrites a valid snapshot; a
+  previously non-empty catalog that becomes legitimately empty keeps the old snapshot and is flagged,
+  requiring an explicit **Accept empty catalog**. Auth failures (401/403) are flagged and pause syncing;
+  manual retry works after fixing the configuration or credential.
+- **Status** — not synced / syncing / normal / failed / auth failed / sync off / needs attention (anomaly).
+  Clicking the status opens the panel. A model referenced by a route or passthrough but absent from the
+  current snapshot is marked **missing**; it cannot be converted straight from the snapshot (it is no
+  longer there), so add that upstream id by hand on the **Extra models** tab to keep it. A discovered model
+  still in the snapshot can be converted to an extra in one click, so it survives a later upstream removal.
+- **Change history** — only real additions/removals and metadata before/after values are recorded (not
+  order/time noise); failed syncs produce no entries.
+
+### Model panel
+
+The panel has four tabs:
+
+- **Catalog** — the merged models with source (sync / extra), display name, context and reference count.
+  Expand a row for description, limits, modalities, capabilities, first/last-seen times, and route /
+  passthrough references (a reference is only a usage pointer, not "enabled").
+- **Extra models** — manually maintained upstream model IDs and metadata that persist even when not
+  discovered; add, edit, delete.
+- **Change history** — the recent real changes.
+- **Passthrough** — the provider passthrough whitelist. The independent **passthrough** master switch is
+  kept; when off you can still edit and it is marked inactive, and the active count is shown before it is
+  turned on. Each entry is edited as separate exposed / upstream / pool fields, keeping full upstream IDs
+  like `@cf/meta/…`; an entry that cannot be parsed faithfully is kept verbatim and flagged, never
+  silently truncated.
+
+### Filtering, pinning, pagination and bulk
+
+The provider table supports removable, dynamic **filters**: click **Add filter**, pick a field (name,
+slug, base URL, type, added by, enabled state, sync state) and an operator; conditions combine with
+**AND** and can be removed individually or cleared. The always-visible search box matches keywords across fields and keeps your query when filters are cleared.
+
+- **Pin** — the row pin fixes a provider to the top; pinned and unpinned groups each sort, then paginate,
+  counting toward the page size, with no repeats on later pages. Pins affect display order only, never
+  routing. Stale pin IDs are cleaned up automatically.
+- **Pagination** — the pager at the bottom switches 10/25/50/100 per page and shows the current range and
+  page count; changing a filter returns to page one.
+- **Cross-page bulk** — select with the row checkbox; the selection is kept across pages. Select **this
+  page** first, then choose **all N matching**. A toolbar shows the count and offers **batch enable/disable**
+  of automatic sync (the total is shown before acting).
+
 ## Key settings
 
 - **Priority / weight** — lower priority takes precedence; weight distributes load among providers of

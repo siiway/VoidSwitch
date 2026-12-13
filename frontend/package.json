@@ -1,7 +1,7 @@
 {
   "name": "voidswitch-frontend",
   "private": true,
-  "version": "0.3.0-2026.12.12.7",
+  "version": "0.2.3-2026.12.13.12",
   "type": "module",
   "scripts": {
     "dev": "vite",

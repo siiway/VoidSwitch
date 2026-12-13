@@ -31,7 +31,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { useOverTimeMode, useLiveLogCap, type OverTimeMode } from "../lib/prefs";
+import { useOverlayModePreference, useResetPreferences, type OverlayMode } from "../lib/prefs";
 import { shortcutHint } from "../lib/useShortcuts";
 import { routingEnumLabel } from "../lib/routingLabels";
 
@@ -79,6 +79,7 @@ const WIDE_FIELDS = new Set([
   "static_proxy_url",
   "log_capture_policy",
   "accent_color",
+  "docs_url",
 ]);
 
 function isWideField(key: string | undefined): boolean {
@@ -141,6 +142,9 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
       "stream_idle_timeout_seconds",
       "max_provider_attempts",
       "network_max_attempts",
+      "provider_catalog_sync_interval_seconds",
+      "provider_catalog_sync_tick_seconds",
+      "provider_catalog_sync_concurrency",
       "max_connections",
       "max_keepalive_connections",
     ],
@@ -176,7 +180,7 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
   },
   {
     titleKey: "settings.sectionAppearance",
-    keys: ["accent_color"],
+    keys: ["accent_color", "docs_url"],
   },
   {
     titleKey: "settings.sectionLogPolicy",
@@ -249,8 +253,8 @@ export function Settings() {
   const confirm = useConfirm();
   const { isOwner } = useAuth();
   const { refresh } = useSiteConfig();
-  const [overTimeMode, setOverTimeMode] = useOverTimeMode();
-  const [liveLogCap, setLiveLogCap] = useLiveLogCap();
+  const [overlayMode, setOverlayMode] = useOverlayModePreference();
+  const resetPreferences = useResetPreferences();
   const loaded = useAsync<SettingsResponse>(() =>
     api.get("/api/admin/settings"),
   );
@@ -280,9 +284,9 @@ export function Settings() {
   async function save() {
     setSaving(true);
     try {
-      await api.put("/api/admin/settings", { values });
-      // The accent colour reaches every page through the public config.
-      void refresh();
+      const saved = await api.put<{ values: Record<string, unknown> }>("/api/admin/settings", { values });
+      setValues((current) => current === values ? saved.values : current);
+      await refresh();
       notify(t("common.settingsSaved" as TK), undefined, "success");
     } catch (e) {
       notify(
@@ -387,6 +391,7 @@ export function Settings() {
   const labels = useMemo<Record<string, string>>(
     () => ({
       accent_color: t("settings.accentColor" as TK),
+      docs_url: t("settings.docsUrl" as TK),
       max_proxy_failures: t("settings.maxProxyFailures" as TK),
       max_key_failures: t("settings.maxKeyFailures" as TK),
       proxy_probe_interval_seconds: t("settings.proxyProbeInterval" as TK),
@@ -421,6 +426,9 @@ export function Settings() {
       log_internal_access: t("settings.logPolicyInternal" as TK),
       log_cleanup_interval_seconds: t("settings.logCleanupInterval" as TK),
       logs_page_size: t("settings.logsPageSize" as TK),
+      provider_catalog_sync_interval_seconds: t("settings.catalogInterval" as TK),
+      provider_catalog_sync_tick_seconds: t("settings.catalogTick" as TK),
+      provider_catalog_sync_concurrency: t("settings.catalogConcurrency" as TK),
       sse_max_connections_per_user: t("settings.sseMaxConnectionsPerUser" as TK),
       models_card_min_width: t("settings.modelsCardMinWidth" as TK),
       models_card_max_width: t("settings.modelsCardMaxWidth" as TK),
@@ -470,6 +478,7 @@ export function Settings() {
   const hints = useMemo<Record<string, string>>(
     () => ({
       node_default_probe_url: t("settings.nodeDefaultProbeUrlHint" as TK),
+      docs_url: t("settings.docsUrlHint" as TK),
       node_probe_interval_seconds: t("settings.nodeProbeIntervalHint" as TK),
       node_rank_alpha: t("settings.nodeRankAlphaHint" as TK),
       node_rank_beta: t("settings.nodeRankBetaHint" as TK),
@@ -908,48 +917,38 @@ export function Settings() {
               </Text>
             </>
           )}
+          {/* A view preference, so it stays beside the other personal setting
+              even though the switches themselves sit on the pages they change. */}
           <Field
-            label={t("settings.statsOverTimeMode" as TK)}
-            hint={t("settings.statsOverTimeModeHint" as TK)}
+            label={t("settings.formStyle" as TK)}
+            hint={t("settings.formStyleHint" as TK)}
           >
             <Dropdown
-              selectedOptions={[overTimeMode]}
-              value={
-                overTimeMode === "B"
-                  ? t("settings.statsModeB" as TK)
-                  : overTimeMode === "C"
-                    ? t("settings.statsModeC" as TK)
-                    : t("settings.statsModeA" as TK)
-              }
-              onOptionSelect={(_, d) =>
-                setOverTimeMode((d.optionValue as OverTimeMode) ?? "A")
-              }
+              selectedOptions={[overlayMode]}
+              value={overlayMode === "drawer" ? t("settings.formStyleDrawer" as TK) : t("settings.formStylePopup" as TK)}
+              onOptionSelect={(_, d) => setOverlayMode((d.optionValue as OverlayMode) ?? "popup")}
             >
-              <Option value="A" text={t("settings.statsModeA" as TK)}>
-                {t("settings.statsModeA" as TK)}
+              <Option value="popup" text={t("settings.formStylePopup" as TK)}>
+                {t("settings.formStylePopup" as TK)}
               </Option>
-              <Option value="B" text={t("settings.statsModeB" as TK)}>
-                {t("settings.statsModeB" as TK)}
-              </Option>
-              <Option value="C" text={t("settings.statsModeC" as TK)}>
-                {t("settings.statsModeC" as TK)}
+              <Option value="drawer" text={t("settings.formStyleDrawer" as TK)}>
+                {t("settings.formStyleDrawer" as TK)}
               </Option>
             </Dropdown>
           </Field>
-          <Field
-            label={t("settings.liveLogRowCap" as TK)}
-            hint={t("settings.liveLogRowCapHint" as TK)}
-          >
-            <SpinButton
-              value={liveLogCap}
-              min={1}
-              onChange={(_, d) => {
-                const next = d.value ?? (d.displayValue ? Number(d.displayValue) : liveLogCap);
-                if (next != null && !Number.isNaN(next) && next >= 1)
-                  setLiveLogCap(Math.floor(next));
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <Button
+              onClick={() => {
+                resetPreferences();
+                notify(t("settings.resetPreferencesDone" as TK), undefined, "success");
               }}
-            />
-          </Field>
+            >
+              {t("settings.resetPreferences" as TK)}
+            </Button>
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              {t("settings.resetPreferencesHint" as TK)}
+            </Text>
+          </div>
           </div>
         </SettingsCard>
         {sections.map((section) => {

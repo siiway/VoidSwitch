@@ -37,11 +37,12 @@ import {
   EyeOffRegular,
   EyeRegular,
   KeyResetRegular,
+  KeyRegular,
   PersonRegular,
   ProhibitedRegular,
   ReOrderDotsVerticalRegular,
 } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFormatNumber } from "../lib/formatNumber";
 import { useNavigate, useParams } from "react-router-dom";
@@ -51,9 +52,12 @@ import type { ApiKey, AuthImportResult, Provider } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import {
   DataTable,
+  EmptyState,
   ErrorText,
+  FormOverlay,
   Loading,
   PageHeader,
+  SearchSelect,
   StatusBadge,
   formatDate,
   useAsync,
@@ -61,6 +65,8 @@ import {
   useNotify,
   useRowClasses,
 } from "../components/ui";
+import { queryEnum, useQueryState } from "../lib/queryState";
+import { useOverlayMode } from "../lib/prefs";
 
 
 /** Render a key's stored balance blob into a short human string. */
@@ -107,6 +113,17 @@ export function ProviderKeys() {
   const [bulk, setBulk] = useState("");
   const [pool, setPool] = useState("");
   const [adding, setAdding] = useState(false);
+  const overlayMode = useOverlayMode();
+
+  // Table filters, kept in the URL so a narrowed key list can be shared. The
+  // drag order still applies to the full list: dropping finds rows by id.
+  const [keySearch, setKeySearch] = useQueryState("q", "");
+  const [keyStatus, setKeyStatus] = useQueryState(
+    "status",
+    "",
+    queryEnum(["active", "disabled", "invalid", "rate_limited"] as const, ""),
+  );
+  const [keyPool, setKeyPool] = useQueryState("pool", "");
 
   // Drag-sort state. ``rows`` mirrors the loaded keys but is locally reorderable;
   // a drag (or the top/bottom menu) persists the new order to the backend.
@@ -213,6 +230,22 @@ export function ProviderKeys() {
   const pools = Array.from(
     new Set((keys.data ?? []).map((k) => k.pool ?? "")),
   ).sort();
+
+  // The rows the table shows: the reorderable list narrowed by the filters.
+  // Dropping re-finds the row by id in `rows`, so filtering never breaks order.
+  const visibleRows = useMemo(() => {
+    const q = keySearch.trim().toLowerCase();
+    return rows.filter((k) => {
+      if (keyStatus && k.status !== keyStatus) return false;
+      if (keyPool === "__untagged__" && k.pool) return false;
+      if (keyPool && keyPool !== "__untagged__" && k.pool !== keyPool) return false;
+      if (!q) return true;
+      return [k.key_preview, k.note ?? "", k.pool, k.added_by_name ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [rows, keySearch, keyStatus, keyPool]);
 
   async function refreshAllBalances() {
     setRefreshingAll(true);
@@ -1295,6 +1328,81 @@ export function ProviderKeys() {
       ) : keys.error ? (
         <ErrorText error={keys.error} />
       ) : (
+        <>
+          <div
+            style={{
+              display: "flex",
+              gap: 12,
+              flexWrap: "wrap",
+              alignItems: "center",
+              marginBottom: 12,
+            }}
+          >
+            <Input
+              placeholder={t("providerKeys.filterSearch" as TK)}
+              style={{ flex: "1 1 220px", minWidth: 180 }}
+              value={keySearch}
+              onChange={(_, d) => setKeySearch(d.value)}
+            />
+            <Dropdown
+              aria-label={t("providerKeys.filterStatus" as TK)}
+              style={{ minWidth: 150 }}
+              clearable
+              placeholder={t("providerKeys.filterStatusAll" as TK)}
+              value={
+                keyStatus
+                  ? t(`providerKeys.status_${keyStatus}` as TK)
+                  : t("providerKeys.filterStatusAll" as TK)
+              }
+              selectedOptions={keyStatus ? [keyStatus] : []}
+              onOptionSelect={(_, d) =>
+                setKeyStatus(d.optionValue === "all" ? "" : (d.optionValue ?? ""))
+              }
+            >
+              <Option value="all" text={t("providerKeys.filterStatusAll" as TK)}>
+                {t("providerKeys.filterStatusAll" as TK)}
+              </Option>
+              {(["active", "disabled", "invalid", "rate_limited"] as const).map((s) => (
+                <Option key={s} value={s} text={t(`providerKeys.status_${s}` as TK)}>
+                  {t(`providerKeys.status_${s}` as TK)}
+                </Option>
+              ))}
+            </Dropdown>
+            <div style={{ minWidth: 180 }}>
+              <SearchSelect
+                label={t("providerKeys.filterPool" as TK)}
+                value={keyPool ? [keyPool] : []}
+                onChange={([next]) => setKeyPool(next ?? "")}
+                options={pools.map((p) => ({
+                  value: p || "__untagged__",
+                  label: p || t("providerKeys.untagged" as TK),
+                }))}
+                empty={t("providerKeys.filterPoolAll" as TK)}
+                noMatch={t("common.noMatch" as TK)}
+              />
+            </div>
+            {(keySearch || keyStatus || keyPool) && (
+              <Button
+                size="small"
+                appearance="subtle"
+                onClick={() => {
+                  setKeySearch("");
+                  setKeyStatus("");
+                  setKeyPool("");
+                }}
+              >
+                {t("common.clearFilters" as TK)}
+              </Button>
+            )}
+          </div>
+
+          {visibleRows.length === 0 ? (
+            <EmptyState
+              icon={<KeyRegular />}
+              title={t((rows.length ? "common.emptyResults" : "providerKeys.emptyTitle") as TK)}
+              description={t((rows.length ? "common.emptyResultsDesc" : "providerKeys.emptyDesc") as TK)}
+            />
+          ) : (
         <DataTable ariaLabel={t("providerKeys.title" as TK)}>
           <TableHeader>
             <TableRow>
@@ -1341,7 +1449,7 @@ export function ProviderKeys() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((k, idx) => (
+            {visibleRows.map((k, idx) => (
               <TableRow
                 key={k.id}
                 className={k.status === "disabled" ? rowClasses.disabled : undefined}
@@ -1541,22 +1649,48 @@ export function ProviderKeys() {
             ))}
           </TableBody>
         </DataTable>
+          )}
+        </>
       )}
 
-      <Dialog
+      <FormOverlay
         open={editing !== null}
-        onOpenChange={(_, d) => {
-          if (!d.open) setEditing(null);
-        }}
-      >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>
-              {t("providerKeys.editKeyTitle" as TK).replace("{preview}", editing?.key_preview ?? "")}
-            </DialogTitle>
-            <DialogContent
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        onClose={() => setEditing(null)}
+        title={t("providerKeys.editKeyTitle" as TK).replace(
+          "{preview}",
+          editing?.key_preview ?? "",
+        )}
+        mode={overlayMode}
+        dirty={
+          editing !== null &&
+          (editNote !== (editing.note ?? "") ||
+            editPool !== (editing.pool ?? "") ||
+            (editSecret.trim() !== "" &&
+              editSecret.trim() !== (editRevealData?.key.trim() ?? "")) ||
+            (editAccessToken.trim() !== "" &&
+              editAccessToken.trim() !== (editRevealData?.access_token ?? "")) ||
+            (editRefreshToken.trim() !== "" &&
+              editRefreshToken.trim() !== (editRevealData?.refresh_token ?? "")) ||
+            (editIsCloudflare &&
+              (editCfAccountId.trim() !== "" || editCfToken.trim() !== "")))
+        }
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" disabled={editBusy} onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={editBusy}
+              onClick={saveEdit}
+              data-shortcut="save"
             >
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {editIsBundle ? (
                 <>
                   {renderRevealField(
@@ -1623,27 +1757,8 @@ export function ProviderKeys() {
                   onChange={(_, d) => setEditPool(d.value)}
                 />
               </Field>
-            </DialogContent>
-            <DialogActions>
-              <Button
-                appearance="subtle"
-                disabled={editBusy}
-                onClick={() => setEditing(null)}
-              >
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button
-                appearance="primary"
-                disabled={editBusy}
-                onClick={saveEdit}
-                data-shortcut="save"
-              >
-                {t("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        </div>
+      </FormOverlay>
 
       <Dialog
         open={revealed !== null}

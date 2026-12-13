@@ -1,18 +1,16 @@
 import {
   Badge,
   Button,
-  Combobox,
   Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
   DialogSurface,
   DialogTitle,
-  Dropdown,
   Input,
   MessageBar,
   MessageBarBody,
-  Option,
+  SpinButton,
   TableBody,
   TableCell,
   TableHeader,
@@ -32,6 +30,8 @@ import {
   CopyRegular,
   DismissRegular,
   EyeRegular,
+  HistoryRegular,
+  DocumentRegular,
   InfoRegular,
   LiveRegular,
   LockClosedRegular,
@@ -40,12 +40,18 @@ import {
 } from "@fluentui/react-icons";
 import type { BadgeProps } from "@fluentui/react-components";
 import { makeStyles } from "@fluentui/react-components";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
 import { useSearchParams } from "react-router-dom";
-import { queryEnum, queryNumber, useQueryState, useUrlFilters } from "../lib/queryState";
+import {
+  queryEnum,
+  queryNumber,
+  queryString,
+  useQueryState,
+  type QueryCodec,
+} from "../lib/queryState";
 import { api, getToken, API_BASE } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
@@ -62,7 +68,23 @@ import type {
 import type { Translations } from "../i18n/locales/en";
 import {
   DataTable,
+  EmptyState,
   ErrorText,
+  FilterBuilder,
+  filterQuery,
+  ColumnOptions,
+  ColumnResizeHandle,
+  columnTableStyle,
+  nextSort,
+  visibleColumns,
+  withCondition,
+  type ColumnLayout,
+  type LayoutColumn,
+  type FilterCondition,
+  type FilterField,
+  type FilterOperator,
+  type ListSort,
+  type SearchChoice,
   Loading,
   PageHeader,
   Pager,
@@ -71,7 +93,6 @@ import {
   formatDateMs,
   useAsync,
   useConfirm,
-  useDebouncedValue,
   useNotify,
   useCellClasses,
   CopyableCode,
@@ -79,9 +100,16 @@ import {
   CopyIdTrigger,
   CopyButton,
 } from "../components/ui";
-import { useLiveLogCap } from "../lib/prefs";
+import {
+  useLiveLogCap,
+  useOverlayMode,
+  type OverlayMode,
+  usePageSize,
+  usePreference as useStoredPreference,
+} from "../lib/prefs";
 
 const DEFAULT_PAGE = 50;
+const ID_INPUT_STYLE = { width: 112, minWidth: 0 };
 
 // The lifecycle statuses a request log row can be in (req_status). Ordered for
 // the filter dropdown; labels come from the i18n ``logs.reqStatus*`` keys.
@@ -185,6 +213,21 @@ function useIdJump(dataDep: unknown) {
   return { highlightId, containerRef, markJump };
 }
 
+const useStyles = makeStyles({
+  sortHeader: {
+    appearance: "none",
+    border: "none",
+    background: "none",
+    padding: 0,
+    margin: 0,
+    font: "inherit",
+    color: "inherit",
+    cursor: "pointer",
+    textAlign: "left",
+    ":hover": { color: tokens.colorBrandForegroundLink },
+  },
+});
+
 const useFilterStyles = makeStyles({
   // A table value that fills the matching filter when clicked. Looks like plain
   // text until hovered, so the tables stay readable but every cell is actionable.
@@ -203,269 +246,12 @@ const useFilterStyles = makeStyles({
   },
 });
 
-interface SelectOption {
-  value: string;
-  label: string;
-  sublabel?: string | null;
-}
-
-/**
- * A "type to search, then pick" filter — the same interaction as the model
- * picker above the chat. Selecting an option applies the filter immediately.
- *
- * The displayed text is derived directly from the committed ``value`` prop
- * (so a table-cell click or a "clear filters" reset reflects instantly), and is
- * only overridden by a local ``draft`` while the user is actively typing. This
- * avoids the earlier race where selecting an option, then blurring, wiped the
- * chosen value.
- */
-function SearchSelect({
-  value,
-  options,
-  onChange,
-  placeholder,
-  ariaLabel,
-  minWidth = 170,
-}: {
-  value: string;
-  options: SelectOption[];
-  onChange: (value: string) => void;
-  placeholder: string;
-  ariaLabel: string;
-  minWidth?: number;
-}) {
-  const selectedLabel = options.find((o) => o.value === value)?.label ?? value ?? "";
-  // `null` = not typing (show the committed selection); a string = the in-progress
-  // query the user is typing.
-  const [draft, setDraft] = useState<string | null>(null);
-  const typing = draft !== null;
-  const display = typing ? draft : selectedLabel;
-
-  const q = (draft ?? "").trim().toLowerCase();
-  const filtered =
-    typing && q
-      ? options.filter(
-          (o) =>
-            o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q),
-        )
-      : options;
-
-  return (
-    <Combobox
-      aria-label={ariaLabel}
-      placeholder={placeholder}
-      style={{ minWidth }}
-      freeform
-      clearable
-      value={display}
-      selectedOptions={value ? [value] : []}
-      onOptionSelect={(_, d) => {
-        // Fires both when picking an option and when hitting the clear (×) icon
-        // (with `optionValue === undefined`). Either way apply immediately and
-        // drop back to reflecting the committed value.
-        onChange(d.optionValue ?? "");
-        setDraft(null);
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        // A half-typed query that was never picked is discarded; an emptied box
-        // clears the filter.
-        if (typing && !draft?.trim()) onChange("");
-        setDraft(null);
-      }}
-    >
-      {filtered.map((o) => (
-        <Option key={o.value} value={o.value} text={o.label}>
-          <div style={{ display: "flex", flexDirection: "column" }}>
-            <span>{o.label}</span>
-            {o.sublabel ? (
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {o.sublabel}
-              </Text>
-            ) : null}
-          </div>
-        </Option>
-      ))}
-    </Combobox>
-  );
-}
-
-// --- time-range filter ----------------------------------------------------- //
-
-type TimeMode = "" | "1h" | "24h" | "7d" | "30d" | "custom";
-
-// Relative presets, in hours from "now". "custom" is handled separately.
-const TIME_PRESETS: { mode: Exclude<TimeMode, "" | "custom">; hours: number }[] = [
-  { mode: "1h", hours: 1 },
-  { mode: "24h", hours: 24 },
-  { mode: "7d", hours: 24 * 7 },
-  { mode: "30d", hours: 24 * 30 },
-];
-
-// A native <input type="datetime-local"> yields a tz-less local wall-clock
-// string ("2024-01-02T15:04"); turn it into an absolute ISO instant (UTC, with
-// a `Z`) so the backend receives an unambiguous point in time.
-function localInputToIso(value: string): string {
-  if (!value) return "";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
-}
-
-// Inverse of the above: render an absolute ISO instant back into the
-// `datetime-local` field's expected local wall-clock format.
-function isoToLocalInput(iso: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours(),
-  )}:${pad(d.getMinutes())}`;
-}
-
-/**
- * Time-range picker: a preset dropdown (Any / last hour / 24h / 7d / 30d /
- * custom). Selecting "Custom" reveals two Fluent datetime-local inputs seeded
- * with a default 24h window. Fully controlled via ``mode``/``start``/``end`` so
- * a "clear filters" reset from the parent collapses it back to "Any time".
- */
-function TimeRangeFilter({
-  mode,
-  start,
-  end,
-  onChange,
-}: {
-  mode: TimeMode;
-  start: string;
-  end: string;
-  onChange: (next: { timeMode: TimeMode; start: string; end: string }) => void;
-}) {
-  const { t } = useTranslation();
-  type TK = keyof Translations;
-
-  const modeLabel = (m: TimeMode): string => {
-    switch (m) {
-      case "1h":
-        return t("logs.timeLastHour" as TK);
-      case "24h":
-        return t("logs.timeLast24h" as TK);
-      case "7d":
-        return t("logs.timeLast7d" as TK);
-      case "30d":
-        return t("logs.timeLast30d" as TK);
-      case "custom":
-        return t("logs.timeCustom" as TK);
-      default:
-        return t("logs.timeAny" as TK);
-    }
-  };
-
-  const selectMode = (m: TimeMode) => {
-    if (m === "custom") {
-      // Entering custom: if no explicit range exists yet, seed a sensible,
-      // editable default (the last 24h) so the filter takes effect immediately
-      // and it's obvious *something* happened — instead of showing two empty
-      // fields that quietly match everything. Any range already in place (e.g.
-      // carried over from a preset) is preserved untouched.
-      if (!start && !end) {
-        const now = Date.now();
-        onChange({
-          timeMode: "custom",
-          start: new Date(now - 24 * 3600 * 1000).toISOString(),
-          end: new Date(now).toISOString(),
-        });
-      } else {
-        onChange({ timeMode: "custom", start, end });
-      }
-    } else if (m === "") {
-      onChange({ timeMode: "", start: "", end: "" });
-    } else {
-      // Snapshot the preset to a concrete instant now, so paging/refresh keep a
-      // stable window instead of silently drifting with the clock.
-      const preset = TIME_PRESETS.find((p) => p.mode === m);
-      const hours = preset ? preset.hours : 0;
-      const startIso = new Date(Date.now() - hours * 3600 * 1000).toISOString();
-      onChange({ timeMode: m, start: startIso, end: "" });
-    }
-  };
-
-  return (
-    <div
-      style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}
-    >
-      <Dropdown
-        aria-label={t("logs.filterTime" as TK)}
-        placeholder={t("logs.timeAny" as TK)}
-        style={{ minWidth: 150 }}
-        selectedOptions={[mode || "any"]}
-        value={modeLabel(mode)}
-        onOptionSelect={(_, d) => {
-          // Fluent v9 has a long-standing footgun where an <Option value="">
-          // (empty string) fails to register in the option collection, so
-          // selecting *any* option can silently no-op. Use a non-empty "any"
-          // sentinel for the "Any time" choice and map it back to "".
-          const picked = d.optionValue ?? "any";
-          selectMode((picked === "any" ? "" : picked) as TimeMode);
-        }}
-      >
-        <Option value="any" text={t("logs.timeAny" as TK)}>
-          {t("logs.timeAny" as TK)}
-        </Option>
-        <Option value="1h" text={t("logs.timeLastHour" as TK)}>
-          {t("logs.timeLastHour" as TK)}
-        </Option>
-        <Option value="24h" text={t("logs.timeLast24h" as TK)}>
-          {t("logs.timeLast24h" as TK)}
-        </Option>
-        <Option value="7d" text={t("logs.timeLast7d" as TK)}>
-          {t("logs.timeLast7d" as TK)}
-        </Option>
-        <Option value="30d" text={t("logs.timeLast30d" as TK)}>
-          {t("logs.timeLast30d" as TK)}
-        </Option>
-        <Option value="custom" text={t("logs.timeCustom" as TK)}>
-          {t("logs.timeCustom" as TK)}
-        </Option>
-      </Dropdown>
-      {mode === "custom" ? (
-        <>
-          <Input
-            type="datetime-local"
-            aria-label={t("logs.timeStart" as TK)}
-            style={{ minWidth: 200 }}
-            value={isoToLocalInput(start)}
-            input={{ max: isoToLocalInput(end) || undefined }}
-            onChange={(_, d) =>
-              onChange({ timeMode: "custom", start: localInputToIso(d.value), end })
-            }
-          />
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3, paddingBottom: 6 }}>
-            –
-          </Text>
-          <Input
-            type="datetime-local"
-            aria-label={t("logs.timeEnd" as TK)}
-            style={{ minWidth: 200 }}
-            value={isoToLocalInput(end)}
-            input={{ min: isoToLocalInput(start) || undefined }}
-            onChange={(_, d) =>
-              onChange({ timeMode: "custom", start, end: localInputToIso(d.value) })
-            }
-          />
-        </>
-      ) : null}
-    </div>
-  );
-}
-
 export function Logs() {
   const { t } = useTranslation();
   type TK = keyof Translations;
   const { isStaff, isRoleGroupAdmin, managedGroupNames } = useAuth();
   const [refreshKey, setRefreshKey] = useState(0);
   const [liveEnabled, setLiveEnabled] = useState(false);
-  const { config: site } = useSiteConfig();
-  const pageSize = Math.max(1, site.logs_page_size || DEFAULT_PAGE);
 
   return (
     <div>
@@ -490,11 +276,7 @@ export function Logs() {
         </MessageBar>
       )}
       <div>
-        <RequestLogs
-          refreshKey={refreshKey}
-          pageSize={pageSize}
-          liveEnabled={liveEnabled}
-        />
+        <RequestLogs refreshKey={refreshKey} liveEnabled={liveEnabled} />
       </div>
     </div>
   );
@@ -531,6 +313,51 @@ function LiveStreamToggle({
   );
 }
 
+// How many rows the live stream keeps, right where the rows arrive: the table
+// stops paging while streaming, so this stands in for the pager. The choice
+// belongs to this browser and outlives the page.
+function LiveCapControl({
+  cap,
+  onChange,
+}: {
+  cap: number;
+  onChange: (cap: number) => void;
+}) {
+  const { t } = useTranslation();
+  type TK = keyof Translations;
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 8,
+        alignItems: "center",
+        justifyContent: "flex-end",
+        paddingTop: 12,
+      }}
+    >
+      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+        {t("logs.liveCapLabel" as TK)}
+      </Text>
+      <SpinButton
+        aria-label={t("logs.liveCapLabel" as TK)}
+        value={cap}
+        min={LIVE_LOG_CAP_MIN}
+        max={LIVE_LOG_CAP_MAX}
+        step={50}
+        onChange={(_, d) => {
+          const next = d.value ?? (d.displayValue ? Number(d.displayValue) : cap);
+          if (next != null && Number.isFinite(next)) {
+            onChange(Math.min(LIVE_LOG_CAP_MAX, Math.max(LIVE_LOG_CAP_MIN, Math.floor(next))));
+          }
+        }}
+      />
+      <Tooltip content={t("logs.liveCapHint" as TK)} relationship="description">
+        <InfoRegular aria-hidden style={{ color: tokens.colorNeutralForeground3 }} />
+      </Tooltip>
+    </div>
+  );
+}
+
 // The administrative audit trail lives on its own top-level route/tab (between
 // Logs and Settings) rather than as a sub-tab of Logs, so staff can deep-link to
 // it directly and it never gets bounced back to the request view.
@@ -539,8 +366,6 @@ export function Audit() {
   type TK = keyof Translations;
   const { isRoleGroupAdmin, managedGroupNames } = useAuth();
   const [refreshKey, setRefreshKey] = useState(0);
-  const { config: site } = useSiteConfig();
-  const pageSize = Math.max(1, site.logs_page_size || DEFAULT_PAGE);
 
   return (
     <div>
@@ -560,54 +385,292 @@ export function Audit() {
         </MessageBar>
       )}
       <div>
-        <AuditLogs refreshKey={refreshKey} pageSize={pageSize} />
+        <AuditLogs refreshKey={refreshKey} />
       </div>
     </div>
   );
 }
 
-interface RequestFilters {
-  model: string;
-  user_sub: string;
-  token_id: string;
-  provider: string;
-  client_ip: string;
-  status: string;
-  req_status: string;
-  // Time window. `timeMode` is UI-only (drives the preset dropdown); `start`/
-  // `end` are absolute ISO instants sent to the backend.
-  timeMode: TimeMode;
-  start: string;
-  end: string;
-}
+// The requests table's columns: the identity columns stay pinned, every other
+// column can be hidden, reordered and widened, and those choices are kept for
+// this browser. `sortField` names the server-side order the heading cycles.
+const REQUEST_COLUMNS: LayoutColumn[] = [
+  { id: "id", label: "logs.id", width: 80, required: true },
+  { id: "time", label: "logs.time", width: 170, required: true },
+  { id: "user_model", label: "logs.user", width: 240, required: true },
+  { id: "model", label: "logs.model", width: 160, required: true },
+  { id: "client_ip", label: "logs.colClientIp", width: 130 },
+  { id: "req_status", label: "logs.colReqStatus", width: 120 },
+  { id: "status_code", label: "logs.status", width: 110 },
+  { id: "ttft", label: "logs.colTtft", width: 100 },
+  { id: "duration", label: "logs.colDuration", width: 100 },
+  { id: "tokens", label: "logs.colTokensTotal", width: 100 },
+  { id: "tokens_per_sec", label: "logs.tokensPerSec", width: 90, required: true },
+  { id: "attempts", label: "logs.tries", width: 70 },
+  { id: "actions", label: "", width: 96, required: true },
+];
 
-const EMPTY_REQUEST_FILTERS: RequestFilters = {
-  model: "",
-  user_sub: "",
-  token_id: "",
-  provider: "",
-  client_ip: "",
-  status: "",
-  req_status: "",
-  timeMode: "",
-  start: "",
-  end: "",
+// Columns whose heading orders the list, by the column id the server knows.
+const REQUEST_SORT_FIELDS: Record<string, string> = {
+  user_model: "user",
+  client_ip: "client_ip",
+  req_status: "req_status",
+  status_code: "status_code",
+  ttft: "ttft",
+  duration: "duration",
+  tokens: "tokens",
+  attempts: "attempts",
 };
 
-// The time preset the page was left in: named in the URL when it was a
-// preset, "custom" when a range was given, none otherwise.
-function timeModeFromParams(params: URLSearchParams): TimeMode {
-  const named = params.get("time");
-  if (named === "1h" || named === "24h" || named === "7d" || named === "30d") return named;
-  return params.get("start") || params.get("end") || named === "custom" ? "custom" : "";
+function requestTableColumns(t: (key: string) => string): LayoutColumn[] {
+  return REQUEST_COLUMNS.map((column) => ({
+    ...column,
+    label: column.label ? t(column.label) : "",
+  }));
 }
 
-// A lone 1-5 digit means "the whole class": expand it to e.g. "4xx" on blur so
-// the filter matches every 4xx status. Anything else is left as typed.
-function normalizeStatus(value: string): string {
-  const s = value.trim();
-  return /^[1-5]$/.test(s) ? `${s}xx` : s;
+/**
+ * How a detail dialog presents itself: a centred popup sized to its content, or
+ * the right-hand drawer the user picked in the user menu. The drawer keeps the
+ * whole window height and scrolls its content, so a long request trail reads
+ * without the dialog growing past the viewport.
+ */
+function overlaySurface(mode: OverlayMode, maxWidth = 640): CSSProperties {
+  return mode === "drawer"
+    ? { margin: "0 0 0 auto", height: "100dvh", maxHeight: "100dvh", maxWidth, width: "100%", borderRadius: 0 }
+    : { maxWidth, width: "100%" };
 }
+
+/** A stored column layout; anything unreadable falls back to the defaults. */
+function parseColumnLayout(raw: string): ColumnLayout | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    return parsed as ColumnLayout;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A layout with one column's width set, or back to its default. */
+function columnWidthLayout(
+  layout: ColumnLayout,
+  id: string,
+  width: number | undefined,
+): ColumnLayout {
+  const widths = { ...layout.widths };
+  if (width == null) delete widths[id];
+  else widths[id] = width;
+  return { ...layout, widths };
+}
+
+/** The order the list is in, as the column heading's own sort value. */
+function sortOf(sort: { column: string; direction: "asc" | "desc" }): ListSort | undefined {
+  if (sort.column === "id") {
+    return sort.direction === "desc" ? undefined : { id: "id", direction: "asc" };
+  }
+  return { id: sort.column, direction: sort.direction };
+}
+
+// --- the requests table's filter set ---------------------------------------- //
+
+/** One field of the request table that can be filtered and ordered. */
+interface RequestLogField extends FilterField {
+  id: "id" | "time" | "user" | "token" | "model" | "provider" | "client_ip"
+    | "req_status" | "status_code" | "ttft" | "duration" | "tokens" | "attempts";
+  /** The column heading, also used as the field's name in the builder. */
+  label: string;
+}
+
+/** The fields the request table can be filtered on, in table order. */
+const REQUEST_FILTER_FIELDS: {
+  id: RequestLogField["id"];
+  heading: string;
+  field?: Omit<RequestLogField, "id" | "label" | "options">;
+}[] = [
+  { id: "id", heading: "logs.id", field: { type: "number" } },
+  { id: "time", heading: "logs.time", field: { type: "time", defaultOperator: "between" } },
+  { id: "user", heading: "logs.user", field: { type: "choice" } },
+  { id: "token", heading: "logs.token", field: { type: "choice" } },
+  { id: "model", heading: "logs.model", field: { type: "choice" } },
+  { id: "provider", heading: "logs.provider", field: { type: "choice" } },
+  { id: "client_ip", heading: "logs.colClientIp", field: { type: "text", defaultOperator: "contains" } },
+  { id: "req_status", heading: "logs.colReqStatus", field: { type: "choice" } },
+  { id: "status_code", heading: "logs.status", field: { type: "number" } },
+  { id: "ttft", heading: "logs.colTtft", field: { type: "number" } },
+  { id: "duration", heading: "logs.colDuration", field: { type: "number" } },
+  { id: "tokens", heading: "logs.colTokensTotal", field: { type: "number" } },
+  { id: "attempts", heading: "logs.tries", field: { type: "number" } },
+];
+
+function requestLogFilterFields(
+  t: (key: string) => string,
+  conditions: FilterCondition[],
+  options?: RequestFilterOptions,
+): RequestLogField[] {
+  const choices = (current: string[], candidates: SearchChoice[]) => {
+    // A value already filtered on stays offered even when it dropped out of the
+    // candidate list, so editing the condition never silently loses it.
+    const known = new Set(candidates.map((c) => c.value));
+    return [...candidates, ...current.filter((v) => !known.has(v)).map((v) => ({ value: v, label: v }))];
+  };
+  const users: SearchChoice[] = (options?.users ?? []).map((u) => ({ value: u.sub, label: u.name }));
+  const models: SearchChoice[] = (options?.models ?? []).map((m) => ({ value: m, label: m }));
+  const providers: SearchChoice[] = (options?.providers ?? []).map((p) => ({ value: p, label: p }));
+  const tokens: SearchChoice[] = (options?.tokens ?? []).map((tk) => ({
+    value: String(tk.id),
+    label: tk.user_name ? `${tk.name} · ${tk.user_name}` : tk.name,
+  }));
+  const statuses: SearchChoice[] = REQ_STATUS_VALUES.map((s) => ({
+    value: s,
+    label: t(REQ_STATUS_LABEL[s]),
+  }));
+
+  return REQUEST_FILTER_FIELDS.map((column) => {
+    if (!column.field) return undefined;
+    const current = conditions.find((c) => c.field === column.id)?.values ?? [];
+    const candidates =
+      column.id === "user" ? choices(current, users)
+      : column.id === "token" ? choices(current, tokens)
+      : column.id === "model" ? choices(current, models)
+      : column.id === "provider" ? choices(current, providers)
+      : column.id === "req_status" ? choices(current, statuses)
+      : undefined;
+    return {
+      ...column.field,
+      id: column.id,
+      label: t(column.heading),
+      ...(candidates ? { options: candidates } : {}),
+    };
+  }).filter((field): field is RequestLogField => field !== undefined);
+}
+
+/** The legacy single-value parameters the locate helper and the live stream
+ *  still read, taken from an `eq` / `contains` condition on that field. */
+function logFilterLegacyValues(conditions: FilterCondition[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const pick = (field: string, key: string) => {
+    const condition = conditions.find(
+      (c) => c.field === field && (c.operator === "eq" || c.operator === "contains") && c.values.length === 1,
+    );
+    if (condition?.values[0]) out[key] = condition.values[0];
+  };
+  pick("model", "model");
+  pick("user", "user_sub");
+  pick("token", "token_id");
+  pick("provider", "provider");
+  pick("client_ip", "client_ip");
+  pick("status_code", "status_code");
+  pick("req_status", "req_status");
+  return out;
+}
+
+/** Mirrors one condition against a streamed row, so a live row that would not
+ *  be on the next page never appears at the top of the live view. */
+function matchesFilterSet(
+  r: RequestLog,
+  conditions: FilterCondition[],
+): boolean {
+  for (const condition of conditions) {
+    const values = condition.values.map((v) => v.trim()).filter(Boolean);
+    const op = condition.operator;
+    if (op === "empty" || op === "notEmpty") continue;
+    if (values.length === 0) continue;
+    const raw =
+      condition.field === "id" ? String(r.id)
+      : condition.field === "time" ? (r.started_at ?? r.ts)
+      : condition.field === "user" ? (r.user_sub ?? "")
+      : condition.field === "token" ? (r.token_id != null ? String(r.token_id) : "")
+      : condition.field === "model" ? (r.model ?? "")
+      : condition.field === "provider" ? (r.provider_name ?? "")
+      : condition.field === "client_ip" ? (r.client_ip ?? "")
+      : condition.field === "req_status" ? (r.req_status ?? "")
+      : condition.field === "status_code" ? (r.status_code != null ? String(r.status_code) : "")
+      : condition.field === "ttft" ? String(r.first_token_ms ?? "")
+      : condition.field === "tokens" ? String(r.total_tokens)
+      : condition.field === "attempts" ? String(r.attempts)
+      : null;
+    // duration depends on the clock and the stream; leave it to a refresh.
+    if (raw == null) continue;
+    const numeric = ["id", "token", "status_code", "ttft", "tokens", "attempts"].includes(condition.field);
+    if (numeric) {
+      const got = Number(raw);
+      const want = Number(values[0]);
+      const ok =
+        op === "eq" ? got === want
+        : op === "ne" ? got !== want
+        : op === "lt" ? got < want
+        : op === "lte" ? got <= want
+        : op === "gt" ? got > want
+        : op === "gte" ? got >= want
+        : op === "in" ? values.map(Number).includes(got)
+        : op === "notIn" ? !values.map(Number).includes(got)
+        : true;
+      if (!ok) return false;
+      continue;
+    }
+    if (condition.field === "time") {
+      const got = Date.parse(raw);
+      const start = Date.parse(values[0]);
+      const end = values[1] ? Date.parse(values[1]) : NaN;
+      const ok =
+        op === "before" ? got < start
+        : op === "after" ? got >= start
+        : op === "between" ? !Number.isNaN(end) && got >= Math.min(start, end) && got < Math.max(start, end)
+        : true;
+      if (!ok) return false;
+      continue;
+    }
+    const text = raw.toLowerCase();
+    const needle = values[0].toLowerCase();
+    const ok =
+      op === "eq" ? text === needle
+      : op === "ne" ? text !== needle
+      : op === "contains" ? text.includes(needle)
+      : op === "notContains" ? !text.includes(needle)
+      : op === "prefix" ? text.startsWith(needle)
+      : op === "in" ? values.map((v) => v.toLowerCase()).includes(text)
+      : op === "notIn" ? !values.map((v) => v.toLowerCase()).includes(text)
+      : true;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+// `f` in the URL: the committed filter set, as JSON per condition.
+const queryFilters: QueryCodec<FilterCondition[]> = {
+  parse: (values) =>
+    values.flatMap((raw) => {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return isValidFilterCondition(parsed) ? [parsed] : [];
+      } catch {
+        return [];
+      }
+    }),
+  serialize: (conditions) => (conditions.length ? conditions.map((c) => JSON.stringify(c)) : null),
+};
+
+function isValidFilterCondition(value: unknown): value is FilterCondition {
+  if (typeof value !== "object" || value === null) return false;
+  const { field, operator, values } = value as Partial<FilterCondition>;
+  return (
+    typeof field === "string" &&
+    typeof operator === "string" &&
+    Array.isArray(values) &&
+    values.every((v) => typeof v === "string")
+  );
+}
+
+/** The order the list is in: `id` (newest first) unless the URL names a column. */
+function parseLogSortParam(raw: string): { column: string; direction: "asc" | "desc" } {
+  const [column, direction] = raw.split(":");
+  if (!column) return { column: "id", direction: "desc" };
+  return { column, direction: direction === "asc" ? "asc" : "desc" };
+}
+
+const LIVE_LOG_CAP_MIN = 50;
+const LIVE_LOG_CAP_MAX = 5000;
 
 // Backend timestamps may be tz-less (naive UTC from SQLite) — parse them as UTC
 // so durations computed against ``Date.now()`` are correct.
@@ -813,47 +876,11 @@ function truncateIp(ip: string): string {
   return ip.length > MAX_IP_CHARS ? `${ip.slice(0, MAX_IP_CHARS)}…` : ip;
 }
 
-function matchesRequestFilter(
-  r: RequestLog,
-  filters: RequestFilters,
-  clientIp: string,
-  statusCode: string,
-): boolean {
-  if (filters.model && r.model !== filters.model) return false;
-  if (filters.user_sub && r.user_sub !== filters.user_sub) return false;
-  if (filters.token_id && String(r.token_id) !== filters.token_id) return false;
-  if (filters.provider && r.provider_name !== filters.provider) return false;
-  if (clientIp) {
-    const q = clientIp.toLowerCase();
-    const ip = (r.client_ip ?? "").toLowerCase();
-    if (q.includes("*") || q.includes("?")) {
-      const escaped = q.replace(/[-/\\^$+.()|[\]{}]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-      if (!new RegExp(`^${escaped}$`, "i").test(ip)) return false;
-    } else if (!ip.includes(q)) {
-      return false;
-    }
-  }
-  if (statusCode) {
-    const s = statusCode.trim().toLowerCase();
-    const m = /^([1-5])xx$/.exec(s);
-    if (m) {
-      const cls = Number(m[1]);
-      if (r.status_code == null || Math.floor(r.status_code / 100) !== cls) return false;
-    } else if (/^\d+$/.test(s)) {
-      if (r.status_code !== Number(s)) return false;
-    }
-  }
-  if (filters.req_status && r.req_status !== filters.req_status) return false;
-  return true;
-}
-
 function RequestLogs({
   refreshKey,
-  pageSize,
   liveEnabled,
 }: {
   refreshKey: number;
-  pageSize: number;
   liveEnabled: boolean;
 }) {
   const { t: tr } = useTranslation();
@@ -863,18 +890,55 @@ function RequestLogs({
   const cellStyles = useFilterStyles();
   const cell = useCellClasses();
   const notify = useNotify();
-  const [liveLogCap] = useLiveLogCap();
+  const [liveLogCap, setLiveLogCap] = useLiveLogCap();
+  const { config: site } = useSiteConfig();
+  const overlayMode = useOverlayMode();
+  const [pageSizePref, setPageSizePref] = usePageSize("logs.requests.pageSize");
+  const pageSize = Math.max(1, pageSizePref ?? site.logs_page_size ?? DEFAULT_PAGE);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [, setStatusFilter] = useQueryState("status_code", "");
-  const [offset, setOffset] = useState(0);
-  const url = useUrlFilters(EMPTY_REQUEST_FILTERS, {
-    status: "status_code",
-    timeMode: "time",
-  });
-  const filters: RequestFilters = useMemo(
-    () => ({ ...url.filters, timeMode: timeModeFromParams(searchParams) }),
-    [url.filters, searchParams],
+  const [conditions, setConditions] = useQueryState<FilterCondition[], FilterCondition[]>(
+    "f",
+    [],
+    queryFilters,
   );
+  const [sortParam, setSortParam] = useQueryState("sort", "", queryString);
+  const sort = parseLogSortParam(sortParam);
+  // Which columns are shown, in what order, at what width is this browser's
+  // choice; the order and the filters themselves live in the URL so a reload or
+  // a shared link shows the same rows.
+  const [layout, setLayout] = useStoredPreference<ColumnLayout>("logs.requests.columns", {}, parseColumnLayout);
+  const styles = useStyles();
+  const columns = useMemo(() => requestTableColumns(tr), [tr]);
+  const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const [offset, setOffset] = useState(0);
+  // Every change of the filter set or the order starts again from page one: the
+  // old offset would otherwise point into a different result set.
+  useEffect(() => {
+    setOffset(0);
+  }, [sortParam, conditions]);
+  const options = useAsync<RequestFilterOptions>(
+    () => api.get("/api/admin/logs/requests/filters"),
+    [refreshKey],
+  );
+  const filterFields = useMemo(
+    () => requestLogFilterFields(tr, conditions, options.data ?? undefined),
+    // `tr` is stable for a language; the candidates refresh with the page.
+    [tr, conditions, options.data],
+  );
+  // The legacy single-value parameters the live stream and the locate helper
+  // accept, derived from the committed filter set.
+  const legacy = useMemo(() => logFilterLegacyValues(conditions), [conditions]);
+  const liveQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    if (legacy.model) params.set("model", legacy.model);
+    if (legacy.user_sub) params.set("user_sub", legacy.user_sub);
+    if (legacy.token_id) params.set("token_id", legacy.token_id);
+    if (legacy.provider) params.set("provider", legacy.provider);
+    if (legacy.client_ip) params.set("client_ip", legacy.client_ip);
+    if (legacy.status_code) params.set("status_code", legacy.status_code);
+    if (legacy.req_status) params.set("req_status", legacy.req_status);
+    return params.toString();
+  }, [legacy]);
   const [goToId, setGoToId] = useState("");
   // The open detail dialog is in the URL too (`detail` and `mode`), so a
   // reload or a shared link brings it back up.
@@ -918,27 +982,17 @@ function RequestLogs({
     return () => controller.abort();
   }, [detailId, detailLog?.id, isStaffView, isRoleGroupAdminView, detailExportRetry]);
 
-  const options = useAsync<RequestFilterOptions>(
-    () => api.get("/api/admin/logs/requests/filters"),
-    [refreshKey],
+  // The committed filter set and the order are sent to the server, which
+  // filters and sorts the whole match before cutting the page, so a page is
+  // always a slice of one ordered result.
+  const queryParams = useMemo(
+    () => ({
+      filters: filterQuery(conditions).getAll("filters"),
+      sort: sort.column,
+      dir: sort.direction,
+    }),
+    [conditions, sort.column, sort.direction],
   );
-
-  // Free-text status filters every keystroke; debounce so we fetch once the
-  // value settles (500ms of no typing) instead of firing a request per character.
-  const debouncedStatus = useDebouncedValue(filters.status, 500);
-  const debouncedIp = useDebouncedValue(filters.client_ip, 500);
-
-  const queryParams = {
-    model: filters.model || undefined,
-    user_sub: filters.user_sub || undefined,
-    token_id: filters.token_id || undefined,
-    provider: filters.provider || undefined,
-    client_ip: debouncedIp || undefined,
-    status_code: debouncedStatus || undefined,
-    req_status: filters.req_status || undefined,
-    start: filters.start || undefined,
-    end: filters.end || undefined,
-  };
 
   const logs = useAsync<Page<RequestLog>>(
     () =>
@@ -947,20 +1001,7 @@ function RequestLogs({
         offset,
         ...queryParams,
       }),
-    [
-      offset,
-      refreshKey,
-      pageSize,
-      filters.model,
-      filters.user_sub,
-      filters.token_id,
-      filters.provider,
-      debouncedIp,
-      debouncedStatus,
-      filters.req_status,
-      filters.start,
-      filters.end,
-    ],
+    [offset, refreshKey, pageSize, queryParams],
   );
   const { highlightId, containerRef, markJump } = useIdJump(logs.data);
 
@@ -968,17 +1009,6 @@ function RequestLogs({
   // over SSE and prepended to the table while enabled.
   const [liveRows, setLiveRows] = useState<RequestLog[]>([]);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
-  const liveQuery = useMemo(() => {
-    const params = new URLSearchParams();
-    if (filters.model) params.set("model", filters.model);
-    if (filters.user_sub) params.set("user_sub", filters.user_sub);
-    if (filters.token_id) params.set("token_id", filters.token_id);
-    if (filters.provider) params.set("provider", filters.provider);
-    if (debouncedIp) params.set("client_ip", debouncedIp);
-    if (debouncedStatus) params.set("status_code", debouncedStatus);
-    if (filters.req_status) params.set("req_status", filters.req_status);
-    return params.toString();
-  }, [filters, debouncedIp, debouncedStatus]);
 
   // Max id currently shown — new stream rows start strictly after it.
   const maxShownId = useMemo(
@@ -991,7 +1021,7 @@ function RequestLogs({
 
   const handleLiveRow = useCallback(
     (row: RequestLog) => {
-      if (!matchesRequestFilter(row, filters, debouncedIp, debouncedStatus)) return;
+      if (!matchesFilterSet(row, conditions)) return;
       // Merge by id so a streamed row that also landed in a concurrent reload
       // doesn't duplicate; keep the newest on top, capped to avoid unbounded
       // growth on a long-lived stream.
@@ -1003,7 +1033,7 @@ function RequestLogs({
       // Jump to page one so the freshly-arrived rows are visible.
       if (offset !== 0) setOffset(0);
     },
-    [offset, liveLogCap, filters, debouncedIp, debouncedStatus],
+    [offset, liveLogCap, conditions],
   );
 
   useLogStream({
@@ -1034,12 +1064,10 @@ function RequestLogs({
   // sit under the live rows. When disconnected, fall back to the fetched page.
   const allRows = useMemo(() => {
     if (liveEnabled) {
-      return liveRows.filter((r) =>
-        matchesRequestFilter(r, filters, debouncedIp, debouncedStatus),
-      );
+      return liveRows.filter((r) => matchesFilterSet(r, conditions));
     }
     return logs.data?.items ?? [];
-  }, [liveEnabled, liveRows, logs.data, filters, debouncedIp, debouncedStatus]);
+  }, [liveEnabled, liveRows, logs.data, conditions]);
 
   // Re-render every second while the live stream is connected and any row is
   // still in progress, so the Duration column counts up live; it freezes once
@@ -1056,24 +1084,24 @@ function RequestLogs({
   void nowTick; // nowTick only exists to force re-renders; time is read live.
   const durationNow = Date.now();
 
-  function setFilter<K extends keyof RequestFilters>(
-    key: K,
-    value: RequestFilters[K],
-  ) {
-    if (key === "timeMode") return;
-    setOffset(0);
-    url.set(key, String(value ?? ""));
+  /** Applies one field filter from a table cell, replacing any condition the
+   *  user already had on that field. */
+  function filterBy(field: string, value: string, operator: FilterOperator = "eq") {
+    if (!value) return;
+    setConditions((current) => withCondition(current, { field, operator, values: [value] }));
   }
 
-  const hasFilters = url.any;
+  const hasFilters = conditions.length > 0;
 
   async function jumpToId() {
     const id = Number(goToId.trim());
     if (Number.isNaN(id) || id <= 0) return;
     try {
+      // The server numbers the rows under the current filter set and order, so
+      // the jump lands on the page the row is actually on.
       const r = await api.get<{ offset: number; found: boolean }>(
         "/api/admin/logs/requests/locate",
-        { id, ...queryParams },
+        { id, ...legacy, sort: sort.column, dir: sort.direction },
       );
       if (!r.found) {
         notify(tr("logs.jumpNotFound" as TK), `#${id}`, "warning");
@@ -1213,6 +1241,230 @@ function RequestLogs({
     return response.json();
   }
 
+  /**
+   * One cell of a request row, by column: `user_model` stacks the caller above
+   * the token they used, and every value that can be filtered on is a button
+   * that fills in the matching condition.
+   */
+  function renderRequestCell(r: RequestLog, columnId: string) {
+    switch (columnId) {
+      case "id":
+        return (
+          <span style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace, whiteSpace: "nowrap" }}>
+            {r.id}
+          </span>
+        );
+      case "time":
+        return (
+          <span className={cell.nowrap} style={{ color: tokens.colorNeutralForeground3 }}>
+            {formatDate(r.started_at ?? r.ts)}
+          </span>
+        );
+      case "user_model":
+        return r.user_sub || r.token_id != null ? (
+          <div>
+            {r.user_sub ? (
+              <button
+                type="button"
+                className={cellStyles.clickable}
+                title={
+                  r.user_nickname
+                    ? `${r.user_name ?? r.user_sub} · ${r.user_nickname} · ${tr("logs.clickToFilter" as TK)}`
+                    : `${r.user_name ?? r.user_sub} · ${tr("logs.clickToFilter" as TK)}`
+                }
+                onClick={() => filterBy("user", r.user_sub ?? "")}
+              >
+                <UserHandle handle={r.user_name ?? r.user_sub} nickname={r.user_nickname} />
+              </button>
+            ) : (
+              <span>—</span>
+            )}
+            {r.token_id != null ? (
+              <Text size={100} block style={{ color: tokens.colorNeutralForeground3 }}>
+                <button
+                  type="button"
+                  className={cellStyles.clickable}
+                  title={tr("logs.clickToFilter" as TK)}
+                  onClick={() => filterBy("token", String(r.token_id))}
+                >
+                  {r.token_name ?? `#${r.token_id}`}
+                </button>
+              </Text>
+            ) : (
+              // An operator-side row (OAuth, provider catalog fetch) runs on the
+              // gateway's own behalf, so it has no Void-Token.
+              <Text size={100} block style={{ color: tokens.colorNeutralForeground3 }}>
+                —
+              </Text>
+            )}
+          </div>
+        ) : (
+          "—"
+        );
+      case "model":
+        return r.model ? (
+          <button
+            type="button"
+            className={cellStyles.clickable}
+            title={`${r.model} · ${tr("logs.clickToFilter" as TK)}`}
+            onClick={() => filterBy("model", r.model ?? "")}
+          >
+            {r.model}
+          </button>
+        ) : (
+          "—"
+        );
+      case "client_ip":
+        return (
+          <span
+            style={{
+              color: tokens.colorNeutralForeground3,
+              fontFamily: tokens.fontFamilyMonospace,
+              fontSize: 12,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {r.client_ip ? (
+              <button
+                type="button"
+                className={cellStyles.clickable}
+                title={tr("logs.clickToFilter" as TK)}
+                onClick={() => filterBy("client_ip", r.client_ip ?? "", "contains")}
+              >
+                {r.client_ip.length > MAX_IP_CHARS ? (
+                  <Tooltip content={r.client_ip} relationship="label">
+                    <span>{truncateIp(r.client_ip)}</span>
+                  </Tooltip>
+                ) : (
+                  r.client_ip
+                )}
+              </button>
+            ) : (
+              "—"
+            )}
+          </span>
+        );
+      case "req_status":
+        return r.req_status ? (
+          <button
+            type="button"
+            className={cellStyles.clickable}
+            title={tr("logs.clickToFilter" as TK)}
+            onClick={() => filterBy("req_status", r.req_status ?? "")}
+          >
+            <Badge
+              color={
+                r.req_status === "completed" ? "success" :
+                r.req_status === "pending" ? "warning" :
+                r.req_status === "cancelled" ? "subtle" :
+                r.req_status === "terminated" ? "danger" :
+                r.req_status === "error" ? "danger" : "subtle"
+              }
+              appearance="filled"
+              style={{ cursor: "pointer" }}
+            >
+              {r.req_status === "pending" ? tr("logs.reqStatusPending" as TK) :
+               r.req_status === "completed" ? tr("logs.reqStatusCompleted" as TK) :
+               r.req_status === "cancelled" ? tr("logs.reqStatusCancelled" as TK) :
+               r.req_status === "terminated" ? tr("logs.reqStatusTerminated" as TK) :
+               r.req_status === "error" ? tr("logs.reqStatusError" as TK) :
+               r.req_status}
+            </Badge>
+          </button>
+        ) : (
+          "—"
+        );
+      case "status_code":
+        return (
+          <button
+            type="button"
+            className={cellStyles.clickable}
+            title={tr("logs.clickToFilter" as TK)}
+            onClick={() =>
+              filterBy("status_code", r.status_code != null ? String(r.status_code) : "")
+            }
+          >
+            <Badge color={r.success ? "success" : "danger"} appearance="filled" style={{ cursor: "pointer" }}>
+              {r.status_code ?? "ERR"}
+            </Badge>
+          </button>
+        );
+      case "ttft":
+        return (
+          <span style={{ color: tokens.colorNeutralForeground3 }}>
+            {r.first_token_ms != null ? `${Math.round(r.first_token_ms)}ms` : "—"}
+          </span>
+        );
+      case "duration":
+        return (
+          <span
+            style={{
+              color: tokens.colorNeutralForeground3,
+              fontFamily: tokens.fontFamilyMonospace,
+              fontSize: 12,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {formatDuration(requestDurationMs(r, durationNow, liveEnabled))}
+          </span>
+        );
+      case "tokens":
+        return formatGrouped(r.total_tokens, i18n.language || "en");
+      case "tokens_per_sec":
+        return (
+          <span
+            style={{
+              color: tokens.colorNeutralForeground3,
+              fontFamily: tokens.fontFamilyMonospace,
+              fontSize: 12,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {tokensPerSecondOf(r, durationNow, liveEnabled)}
+          </span>
+        );
+      case "attempts":
+        return r.attempts;
+      default:
+        return (
+          <div style={{ display: "flex", gap: 4 }}>
+            <Tooltip content={tr("logs.viewDetail" as TK)} relationship="label">
+              <Button
+                size="small"
+                appearance="subtle"
+                icon={<InfoRegular />}
+                disabled={detailLoading}
+                aria-label={tr("logs.viewDetail" as TK)}
+                onClick={() => openDetail(r, "info")}
+              />
+            </Tooltip>
+            {/* Debug detail: the per-attempt trail with redacted headers. Staff
+                (admin and above) can open it for any row that made an attempt;
+                bodies inside remain owner / co-owner only and are stripped
+                server-side for everyone else. */}
+            {isStaffView && r.attempts > 0 ? (
+              <Tooltip content={tr("logs.viewDebug" as TK)} relationship="label">
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<BugRegular />}
+                  disabled={detailLoading}
+                  aria-label={tr("logs.viewDebug" as TK)}
+                  onClick={() => openDetail(r, "debug")}
+                />
+              </Tooltip>
+            ) : null}
+          </div>
+        );
+    }
+  }
+
+  // The column chooser sits above the table, next to the count of what the
+  // current filter set matched.
+  const columnChooser = (
+    <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
+  );
+
   if (logs.loading) return <Loading />;
   if (logs.error) return <ErrorText error={logs.error} />;
   const data = logs.data;
@@ -1229,102 +1481,14 @@ function RequestLogs({
           alignItems: "flex-end",
         }}
       >
-        {/* Field filters + time window + clear, grouped on the left. */}
-        <SearchSelect
-          ariaLabel={tr("logs.model" as TK)}
-          placeholder={tr("logs.filterModel" as TK)}
-          value={filters.model}
-          options={(options.data?.models ?? []).map((m) => ({ value: m, label: m }))}
-          onChange={(v) => setFilter("model", v)}
-        />
-        <SearchSelect
-          ariaLabel={tr("logs.user" as TK)}
-          placeholder={tr("logs.filterUser" as TK)}
-          value={filters.user_sub}
-          options={(options.data?.users ?? []).map((u) => ({
-            value: u.sub,
-            label: u.name,
-          }))}
-          onChange={(v) => setFilter("user_sub", v)}
-        />
-        <SearchSelect
-          ariaLabel={tr("logs.token" as TK)}
-          placeholder={tr("logs.filterToken" as TK)}
-          value={filters.token_id}
-          options={(options.data?.tokens ?? []).map((tk) => ({
-            value: String(tk.id),
-            label: tk.name,
-            sublabel: tk.user_name,
-          }))}
-          onChange={(v) => setFilter("token_id", v)}
-        />
-        <Dropdown
-          aria-label={tr("logs.provider" as TK)}
-          placeholder={tr("logs.filterProvider" as TK)}
-          style={{ minWidth: 150 }}
-          clearable
-          selectedOptions={filters.provider ? [filters.provider] : []}
-          value={filters.provider}
-          onOptionSelect={(_, d) => setFilter("provider", d.optionValue ?? "")}
-        >
-          {(options.data?.providers ?? []).map((p) => (
-            <Option key={p} value={p} text={p}>
-              {p}
-            </Option>
-          ))}
-        </Dropdown>
-        <Input
-          aria-label={tr("logs.ip" as TK)}
-          placeholder={tr("logs.filterIp" as TK)}
-          value={filters.client_ip}
-          style={{ minWidth: 130, maxWidth: 160 }}
-          onChange={(_, d) => setFilter("client_ip", d.value)}
-        />
-        <Input
-          aria-label={tr("logs.status" as TK)}
-          placeholder={tr("logs.filterStatus" as TK)}
-          value={filters.status}
-          style={{ minWidth: 96, maxWidth: 120 }}
-          onChange={(_, d) => setFilter("status", d.value)}
-          onBlur={() => {
-            setOffset(0);
-            setStatusFilter(normalizeStatus);
-          }}
-        />
-        <Dropdown
-          aria-label={tr("logs.filterReqStatus" as TK)}
-          placeholder={tr("logs.filterReqStatus" as TK)}
-          style={{ minWidth: 130 }}
-          clearable
-          selectedOptions={filters.req_status ? [filters.req_status] : []}
-          value={filters.req_status ? tr(REQ_STATUS_LABEL[filters.req_status]) : ""}
-          onOptionSelect={(_, d) => setFilter("req_status", d.optionValue ?? "")}
-        >
-          {REQ_STATUS_VALUES.map((s) => (
-            <Option key={s} value={s} text={tr(REQ_STATUS_LABEL[s])}>
-              {tr(REQ_STATUS_LABEL[s])}
-            </Option>
-          ))}
-        </Dropdown>
-        <TimeRangeFilter
-          mode={filters.timeMode}
-          start={filters.start}
-          end={filters.end}
-          onChange={(next) => {
-            setOffset(0);
-            // A preset is remembered by name, so the dropdown can show it
-            // after a reload instead of falling back to "custom".
-            url.setMany(next);
-          }}
-        />
+        <div style={{ flex: "1 1 480px", minWidth: 280 }}>
+          <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
+        </div>
         {hasFilters ? (
           <Button
             appearance="subtle"
             icon={<DismissRegular />}
-            onClick={() => {
-              setOffset(0);
-              url.clear();
-            }}
+            onClick={() => setConditions([])}
           >
             {tr("logs.clearFilters" as TK)}
           </Button>
@@ -1332,12 +1496,13 @@ function RequestLogs({
         {/* Flexible gap pushes the jump-to-id tool cluster to the far right. */}
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "nowrap" }}>
+          {columnChooser}
           <Input
             aria-label={tr("logs.requestId" as TK)}
             placeholder={tr("logs.requestId" as TK)}
             value={goToId}
             type="number"
-            style={{ minWidth: 120 }}
+            style={ID_INPUT_STYLE}
             onChange={(_, d) => setGoToId(d.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void jumpToId();
@@ -1401,22 +1566,54 @@ function RequestLogs({
         </div>
       ) : null}
       <div ref={containerRef}>
-      <DataTable ariaLabel={tr("logs.requests" as TK)} minWidth={960} stickyHeader pinFirstColumn>
+      {!allRows.length ? (
+        <EmptyState icon={<DocumentRegular />} title={tr((hasFilters ? "common.emptyResults" : "logs.emptyRequests") as TK)} description={tr((hasFilters ? "common.emptyResultsDesc" : "logs.emptyRequestsDesc") as TK)} />
+      ) : <DataTable ariaLabel={tr("logs.requests" as TK)} style={columnTableStyle(shownColumns)} stickyHeader pinFirstColumn>
+        <colgroup>{shownColumns.map((column) => <col key={column.id} style={{ width: column.width }} />)}</colgroup>
         <TableHeader>
           <TableRow>
-            <TableHeaderCell>{tr("logs.id" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.time" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.user" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.model" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.colClientIp" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.colReqStatus" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.status" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.colTtft" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.colDuration" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.tokens" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.tokensPerSec" as TK)}</TableHeaderCell>
-            <TableHeaderCell>{tr("logs.tries" as TK)}</TableHeaderCell>
-            <TableHeaderCell style={{ width: 96 }} />
+            {shownColumns.map((column) => {
+              const target = REQUEST_SORT_FIELDS[column.id];
+              return (
+                <TableHeaderCell
+                  key={column.id}
+                  style={{ width: column.width, position: "relative" }}
+                  aria-sort={
+                    target && sort.column === target
+                      ? sort.direction === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : undefined
+                  }
+                >
+                  {target ? (
+                    <button
+                      type="button"
+                      className={styles.sortHeader}
+                      onClick={() => {
+                        const next = nextSort(sortOf(sort), target);
+                        setSortParam(
+                          next ? `${REQUEST_SORT_FIELDS[next.id] ?? next.id}:${next.direction}` : "",
+                        );
+                      }}
+                    >
+                      {column.label}
+                    </button>
+                  ) : (
+                    column.label
+                  )}
+                  <ColumnResizeHandle
+                    label={column.label}
+                    width={column.width}
+                    onChange={(width) =>
+                      setLayout(
+                        columnWidthLayout(layout, column.id, width ?? undefined),
+                      )
+                    }
+                  />
+                </TableHeaderCell>
+              );
+            })}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -1426,227 +1623,23 @@ function RequestLogs({
               data-log-row={r.id}
               className={r.id === highlightId ? hl.row : undefined}
             >
-              <TableCell
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  fontFamily: tokens.fontFamilyMonospace,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {r.id}
-              </TableCell>
-              <TableCell className={cell.nowrap} style={{ color: tokens.colorNeutralForeground3 }}>
-                {formatDate(r.started_at ?? r.ts)}
-              </TableCell>
-              <TableCell>
-                {r.user_sub || r.token_id != null ? (
-                  <div>
-                    {r.user_sub ? (
-                      <button
-                        type="button"
-                        className={cellStyles.clickable}
-                        title={
-                          r.user_nickname
-                            ? `${r.user_name ?? r.user_sub} · ${r.user_nickname} · ${tr("logs.clickToFilter" as TK)}`
-                            : `${r.user_name ?? r.user_sub} · ${tr("logs.clickToFilter" as TK)}`
-                        }
-                        onClick={() => setFilter("user_sub", r.user_sub ?? "")}
-                      >
-                        <UserHandle
-                          handle={r.user_name ?? r.user_sub}
-                          nickname={r.user_nickname}
-                        />
-                      </button>
-                    ) : (
-                      <span>—</span>
-                    )}
-                    {r.token_id != null ? (
-                      <Text size={100} block style={{ color: tokens.colorNeutralForeground3 }}>
-                        <button
-                          type="button"
-                          className={cellStyles.clickable}
-                          title={tr("logs.clickToFilter" as TK)}
-                          onClick={() => setFilter("token_id", String(r.token_id))}
-                        >
-                          {r.token_name ?? `#${r.token_id}`}
-                        </button>
-                      </Text>
-                    ) : (
-                      // An operator-side row (OAuth, provider catalog fetch) runs
-                      // on the gateway's own behalf, so it has no Void-Token.
-                      <Text size={100} block style={{ color: tokens.colorNeutralForeground3 }}>
-                        —
-                      </Text>
-                    )}
-                  </div>
-                ) : (
-                  "—"
-                )}
-              </TableCell>
-              <TableCell>
-                {r.model ? (
-                  <button
-                    type="button"
-                    className={cellStyles.clickable}
-                    title={`${r.model} · ${tr("logs.clickToFilter" as TK)}`}
-                    onClick={() => setFilter("model", r.model ?? "")}
-                  >
-                    {r.model}
-                  </button>
-                ) : (
-                  "—"
-                )}
-              </TableCell>
-              <TableCell
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  fontFamily: tokens.fontFamilyMonospace,
-                  fontSize: 12,
-                  // Reserve room for an IPv4 address plus a little slack; longer
-                  // values (IPv6) are ellipsized by the cell.
-                  maxWidth: 130,
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {r.client_ip ? (
-                  <button
-                    type="button"
-                    className={cellStyles.clickable}
-                    title={tr("logs.clickToFilter" as TK)}
-                    onClick={() => setFilter("client_ip", r.client_ip ?? "")}
-                  >
-                    {r.client_ip.length > MAX_IP_CHARS ? (
-                      <Tooltip content={r.client_ip} relationship="label">
-                        <span>{truncateIp(r.client_ip)}</span>
-                      </Tooltip>
-                    ) : (
-                      r.client_ip
-                    )}
-                  </button>
-                ) : (
-                  "—"
-                )}
-              </TableCell>
-              <TableCell>
-                {r.req_status ? (
-                  <button
-                    type="button"
-                    className={cellStyles.clickable}
-                    title={tr("logs.clickToFilter" as TK)}
-                    onClick={() => setFilter("req_status", r.req_status ?? "")}
-                  >
-                    <Badge
-                      color={
-                        r.req_status === "completed" ? "success" :
-                        r.req_status === "pending" ? "warning" :
-                        r.req_status === "cancelled" ? "subtle" :
-                        r.req_status === "terminated" ? "danger" :
-                        r.req_status === "error" ? "danger" : "subtle"
-                      }
-                      appearance="filled"
-                      style={{ cursor: "pointer" }}
-                    >
-                      {r.req_status === "pending" ? tr("logs.reqStatusPending" as TK) :
-                       r.req_status === "completed" ? tr("logs.reqStatusCompleted" as TK) :
-                       r.req_status === "cancelled" ? tr("logs.reqStatusCancelled" as TK) :
-                       r.req_status === "terminated" ? tr("logs.reqStatusTerminated" as TK) :
-                       r.req_status === "error" ? tr("logs.reqStatusError" as TK) :
-                       r.req_status}
-                    </Badge>
-                  </button>
-                ) : (
-                  "—"
-                )}
-              </TableCell>
-              <TableCell>
-                <button
-                  type="button"
-                  className={cellStyles.clickable}
-                  title={tr("logs.clickToFilter" as TK)}
-                  onClick={() =>
-                    setFilter(
-                      "status",
-                      r.status_code != null ? String(r.status_code) : "",
-                    )
-                  }
-                >
-                  <Badge
-                    color={r.success ? "success" : "danger"}
-                    appearance="filled"
-                    style={{ cursor: "pointer" }}
-                  >
-                    {r.status_code ?? "ERR"}
-                  </Badge>
-                </button>
-              </TableCell>
-              <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                {r.first_token_ms != null ? `${Math.round(r.first_token_ms)}ms` : "—"}
-              </TableCell>
-              <TableCell
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  fontFamily: tokens.fontFamilyMonospace,
-                  fontSize: 12,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {formatDuration(requestDurationMs(r, durationNow, liveEnabled))}
-              </TableCell>
-              <TableCell>{formatGrouped(r.total_tokens, i18n.language || "en")}</TableCell>
-              <TableCell
-                style={{
-                  color: tokens.colorNeutralForeground3,
-                  fontFamily: tokens.fontFamilyMonospace,
-                  fontSize: 12,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {tokensPerSecondOf(r, durationNow, liveEnabled)}
-              </TableCell>
-              <TableCell>{r.attempts}</TableCell>
-              <TableCell>
-                <div style={{ display: "flex", gap: 4 }}>
-                  <Tooltip content={tr("logs.viewDetail" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<InfoRegular />}
-                      disabled={detailLoading}
-                      aria-label={tr("logs.viewDetail" as TK)}
-                      onClick={() => openDetail(r, "info")}
-                    />
-                  </Tooltip>
-                  {/* Debug detail: the per-attempt trail with redacted headers.
-                      Staff (admin and above) can open it for any row that made
-                      an attempt; bodies inside remain owner / co-owner only and
-                      are stripped server-side for everyone else. */}
-                  {isStaffView && r.attempts > 0 ? (
-                    <Tooltip content={tr("logs.viewDebug" as TK)} relationship="label">
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        icon={<BugRegular />}
-                        disabled={detailLoading}
-                        aria-label={tr("logs.viewDebug" as TK)}
-                        onClick={() => openDetail(r, "debug")}
-                      />
-                    </Tooltip>
-                  ) : null}
-                </div>
-              </TableCell>
+              {shownColumns.map((column) => (
+                <TableCell key={column.id}>{renderRequestCell(r, column.id)}</TableCell>
+              ))}
             </TableRow>
           ))}
         </TableBody>
-      </DataTable>
+      </DataTable>}
       </div>
-      {!liveEnabled && (
+      {liveEnabled ? (
+        <LiveCapControl cap={liveLogCap} onChange={setLiveLogCap} />
+      ) : (
         <Pager
           total={data.total}
           offset={offset}
           limit={pageSize}
           onChange={setOffset}
+          onLimitChange={setPageSizePref}
         />
       )}
 
@@ -1657,7 +1650,7 @@ function RequestLogs({
           if (!d.open) closeDetail();
         }}
       >
-        <DialogSurface style={{ maxWidth: 820, width: "100%" }}>
+        <DialogSurface style={overlaySurface(overlayMode, 820)}>
           <DialogBody>
             <DialogTitle>
               <CopyIdTrigger id={`#${detailLog?.id ?? ""}`} label={tr("common.copy" as TK)}>
@@ -1667,7 +1660,7 @@ function RequestLogs({
                 <Badge color="warning" appearance="tint" style={{ marginLeft: 8 }}>debug</Badge>
               ) : null}
             </DialogTitle>
-            <DialogContent>
+            <DialogContent style={overlayMode === "drawer" ? { overflowY: "auto", flex: "1 1 auto", minHeight: 0 } : undefined}>
               {detailLog && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12, fontFamily: tokens.fontFamilyBase }}>
                   {/* Summary grid */}
@@ -2070,40 +2063,66 @@ function AttemptTrail({
   );
 }
 
-interface AuditFilters {
-  scope: string;
-  action: string;
-  target_type: string;
-  actor_sub: string;
-  credential: string;
-  ip: string;
-  user_agent: string;
-  // Time window. `timeMode` is UI-only (drives the preset dropdown); `start`/
-  // `end` are absolute ISO instants sent to the backend.
-  timeMode: TimeMode;
-  start: string;
-  end: string;
+// --- the audit table's filter set ------------------------------------------ //
+
+/** One field of the audit table that can be filtered and ordered. */
+interface AuditLogField extends FilterField {
+  id: "id" | "time" | "actor" | "scope" | "action" | "target_type" | "target_id"
+    | "ip" | "user_agent" | "credential";
+  label: string;
 }
 
-const EMPTY_FILTERS: AuditFilters = {
-  scope: "",
-  action: "",
-  target_type: "",
-  actor_sub: "",
-  credential: "",
-  ip: "",
-  user_agent: "",
-  timeMode: "",
-  start: "",
-  end: "",
-};
+/** The audit table's columns with the filter each one gets. */
+const AUDIT_COLUMNS: {
+  id: AuditLogField["id"];
+  heading: string;
+  field?: Omit<AuditLogField, "id" | "label" | "options">;
+  sortable?: boolean;
+}[] = [
+  { id: "id", heading: "logs.id", sortable: true },
+  { id: "time", heading: "logs.time", sortable: true, field: { type: "time", defaultOperator: "between" } },
+  { id: "actor", heading: "logs.actor", sortable: true, field: { type: "choice" } },
+  { id: "scope", heading: "logs.scope", sortable: true, field: { type: "choice" } },
+  { id: "action", heading: "logs.action", sortable: true, field: { type: "choice" } },
+  { id: "target_type", heading: "logs.target", sortable: true, field: { type: "choice" } },
+  { id: "ip", heading: "logs.ip", sortable: true, field: { type: "text", defaultOperator: "contains" } },
+  { id: "user_agent", heading: "logs.userAgent", sortable: true, field: { type: "text", defaultOperator: "contains" } },
+  { id: "credential", heading: "logs.credential", sortable: true, field: { type: "text" } },
+];
+
+function auditLogFilterFields(
+  t: (key: string) => string,
+  conditions: FilterCondition[],
+  options?: AuditFilterOptions,
+): AuditLogField[] {
+  const choices = (current: string[], candidates: SearchChoice[]) => {
+    const known = new Set(candidates.map((c) => c.value));
+    return [...candidates, ...current.filter((v) => !known.has(v)).map((v) => ({ value: v, label: v }))];
+  };
+  const candidates: Partial<Record<AuditLogField["id"], SearchChoice[]>> = {
+    actor: (options?.actors ?? []).map((a) => ({ value: a.sub, label: a.name })),
+    scope: (options?.scopes ?? []).map((s) => ({ value: s, label: s })),
+    action: (options?.actions ?? []).map((a) => ({ value: a, label: a })),
+    target_type: (options?.target_types ?? []).map((tt) => ({ value: tt, label: tt })),
+    credential: (options?.credentials ?? []).map((c) => ({ value: c, label: c })),
+  };
+  return AUDIT_COLUMNS.map((column) => {
+    if (!column.field) return undefined;
+    const current = conditions.find((c) => c.field === column.id)?.values ?? [];
+    const list = candidates[column.id];
+    return {
+      ...column.field,
+      id: column.id,
+      label: t(column.heading),
+      ...(list ? { options: choices(current, list) } : {}),
+    };
+  }).filter((field): field is AuditLogField => field !== undefined);
+}
 
 function AuditLogs({
   refreshKey,
-  pageSize,
 }: {
   refreshKey: number;
-  pageSize: number;
 }) {
   const { t: ta } = useTranslation();
   type TK = keyof Translations;
@@ -2112,13 +2131,37 @@ function AuditLogs({
   const notify = useNotify();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
-  const [searchParams] = useSearchParams();
+  const overlayMode = useOverlayMode();
+  const [layout, setLayout] = useStoredPreference<ColumnLayout>("logs.audit.columns", {}, parseColumnLayout);
+  const columns = useMemo<LayoutColumn[]>(() => [
+    { id: "id", label: ta("logs.id" as TK), width: 96, required: true },
+    { id: "time", label: ta("logs.time" as TK), width: 178 },
+    { id: "actor", label: ta("logs.actor" as TK), width: 160 },
+    { id: "scope", label: ta("logs.scope" as TK), width: 108 },
+    { id: "action", label: ta("logs.action" as TK), width: 176 },
+    { id: "target", label: ta("logs.target" as TK), width: 140 },
+    { id: "detail", label: ta("logs.detail" as TK), width: 280 },
+    { id: "ip", label: ta("logs.ip" as TK), width: 144 },
+    { id: "userAgent", label: ta("logs.userAgent" as TK), width: 175 },
+    ...(isOwner ? [{ id: "sensitive", label: ta("logs.sensitive" as TK), width: 110, required: true }] : []),
+  ], [ta, isOwner]);
+  const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const [pageSizePref, setPageSizePref] = usePageSize("logs.audit.pageSize");
+  const { config: site } = useSiteConfig();
+  const pageSize = Math.max(1, pageSizePref ?? site.logs_page_size ?? DEFAULT_PAGE);
   const [offset, setOffset] = useState(0);
-  const url = useUrlFilters(EMPTY_FILTERS, { timeMode: "time" });
-  const filters: AuditFilters = useMemo(
-    () => ({ ...url.filters, timeMode: timeModeFromParams(searchParams) }),
-    [url.filters, searchParams],
+  const [conditions, setConditions] = useQueryState<FilterCondition[], FilterCondition[]>(
+    "f",
+    [],
+    queryFilters,
   );
+  const [sortParam] = useQueryState("sort", "", queryString);
+  const sort = parseLogSortParam(sortParam);
+  // A different filter set or order is a different result: start again at its
+  // first page.
+  useEffect(() => {
+    setOffset(0);
+  }, [sortParam, conditions]);
   const [goToId, setGoToId] = useState("");
   const [revealed, setRevealed] = useState<{
     action: string;
@@ -2128,25 +2171,23 @@ function AuditLogs({
 
   const options = useAsync<AuditFilterOptions>(
     () => api.get("/api/admin/logs/audit/filters"),
-    [],
+    [refreshKey],
+  );
+  const filterFields = useMemo(
+    () => auditLogFilterFields(ta, conditions, options.data ?? undefined),
+    [ta, conditions, options.data],
   );
 
-  // Free-text IP / user-agent filter every keystroke; debounce so we fetch once
-  // each value settles (500ms of no typing) instead of firing a request per character.
-  const debouncedIp = useDebouncedValue(filters.ip, 500);
-  const debouncedUa = useDebouncedValue(filters.user_agent, 500);
-
-  const queryParams = {
-    scope: filters.scope || undefined,
-    action: filters.action || undefined,
-    target_type: filters.target_type || undefined,
-    actor_sub: filters.actor_sub || undefined,
-    credential: filters.credential || undefined,
-    ip: debouncedIp || undefined,
-    user_agent: debouncedUa || undefined,
-    start: filters.start || undefined,
-    end: filters.end || undefined,
-  };
+  // The committed filter set and the order go to the server, which filters and
+  // sorts the whole match before cutting the page.
+  const queryParams = useMemo(
+    () => ({
+      filters: filterQuery(conditions).getAll("filters"),
+      sort: sort.column,
+      dir: sort.direction,
+    }),
+    [conditions, sort.column, sort.direction],
+  );
 
   const logs = useAsync<Page<AuditLog>>(
     () =>
@@ -2155,20 +2196,7 @@ function AuditLogs({
         offset,
         ...queryParams,
       }),
-    [
-      offset,
-      filters.scope,
-      filters.action,
-      filters.target_type,
-      filters.actor_sub,
-      filters.credential,
-      debouncedIp,
-      debouncedUa,
-      filters.start,
-      filters.end,
-      refreshKey,
-      pageSize,
-    ],
+    [offset, refreshKey, pageSize, queryParams],
   );
   const { highlightId, containerRef, markJump } = useIdJump(logs.data);
 
@@ -2176,9 +2204,11 @@ function AuditLogs({
     const id = Number(goToId.trim());
     if (Number.isNaN(id) || id <= 0) return;
     try {
+      // The audit helper numbers the rows in the view the filter set and order
+      // describe, so the jump lands on the page the row is actually on.
       const r = await api.get<{ offset: number; found: boolean }>(
         "/api/admin/logs/audit/locate",
-        { id, ...queryParams },
+        { id, filters: queryParams.filters },
       );
       if (!r.found) {
         notify(ta("logs.jumpNotFound" as TK), `#${id}`, "warning");
@@ -2195,17 +2225,14 @@ function AuditLogs({
     }
   }
 
-  function setFilter<K extends keyof AuditFilters>(
-    key: K,
-    value: AuditFilters[K],
-  ) {
-    if (key === "timeMode") return;
-    setOffset(0);
-    url.set(key, String(value ?? ""));
+  /** Applies one field filter from a table cell, replacing any condition
+   *  already on that field. */
+  function filterBy(field: string, value: string, operator: FilterOperator = "eq") {
+    if (!value) return;
+    setConditions((current) => withCondition(current, { field, operator, values: [value] }));
   }
 
-  const hasFilters = url.any;
-  const opts = options.data;
+  const hasFilters = conditions.length > 0;
   const scopeLabel = (s: string) =>
     s === "admin"
       ? ta("common.admin" as TK)
@@ -2265,102 +2292,10 @@ function AuditLogs({
           alignItems: "flex-end",
         }}
       >
-        <Dropdown
-          aria-label={ta("logs.scope" as TK)}
-          placeholder={ta("logs.filterScope" as TK)}
-          style={{ minWidth: 120 }}
-          selectedOptions={filters.scope ? [filters.scope] : []}
-          value={filters.scope ? scopeLabel(filters.scope) : ""}
-          onOptionSelect={(_, d) => setFilter("scope", d.optionValue ?? "")}
-        >
-          {(opts?.scopes ?? []).map((s) => (
-            <Option key={s} value={s} text={scopeLabel(s)}>
-              {scopeLabel(s)}
-            </Option>
-          ))}
-        </Dropdown>
-        <Dropdown
-          aria-label={ta("logs.action" as TK)}
-          placeholder={ta("logs.filterAction" as TK)}
-          style={{ minWidth: 170 }}
-          selectedOptions={filters.action ? [filters.action] : []}
-          value={filters.action}
-          onOptionSelect={(_, d) => setFilter("action", d.optionValue ?? "")}
-        >
-          {(opts?.actions ?? []).map((a) => (
-            <Option key={a} value={a} text={a}>
-              {a}
-            </Option>
-          ))}
-        </Dropdown>
-        <Dropdown
-          aria-label={ta("logs.target" as TK)}
-          placeholder={ta("logs.filterTarget" as TK)}
-          style={{ minWidth: 130 }}
-          selectedOptions={filters.target_type ? [filters.target_type] : []}
-          value={filters.target_type}
-          onOptionSelect={(_, d) =>
-            setFilter("target_type", d.optionValue ?? "")
-          }
-        >
-          {(opts?.target_types ?? []).map((tt) => (
-            <Option key={tt} value={tt} text={tt}>
-              {tt}
-            </Option>
-          ))}
-        </Dropdown>
-        <SearchSelect
-          ariaLabel={ta("logs.actor" as TK)}
-          placeholder={ta("logs.filterActor" as TK)}
-          value={filters.actor_sub}
-          options={(opts?.actors ?? []).map((a) => ({
-            value: a.sub,
-            label: a.name,
-          }))}
-          onChange={(v) => setFilter("actor_sub", v)}
-        />
-        <Input
-          aria-label={ta("logs.ip" as TK)}
-          placeholder={ta("logs.filterIp" as TK)}
-          value={filters.ip}
-          style={{ minWidth: 130 }}
-          onChange={(_, d) => setFilter("ip", d.value)}
-        />
-        <Input
-          aria-label={ta("logs.userAgent" as TK)}
-          placeholder={ta("logs.filterUa" as TK)}
-          value={filters.user_agent}
-          style={{ minWidth: 150 }}
-          onChange={(_, d) => setFilter("user_agent", d.value)}
-        />
-        <Input
-          aria-label={ta("logs.credential" as TK)}
-          placeholder={ta("logs.filterCredential" as TK)}
-          value={filters.credential}
-          style={{ minWidth: 150 }}
-          onChange={(_, d) => setFilter("credential", d.value)}
-        />
-        <TimeRangeFilter
-          mode={filters.timeMode}
-          start={filters.start}
-          end={filters.end}
-          onChange={(next) => {
-            setOffset(0);
-            url.setMany(next);
-          }}
-        />
-        {hasFilters ? (
-          <Button
-            appearance="subtle"
-            icon={<DismissRegular />}
-            onClick={() => {
-              setOffset(0);
-              url.clear();
-            }}
-          >
-            {ta("logs.clearFilters" as TK)}
-          </Button>
-        ) : null}
+        <div style={{ flex: "1 1 480px", minWidth: 280 }}>
+          <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
+        </div>
+        <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
         {/* Flexible gap pushes the jump-to-id tool cluster to the far right. */}
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "nowrap" }}>
@@ -2369,7 +2304,7 @@ function AuditLogs({
             placeholder={ta("logs.goToId" as TK)}
             value={goToId}
             type="number"
-            style={{ minWidth: 120 }}
+            style={ID_INPUT_STYLE}
             onChange={(_, d) => setGoToId(d.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void jumpToId();
@@ -2395,53 +2330,48 @@ function AuditLogs({
       ) : !data ? null : (
         <>
           <div ref={containerRef}>
-          <DataTable ariaLabel={ta("logs.audit" as TK)} minWidth={1240}>
+          {!data.items.length ? (
+            <EmptyState icon={<HistoryRegular />} title={ta((hasFilters ? "common.emptyResults" : "logs.emptyAudit") as TK)} description={ta((hasFilters ? "common.emptyResultsDesc" : "logs.emptyAuditDesc") as TK)} />
+          ) : <DataTable ariaLabel={ta("logs.audit" as TK)} style={columnTableStyle(shownColumns)}>
+            <colgroup>{shownColumns.map((column) => <col key={column.id} style={{ width: column.width }} />)}</colgroup>
             <TableHeader>
               <TableRow>
-                <TableHeaderCell>{ta("logs.id" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.time" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.actor" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.scope" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.action" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.target" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.detail" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.ip" as TK)}</TableHeaderCell>
-                <TableHeaderCell>{ta("logs.userAgent" as TK)}</TableHeaderCell>
-                {isOwner ? <TableHeaderCell>{ta("logs.sensitive" as TK)}</TableHeaderCell> : null}
+                {shownColumns.map((column) => (
+                  <TableHeaderCell key={column.id} title={column.label} style={{ width: column.width, position: "relative" }}>
+                    {column.label}
+                    <ColumnResizeHandle label={column.label} width={column.width}
+                      onChange={(width) => setLayout(columnWidthLayout(layout, column.id, width))} />
+                  </TableHeaderCell>
+                ))}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data.items.map((a) => (
-                <TableRow
-                  key={a.id}
-                  data-log-row={a.id}
-                  className={a.id === highlightId ? hl.row : undefined}
-                >
-                  <TableCell
+              {data.items.map((a) => {
+                const cells: Record<string, ReactElement> = {
+                  id: <TableCell key="id"
                     style={{
                       color: tokens.colorNeutralForeground3,
                       fontFamily: tokens.fontFamilyMonospace,
                       whiteSpace: "nowrap",
-                      width: 1,
                     }}
                   >
                     {a.id}
-                  </TableCell>
-                  <TableCell
+                  </TableCell>,
+                  time: <TableCell key="time"
                     style={{
                       color: tokens.colorNeutralForeground3,
                       whiteSpace: "nowrap",
                     }}
                   >
                     {formatDate(a.ts)}
-                  </TableCell>
-                  <TableCell>
+                  </TableCell>,
+                  actor: <TableCell key="actor">
                     {a.actor_sub ? (
                       <button
                         type="button"
                         className={cellStyles.clickable}
                         title={ta("logs.clickToFilter" as TK)}
-                        onClick={() => setFilter("actor_sub", a.actor_sub ?? "")}
+                        onClick={() => filterBy("actor", a.actor_sub ?? "")}
                       >
                         {a.actor_name ?? a.actor_sub}
                       </button>
@@ -2456,20 +2386,20 @@ function AuditLogs({
                         <button
                           type="button"
                           className={cellStyles.clickable}
-                          onClick={() => setFilter("credential", a.credential ?? "")}
+                          onClick={() => filterBy("credential", a.credential ?? "", "contains")}
                           style={{ display: "block", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 }}
                         >
                           {a.credential_key ? `${a.credential_key.name}#${a.credential_key.id}` : a.credential}
                         </button>
                       </Tooltip>
                     ) : null}
-                  </TableCell>
-                  <TableCell>
+                  </TableCell>,
+                  scope: <TableCell key="scope">
                     <button
                       type="button"
                       className={cellStyles.clickable}
                       title={ta("logs.clickToFilter" as TK)}
-                      onClick={() => setFilter("scope", a.scope)}
+                      onClick={() => filterBy("scope", a.scope)}
                     >
                       <Tooltip content={scopeLabel(a.scope)} relationship="label">
                         {(() => {
@@ -2487,65 +2417,64 @@ function AuditLogs({
                         })()}
                       </Tooltip>
                     </button>
-                  </TableCell>
-                  <TableCell>
+                  </TableCell>,
+                  action: <TableCell key="action">
                     <button
                       type="button"
                       className={cellStyles.clickable}
                       title={ta("logs.clickToFilter" as TK)}
-                      onClick={() => setFilter("action", a.action)}
+                      onClick={() => filterBy("action", a.action)}
                     >
                       {a.action}
                     </button>
-                  </TableCell>
-                  <TableCell>
+                  </TableCell>,
+                  target: <TableCell key="target">
                     {a.target_type ? (
                       <button
                         type="button"
                         className={cellStyles.clickable}
                         title={ta("logs.clickToFilter" as TK)}
-                        onClick={() => setFilter("target_type", a.target_type ?? "")}
+                        onClick={() => filterBy("target_type", a.target_type ?? "")}
                       >
                         {`${a.target_type}#${a.target_id ?? ""}`}
                       </button>
                     ) : (
                       "—"
                     )}
-                  </TableCell>
-                  <TableCell style={{ maxWidth: 280 }}>
+                  </TableCell>,
+                  detail: <TableCell key="detail" style={{ maxWidth: 280 }}>
                     <DetailCell detail={a.detail} />
-                  </TableCell>
-                  <TableCell>
+                  </TableCell>,
+                  ip: <TableCell key="ip">
                     {a.ip ? (
                       <button
                         type="button"
                         className={cellStyles.clickable}
                         title={ta("logs.clickToFilter" as TK)}
-                        onClick={() => setFilter("ip", a.ip ?? "")}
+                        onClick={() => filterBy("ip", a.ip ?? "", "contains")}
                       >
                         {a.ip}
                       </button>
                     ) : (
                       "—"
                     )}
-                  </TableCell>
-                  <TableCell>
+                  </TableCell>,
+                  userAgent: <TableCell key="userAgent">
                     {a.user_agent ? (
                       <Tooltip content={a.user_agent} relationship="label" positioning="above">
                         <button
                           type="button"
                           className={cellStyles.clickable}
                           title={ta("logs.clickToFilter" as TK)}
-                          onClick={() => setFilter("user_agent", a.user_agent ?? "")}
+                          onClick={() => filterBy("user_agent", a.user_agent ?? "", "contains")}
                           style={{ color: tokens.colorNeutralForeground3 }}
                         >
                           {a.user_agent.length > 20 ? `${a.user_agent.slice(0, 20)}…` : a.user_agent}
                         </button>
                       </Tooltip>
                     ) : "—"}
-                  </TableCell>
-                  {isOwner ? (
-                    <TableCell>
+                  </TableCell>,
+                  sensitive: <TableCell key="sensitive">
                       {a.has_sensitive ? (
                         <Tooltip
                           content={ta("common.reveal" as TK)}
@@ -2563,18 +2492,23 @@ function AuditLogs({
                       ) : (
                         "—"
                       )}
-                    </TableCell>
-                  ) : null}
-                </TableRow>
-              ))}
+                    </TableCell>,
+                };
+                return (
+                  <TableRow key={a.id} data-log-row={a.id} className={a.id === highlightId ? hl.row : undefined}>
+                    {shownColumns.map((column) => cells[column.id])}
+                  </TableRow>
+                );
+              })}
             </TableBody>
-          </DataTable>
+          </DataTable>}
           </div>
           <Pager
             total={data.total}
             offset={offset}
             limit={pageSize}
             onChange={setOffset}
+            onLimitChange={setPageSizePref}
           />
         </>
       )}
@@ -2583,7 +2517,7 @@ function AuditLogs({
         open={revealed !== null}
         onOpenChange={(_, d) => !d.open && setRevealed(null)}
       >
-        <DialogSurface>
+        <DialogSurface style={overlaySurface(overlayMode)}>
           <DialogBody>
             <DialogTitle>{`${ta("logs.sensitiveTitle" as TK)} · ${revealed?.action}`}</DialogTitle>
             <DialogContent>

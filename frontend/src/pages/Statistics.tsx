@@ -22,14 +22,16 @@ import {
   TableRow,
   Text,
   Tooltip,
+  makeStyles,
   tokens,
 } from "@fluentui/react-components";
 import {
   CalendarLtrRegular,
+  ChartMultipleRegular,
   ChevronDownRegular,
   ChevronRightRegular,
 } from "@fluentui/react-icons";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
@@ -46,16 +48,38 @@ import type {
 } from "../api/types";
 import {
   DataTable,
+  EmptyState,
   ErrorText,
   Loading,
   PageHeader,
+  Pager,
+  Segmented,
+  nextSort,
   useAsync,
+  type ListSort,
 } from "../components/ui";
+import { useOverlayMode, usePageSize, type OverlayMode } from "../lib/prefs";
 import { Heatmap } from "../components/Heatmap";
 
 type Granularity = "daily" | "weekly" | "monthly" | "yearly";
 
 // Row-count choices for each breakdown section. 0 means "all".
+const useStyles = makeStyles({
+  // A column heading that orders the table on click.
+  sortHeader: {
+    appearance: "none",
+    border: "none",
+    background: "none",
+    padding: 0,
+    margin: 0,
+    font: "inherit",
+    color: "inherit",
+    cursor: "pointer",
+    textAlign: "left",
+    ":hover": { color: tokens.colorBrandForegroundLink },
+  },
+});
+
 const LIMIT_CHOICES = [5, 10, 15, 30, 50, 100, 0];
 const DEFAULT_LIMIT = 15;
 
@@ -198,6 +222,16 @@ function defaultPick(preset: TimePreset): string {
   }
 }
 
+/**
+ * How a popup presents itself: centred and sized to its content, or the
+ * right-hand drawer chosen in the user menu.
+ */
+function overlaySurface(mode: OverlayMode, maxWidth = 640): CSSProperties {
+  return mode === "drawer"
+    ? { margin: "0 0 0 auto", height: "100dvh", maxHeight: "100dvh", maxWidth, width: "100%", borderRadius: 0 }
+    : { maxWidth, width: "100%" };
+}
+
 const PIE_COLORS = [
   tokens.colorBrandBackground,
   tokens.colorPaletteBerryForeground1,
@@ -276,9 +310,7 @@ function TimeSeries({
 }) {
   if (buckets.length === 0) {
     return (
-      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-        {t("stats.noActivity" as any)}
-      </Text>
+      <EmptyState icon={<ChartMultipleRegular />} title={t("common.emptyData")} description={t("stats.emptyDesc")} />
     );
   }
   const max = Math.max(...buckets.map((b) => b.requests), 1);
@@ -512,12 +544,24 @@ function LimitDropdown({
   );
 }
 
+// The breakdown's columns; each heading cycles descending → ascending → the
+// section's own order (by tokens), which is the order the server returned.
+const BREAKDOWN_SORTS: Record<"name" | "requests" | "success" | "failures" | "tokens" | "ttft", (r: UsageGroupRow) => number | string> = {
+  name: (r) => r.label.toLowerCase(),
+  requests: (r) => r.requests,
+  success: (r) => r.success,
+  failures: (r) => r.failures,
+  tokens: (r) => r.total_tokens,
+  ttft: (r) => r.avg_first_token_ms ?? -1,
+};
+
 function Breakdown({
   title,
   keyHeader,
   rows,
   t,
   filterKey,
+  storageKey,
   onHeatmap,
 }: {
   title: string;
@@ -527,13 +571,54 @@ function Breakdown({
   // Which request-log filter this breakdown maps to. Clicking a row's label
   // jumps to the logs page with that filter applied.
   filterKey: "user_sub" | "token_id" | "model" | "provider";
+  // Where this table keeps its own rows-per-page.
+  storageKey: string;
   // Optional per-row action (the user breakdown offers an activity heatmap).
   onHeatmap?: (row: UsageGroupRow) => void;
 }) {
+  const styles = useStyles();
   const navigate = useNavigate();
   const [chart, setChart] = useState(false);
   const [limit, setLimit] = useState(DEFAULT_LIMIT);
-  const shown = limit === 0 ? rows : rows.slice(0, limit);
+  const [pageSize, setPageSize] = usePageSize(storageKey);
+  const [offset, setOffset] = useState(0);
+  const [sort, setSort] = useState<ListSort | undefined>(undefined);
+
+  const ordered = useMemo(() => {
+    if (!sort) return rows;
+    const value = BREAKDOWN_SORTS[sort.id as keyof typeof BREAKDOWN_SORTS] ?? (() => 0);
+    const sorted = [...rows].sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      if (typeof av === "string" || typeof bv === "string") {
+        return String(av).localeCompare(String(bv));
+      }
+      return av - bv;
+    });
+    return sort.direction === "asc" ? sorted : sorted.reverse();
+  }, [rows, sort]);
+  // The table shows at most `limit` rows; the pager pages within that.
+  const limited = limit === 0 ? ordered : ordered.slice(0, limit);
+  const size = Math.max(1, pageSize ?? DEFAULT_LIMIT);
+  const shown = limited.slice(offset, offset + size);
+
+  // A shorter result (a new time window) must not leave the pager past its end.
+  useEffect(() => {
+    if (offset > 0 && offset >= limited.length) setOffset(0);
+  }, [limited.length, offset]);
+
+  const heading = (id: keyof typeof BREAKDOWN_SORTS, label: string) => {
+    const next = nextSort(sort, id);
+    return (
+      <TableHeaderCell
+        aria-sort={sort?.id === id ? (sort.direction === "asc" ? "ascending" : "descending") : undefined}
+      >
+        <button type="button" className={styles.sortHeader} onClick={() => { setOffset(0); setSort(next); }}>
+          {label}
+        </button>
+      </TableHeaderCell>
+    );
+  };
 
   const openInLogs = (row: UsageGroupRow) =>
     navigate(`/logs?${filterKey}=${encodeURIComponent(row.key)}`);
@@ -546,27 +631,27 @@ function Breakdown({
         checked={chart}
         onChange={(_, d) => setChart(d.checked)}
       />
-      <LimitDropdown value={limit} onChange={setLimit} t={t} />
+      <LimitDropdown value={limit} onChange={(v) => { setOffset(0); setLimit(v); }} t={t} />
     </div>
   );
 
   return (
     <CollapsibleSection title={title} t={t} right={controls}>
       {rows.length === 0 ? (
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-          {t("common.noData" as any)}
-        </Text>
+        <EmptyState icon={<ChartMultipleRegular />} title={t("common.emptyData")} description={t("stats.emptyDesc")} />
       ) : chart ? (
-        <PieChart rows={shown} valueKey="requests" />
+        <PieChart rows={limited} valueKey="requests" />
       ) : (
+        <>
         <DataTable ariaLabel={t("stats.title" as any) + " - " + title} minWidth={640}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>{keyHeader}</TableHeaderCell>
-              <TableHeaderCell>{t("stats.requests" as any)}</TableHeaderCell>
-              <TableHeaderCell>{t("stats.success" as any)}</TableHeaderCell>
-              <TableHeaderCell>{t("stats.failedCol" as any)}</TableHeaderCell>
-              <TableHeaderCell>{t("stats.tokensCol" as any)}</TableHeaderCell>
+              {heading("name", keyHeader)}
+              {heading("requests", t("stats.requests" as any))}
+              {heading("success", t("stats.success" as any))}
+              {heading("failures", t("stats.failedCol" as any))}
+              {heading("tokens", t("stats.tokensCol" as any))}
+              {heading("ttft", t("stats.ttftCol" as any))}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -618,11 +703,20 @@ function Breakdown({
                     {nf(r.failures)}
                   </TableCell>
                   <TableCell>{nf(r.total_tokens)}</TableCell>
+                  <TableCell>{fmtMs(r.avg_first_token_ms)}</TableCell>
                 </TableRow>
               );
             })}
           </TableBody>
         </DataTable>
+        <Pager
+          total={limited.length}
+          offset={offset}
+          limit={size}
+          onChange={setOffset}
+          onLimitChange={setPageSize}
+        />
+        </>
       )}
     </CollapsibleSection>
   );
@@ -767,13 +861,29 @@ function TimeFilter({
 function OverTimeSection({
   data,
   mode,
+  onModeChange,
   t,
 }: {
   data: UsageAnalytics;
   mode: "A" | "B" | "C";
+  onModeChange: (mode: "A" | "B" | "C") => void;
   t: (key: string) => string;
 }) {
   const [gran, setGran] = useState<Granularity>("daily");
+  // The choice sits with the chart it changes, in one line of options, and is
+  // kept for this browser.
+  const modePicker = (
+    <Segmented
+      label={t("stats.overTimeMode" as any)}
+      value={mode}
+      options={[
+        { value: "A" as const, label: t("stats.modeA" as any) },
+        { value: "B" as const, label: t("stats.modeB" as any) },
+        { value: "C" as const, label: t("stats.modeC" as any) },
+      ]}
+      onChange={(value) => onModeChange(value)}
+    />
+  );
   const granularities: { value: Granularity; label: string }[] = [
     { value: "daily", label: t("stats.daily" as any) },
     { value: "weekly", label: t("stats.weekly" as any) },
@@ -796,9 +906,12 @@ function OverTimeSection({
         title={t("stats.overTime" as any)}
         t={t}
         right={
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {granName[g] ?? g}
-          </Text>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              {granName[g] ?? g}
+            </Text>
+            {modePicker}
+          </div>
         }
       >
         <TimeSeries buckets={data.windowed_series ?? []} t={t} />
@@ -811,16 +924,19 @@ function OverTimeSection({
       title={t("stats.overTime" as any)}
       t={t}
       right={
-        <TabList
-          selectedValue={gran}
-          onTabSelect={(_, d) => setGran(d.value as Granularity)}
-        >
-          {granularities.map((g) => (
-            <Tab key={g.value} value={g.value}>
-              {g.label}
-            </Tab>
-          ))}
-        </TabList>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <TabList
+            selectedValue={gran}
+            onTabSelect={(_, d) => setGran(d.value as Granularity)}
+          >
+            {granularities.map((g) => (
+              <Tab key={g.value} value={g.value}>
+                {g.label}
+              </Tab>
+            ))}
+          </TabList>
+          {modePicker}
+        </div>
       }
     >
       <TimeSeries buckets={data[gran]} t={t} />
@@ -841,6 +957,7 @@ function UserHeatmapDialog({
 }) {
   const { t } = useTranslation();
   type TK = keyof Translations;
+  const overlayMode = useOverlayMode();
   const hm = useAsync<HeatmapData>(() =>
     api.get(`/api/usage/heatmap/user?sub=${encodeURIComponent(sub)}`),
   );
@@ -852,7 +969,7 @@ function UserHeatmapDialog({
       }}
       modalType="non-modal"
     >
-      <DialogSurface style={{ maxWidth: 940, width: "100%" }}>
+      <DialogSurface style={overlaySurface(overlayMode, 940)}>
         <DialogBody>
           <DialogTitle>
             {t("heatmap.userDialogTitle" as TK).replace("{name}", label)}
@@ -879,7 +996,7 @@ export function Statistics() {
   const { t } = useTranslation();
   type TK = keyof Translations;
   const { isStaff, isRoleGroupAdmin, managedGroupIds, managedGroupNames } = useAuth();
-  const [overTimeMode] = useOverTimeMode();
+  const [overTimeMode, setOverTimeMode] = useOverTimeMode();
   const [heatmapUser, setHeatmapUser] = useState<{ sub: string; label: string } | null>(
     null,
   );
@@ -1078,13 +1195,16 @@ export function Statistics() {
                 </TableBody>
               </DataTable>
             ) : (
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {t("common.noData" as any)}
-              </Text>
+              <EmptyState icon={<ChartMultipleRegular />} title={t("common.emptyData" as TK)} description={t("stats.emptyDesc" as TK)} />
             )}
           </CollapsibleSection>
 
-          <OverTimeSection data={stats.data} mode={overTimeMode} t={t as any} />
+          <OverTimeSection
+            data={stats.data}
+            mode={overTimeMode}
+            onModeChange={setOverTimeMode}
+            t={t as any}
+          />
 
           {isStaff ? (
             <Breakdown
@@ -1093,6 +1213,7 @@ export function Statistics() {
               rows={stats.data.by_user}
               t={t as any}
               filterKey="user_sub"
+              storageKey="stats.byUser.pageSize"
               onHeatmap={(row) =>
                 setHeatmapUser({ sub: row.key, label: row.label })
               }
@@ -1104,6 +1225,7 @@ export function Statistics() {
             rows={stats.data.by_token}
             t={t as any}
             filterKey="token_id"
+            storageKey="stats.byToken.pageSize"
           />
           <Breakdown
             title={t("stats.byModel" as TK)}
@@ -1111,6 +1233,7 @@ export function Statistics() {
             rows={stats.data.by_model}
             t={t as any}
             filterKey="model"
+            storageKey="stats.byModel.pageSize"
           />
           <Breakdown
             title={t("stats.byProvider" as TK)}
@@ -1118,6 +1241,7 @@ export function Statistics() {
             rows={stats.data.by_provider}
             t={t as any}
             filterKey="provider"
+            storageKey="stats.byProvider.pageSize"
           />
         </>
       ) : null}

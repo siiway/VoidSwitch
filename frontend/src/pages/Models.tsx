@@ -11,11 +11,6 @@ import {
   Dropdown,
   Field,
   Input,
-  Menu,
-  MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
   Option,
   Spinner,
   Switch,
@@ -37,12 +32,13 @@ import {
   FolderAddRegular,
   PeopleTeamRegular,
   SearchRegular,
+  StackRegular,
 } from "@fluentui/react-icons";
 import JSON5 from "json5";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
 import type {
@@ -50,13 +46,16 @@ import type {
   ModelDetailResponse,
   ModelEntry,
   ModelsDevSearchResult,
-  Provider,
   RoleGroup,
 } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import { BRAND_KEYS, getBrandIcon, resolveBrandKey } from "../components/brand_icons";
+import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
+import type { UpstreamChoice } from "../components/UpstreamPicker";
 import {
+  EmptyState,
   ErrorText,
+  FormOverlay,
   Loading,
   MultiSelectFilter,
   PageHeader,
@@ -66,6 +65,7 @@ import {
   useNotify,
 } from "../components/ui";
 import { queryEnum, queryStrings, useQueryState } from "../lib/queryState";
+import { useOverlayMode } from "../lib/prefs";
 
 const useStyles = makeStyles({
   toolbar: {
@@ -129,6 +129,15 @@ const useStyles = makeStyles({
   badge: { maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   actions: { display: "flex", gap: "4px" },
   dim: { color: tokens.colorNeutralForeground3 },
+  // Limits / modalities sit in equal-width columns so the numeric inputs line
+  // up instead of drifting to their content width.
+  limits: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(140px, 100%), 1fr))",
+    gap: "12px",
+    "& > *": { minWidth: 0 },
+    "& .fui-Input": { minWidth: 0, maxWidth: "100%", boxSizing: "border-box" },
+  },
 });
 
 interface EditState {
@@ -160,8 +169,11 @@ interface CreateState {
   display_name: string;
   description: string;
   enabled: boolean;
-  provider_id: string;
-  upstream_model: string;
+  upstream: UpstreamChoice | null;
+  // True once the user picked an upstream or chose to skip it: the manual
+  // fields stay visible from then on, even if the upstream is later cleared.
+  formOpen: boolean;
+  upstreamSkipped: boolean;
   category_id: string;
   config: string;
   config_v2: string;
@@ -393,9 +405,7 @@ export function Models() {
     () => api.get<ModelCategory[]>("/api/models/categories").catch(() => []),
     [],
   );
-  const providers = useAsync<Provider[]>(() =>
-    isStaff ? api.get("/api/admin/providers") : Promise.resolve([]),
-  );
+  const providersSource = useUpstreams(isStaff);
 
   // The search and filters are kept in the URL, so a filtered view can be
   // reloaded and shared.
@@ -410,9 +420,8 @@ export function Models() {
   const filterGroups = useMemo(() => new Set(filterGroupsList), [filterGroupsList]);
   const setFilterGroups = (next: Set<string>) => setFilterGroupsList([...next]);
   const [filterCategory, setFilterCategory] = useQueryState("category", "all");
-  const [filterCapabilities, setFilterCapabilities] = useState<Set<ModelCapability>>(
-    new Set(),
-  );
+  const [capabilityList, setCapabilityList] = useQueryState("capability", [], queryStrings);
+  const filterCapabilities = new Set(MODEL_CAPABILITIES.filter((cap) => capabilityList.includes(cap)));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // The model whose details are open, by `model_id`, in the URL.
   const [detailId, setDetailId] = useQueryState("model", "");
@@ -424,8 +433,8 @@ export function Models() {
   const setDetail = (m: ModelEntry | null) => setDetailId(m?.model_id ?? "");
   const [edit, setEdit] = useState<EditState | null>(null);
   const [create, setCreate] = useState<CreateState | null>(null);
-  const [createPickerOpen, setCreatePickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const overlayMode = useOverlayMode();
   // Card sizing comes from the public config, so an operator can tune density
   // without a rebuild.
   const { config: site } = useSiteConfig();
@@ -611,13 +620,48 @@ export function Models() {
   }
 
 
-  function toggleCapabilityFilter(cap: ModelCapability) {
-    setFilterCapabilities((prev) => {
-      const next = new Set(prev);
-      if (next.has(cap)) next.delete(cap);
-      else next.add(cap);
-      return next;
-    });
+  function emptyCreate(): CreateState {
+    return {
+      model_id: "",
+      display_name: "",
+      description: "",
+      enabled: true,
+      upstream: null,
+      formOpen: false,
+      upstreamSkipped: false,
+      category_id: "",
+      config: "",
+      config_v2: "",
+      limit_context: "",
+      limit_input: "",
+      limit_output: "",
+      reasoning: false,
+      capabilities: { text: false, image: false, audio: false, tool: false },
+      modalities_input: "",
+      modalities_output: "",
+      models_dev_id: "",
+      brand: "",
+    };
+  }
+
+  // Start the create form, optionally from a picked upstream. Only fields the
+  // user has not filled are prefilled, so a later upstream change never
+  // overwrites a typed draft.
+  function openCreate(choice?: UpstreamChoice | null) {
+    const base = emptyCreate();
+    setCreate(choice ? applyUpstream(base, choice) : base);
+  }
+
+  function applyUpstream(f: CreateState, choice: UpstreamChoice | null): CreateState {
+    if (!choice) return { ...f, upstream: null };
+    return {
+      ...f,
+      upstream: choice,
+      formOpen: true,
+      model_id: f.model_id.trim() && f.model_id !== f.upstream?.upstream_model ? f.model_id : choice.upstream_model,
+      display_name: f.display_name.trim() && f.display_name !== f.upstream?.name ? f.display_name : choice.name ?? "",
+      description: f.description.trim() && f.description !== f.upstream?.description ? f.description : choice.description ?? "",
+    };
   }
 
   const filtered = items.filter((m) => {
@@ -706,7 +750,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
 
   const providerPassthrough = Array.from(
     new Map(
-      (isStaff ? providers.data ?? [] : items.filter((m) => m.provider))
+      (isStaff ? providersSource.data?.providers ?? [] : items.filter((m) => m.provider))
         .filter((item) =>
           "passthrough_enabled" in item ? item.passthrough_enabled : item.provider,
         )
@@ -847,7 +891,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
       await api.del(`/api/models/provider-groups/${encodeURIComponent(slug)}`);
       notify(t("models.providerGroupDeleted" as TK), name, "success");
       catalog.reload();
-      providers.reload();
+      providersSource.reload();
     } catch (e) {
       notify(t("common.deleteFailed" as TK), e instanceof Error ? e.message : String(e), "error");
     }
@@ -1081,37 +1125,29 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     if (lo != null) payload.limit_output = lo;
     if (create.models_dev_id.trim()) payload.models_dev_id = create.models_dev_id.trim();
     payload.brand = create.brand.trim() || null;
+    // The initial route is created atomically with the model, so a failed route
+    // never leaves a half-created model and never touches an existing one.
+    if (create.upstream) {
+      payload.initial_route = {
+        provider_id: create.upstream.provider_id,
+        upstream_model: create.upstream.upstream_model,
+        add_extra: create.upstream.add_extra,
+      };
+    }
     setSaving(true);
     try {
-      await api.put("/api/models", payload);
-      // If a provider+upstream was picked, create the first route candidate.
-      if (create.provider_id && create.upstream_model.trim()) {
-        try {
-          await api.put(`/api/models/${encodeURIComponent(modelId)}/route`, {
-            upstream_select_mode: "",
-            upstream_rank_algorithm: "",
-            max_upstream_attempts: 0,
-            upstream_all_cooled_behavior: "",
-            upstreams: [{
-                provider_id: Number(create.provider_id),
-                upstream_model: create.upstream_model.trim(),
-                weight: 1,
-                enabled: true,
-                key_pool: "",
-            }],
-          });
-        } catch (e) {
-          notify(
-            t("models.routeCreateFailed" as TK),
-            e instanceof Error ? e.message : String(e),
-            "error",
-          );
-        }
-      }
+      await api.post("/api/models", payload);
       notify(t("models.created" as TK), modelId, "success");
       setCreate(null);
       catalog.reload();
+      providersSource.reload();
     } catch (e) {
+      // A duplicate id keeps the draft on screen so the user can change it: the
+      // create endpoint never overwrites an existing model or its route.
+      if (e instanceof ApiError && e.status === 409) {
+        notify(t("models.idTaken" as TK), t("models.idTakenMsg" as TK), "error");
+        return;
+      }
       notify(
         t("common.saveFailed" as TK),
         e instanceof Error ? e.message : String(e),
@@ -1325,29 +1361,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
               <Button
                 appearance="primary"
                 icon={<AddRegular />}
-                onClick={() => {
-                  setCreate({
-                    model_id: "",
-                    display_name: "",
-                    description: "",
-                    enabled: true,
-                    provider_id: "",
-                    upstream_model: "",
-                    category_id: "",
-                    config: "",
-                    config_v2: "",
-                    limit_context: "",
-                    limit_input: "",
-                    limit_output: "",
-                    reasoning: false,
-                    capabilities: { text: false, image: false, audio: false, tool: false },
-                    modalities_input: "",
-                    modalities_output: "",
-                    models_dev_id: "",
-                    brand: "",
-                  });
-                  setCreatePickerOpen(false);
-                }}
+                onClick={() => openCreate()}
               >
                 {t("models.create" as TK)}
               </Button>
@@ -1449,7 +1463,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
           <MultiSelectFilter
             ariaLabel={t("models.filterGroup" as TK)}
             placeholder={t("models.filterAllGroups" as TK)}
-            clearLabel={t("common.clearSelection" as TK)}
+            clearLabel={t("models.filterGroupsClear" as TK)}
             options={[
               { value: "unassigned", label: t("models.filterUnassigned" as TK) },
               ...(roleGroups.data ?? [])
@@ -1460,40 +1474,14 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
             onChange={setFilterGroups}
           />
         )}
-        <Menu closeOnScroll={false} persistOnItemClick>
-          <MenuTrigger disableButtonEnhancement>
-            <Button
-              appearance={filterCapabilities.size > 0 ? "primary" : "secondary"}
-              icon={<ChevronDownRegular />}
-            >
-              {filterCapabilities.size > 0
-                ? t("models.filterCapabilitiesCount" as TK).replace(
-                    "{count}",
-                    String(filterCapabilities.size),
-                  )
-                : t("models.filterCapabilities" as TK)}
-            </Button>
-          </MenuTrigger>
-          <MenuPopover>
-            <MenuList>
-              {MODEL_CAPABILITIES.map((cap) => (
-                <MenuItem key={cap} onClick={() => toggleCapabilityFilter(cap)}>
-                  <Checkbox
-                    checked={filterCapabilities.has(cap)}
-                    // The MenuItem already handles the click.
-                    onChange={() => undefined}
-                    label={t(`models.capability_${cap}` as TK)}
-                  />
-                </MenuItem>
-              ))}
-              {filterCapabilities.size > 0 ? (
-                <MenuItem onClick={() => setFilterCapabilities(new Set())}>
-                  {t("models.filterCapabilitiesClear" as TK)}
-                </MenuItem>
-              ) : null}
-            </MenuList>
-          </MenuPopover>
-        </Menu>
+        <MultiSelectFilter<ModelCapability>
+          ariaLabel={t("models.filterCapabilities" as TK)}
+          placeholder={t("models.filterCapabilities" as TK)}
+          clearLabel={t("models.filterCapabilitiesClear" as TK)}
+          options={MODEL_CAPABILITIES.map((cap) => ({ value: cap, label: t(`models.capability_${cap}` as TK) }))}
+          selected={filterCapabilities}
+          onChange={(next) => setCapabilityList([...next])}
+        />
       </div>
 
       {catalog.loading ? (
@@ -1501,9 +1489,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
       ) : catalog.error ? (
         <ErrorText error={catalog.error} />
       ) : filtered.length === 0 ? (
-        <Text className={styles.dim}>
-          {t("models.noModels" as TK)}
-        </Text>
+        <EmptyState icon={<StackRegular />} title={t((items.length ? "common.emptyResults" : "models.noModels") as TK)} description={t((items.length ? "common.emptyResultsDesc" : "models.emptyDesc") as TK)} />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           {grouped.map((g) => {
@@ -1574,14 +1560,24 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                                 <Text weight={m.display_name ? "regular" : "semibold"} className={styles.modelId}>
                                   {m.model_id}
                                 </Text>
+                                {m.provider_name && (
+                                  <Text size={100} className={styles.dim} block>
+                                    {m.provider_name}
+                                  </Text>
+                                )}
                               </div>
                             </div>
                             {isStaff && (
-                              <Checkbox
-                                checked={selected.has(m.model_id)}
-                                onChange={() => toggle(m.model_id)}
-                                aria-label={`Select ${m.model_id}`}
-                              />
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                              >
+                                <Checkbox
+                                  checked={selected.has(m.model_id)}
+                                  onChange={() => toggle(m.model_id)}
+                                  aria-label={`Select ${m.model_id}`}
+                                />
+                              </div>
                             )}
                           </div>
 
@@ -1626,9 +1622,9 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                                 {t("common.customConfig" as TK)}
                               </Badge>
                             )}
-                            {m.provider && (
+                            {m.provider_name && (
                               <Badge appearance="tint" color="informative">
-                                {t("models.providerBadge" as TK)}
+                                {m.provider_name}
                               </Badge>
                             )}
                             {m.category_name && !m.provider && (
@@ -1756,203 +1752,194 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         </div>
       )}
 
-      <Dialog open={edit !== null} onOpenChange={(_, d) => !d.open && setEdit(null)}>
-        <DialogSurface
-          style={{ maxWidth: 640 }}
-        >
-          <DialogBody>
-            <DialogTitle>{t("models.editModel" as TK)}</DialogTitle>
-            <DialogContent
-              style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 8 }}
+      <FormOverlay
+        open={edit !== null}
+        onClose={() => setEdit(null)}
+        title={t("models.editModel" as TK)}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={saving}
+              onClick={saveEdit}
+              data-shortcut="save"
             >
-              <Field label={t("models.modelId" as TK)}>
-                <Input value={edit?.model_id ?? ""} disabled />
-              </Field>
-              <Field
-                label={t("models.displayName" as TK)}
-                hint={t("models.displayNameHint" as TK)}
-              >
-                <Input
-                  value={edit?.display_name ?? ""}
-                  placeholder={displayNamePlaceholder(edit?.model_id ?? "")}
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <Field label={t("models.modelId" as TK)}>
+            <Input value={edit?.model_id ?? ""} disabled />
+          </Field>
+          <Field
+            label={t("models.displayName" as TK)}
+            hint={t("models.displayNameHint" as TK)}
+          >
+            <Input
+              value={edit?.display_name ?? ""}
+              placeholder={displayNamePlaceholder(edit?.model_id ?? "")}
+              onChange={(_, d) =>
+                setEdit((f) => (f ? { ...f, display_name: d.value } : f))
+              }
+            />
+          </Field>
+          <Field label={t("models.description" as TK)}>
+            <Textarea
+              value={edit?.description ?? ""}
+              rows={3}
+              onChange={(_, d) =>
+                setEdit((f) => (f ? { ...f, description: d.value } : f))
+              }
+            />
+          </Field>
+          <Field label={t("models.category" as TK)}>
+            <Dropdown
+              value={categoryLabel(edit?.category_id ?? "")}
+              selectedOptions={[edit?.category_id ?? ""]}
+              onOptionSelect={(_, d) =>
+                setEdit((f) => (f ? { ...f, category_id: d.optionValue ?? "" } : f))
+              }
+            >
+              <Option value="">{t("models.filterUncategorized" as TK)}</Option>
+              {(categories.data ?? []).map((c) => (
+                <Option key={c.id} value={String(c.id)}>
+                  {c.name}
+                </Option>
+              ))}
+            </Dropdown>
+          </Field>
+          <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
+            <Dropdown
+              value={edit?.brand ? edit.brand : t("models.brandAuto" as TK)}
+              selectedOptions={edit?.brand ? [edit.brand] : []}
+              onOptionSelect={(_, d) =>
+                setEdit((f) => (f ? { ...f, brand: d.optionValue ?? "" } : f))
+              }
+            >
+              <Option value="">{t("models.brandAuto" as TK)}</Option>
+              {BRAND_KEYS.map((b) => (
+                <Option key={b} value={b}>
+                  {b}
+                </Option>
+              ))}
+            </Dropdown>
+          </Field>
+          <div className={styles.limits}>
+            <Field label={t("models.limitContext" as TK)}>
+              <Input
+                type="number"
+                value={edit?.limit_context ?? ""}
+                placeholder="200000"
+                onChange={(_, d) =>
+                  setEdit((f) => (f ? { ...f, limit_context: d.value } : f))
+                }
+              />
+            </Field>
+            <Field label={t("models.limitInput" as TK)}>
+              <Input
+                type="number"
+                value={edit?.limit_input ?? ""}
+                onChange={(_, d) =>
+                  setEdit((f) => (f ? { ...f, limit_input: d.value } : f))
+                }
+              />
+            </Field>
+            <Field label={t("models.limitOutput" as TK)}>
+              <Input
+                type="number"
+                value={edit?.limit_output ?? ""}
+                onChange={(_, d) =>
+                  setEdit((f) => (f ? { ...f, limit_output: d.value } : f))
+                }
+              />
+            </Field>
+          </div>
+          <Switch
+            label={t("models.reasoning" as TK)}
+            checked={edit?.reasoning ?? false}
+            onChange={(_, d) =>
+              setEdit((f) => (f ? { ...f, reasoning: d.checked } : f))
+            }
+          />
+          <Field label={t("models.capabilities" as TK)}>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+              {CAP_WORDS.map((w) => (
+                <Checkbox
+                  key={w}
+                  label={w}
+                  checked={edit?.capabilities[w] ?? false}
                   onChange={(_, d) =>
-                    setEdit((f) => (f ? { ...f, display_name: d.value } : f))
-                  }
-                />
-              </Field>
-              <Field label={t("models.description" as TK)}>
-                <Textarea
-                  value={edit?.description ?? ""}
-                  rows={3}
-                  onChange={(_, d) =>
-                    setEdit((f) => (f ? { ...f, description: d.value } : f))
-                  }
-                />
-              </Field>
-              <Field label={t("models.category" as TK)}>
-                <Dropdown
-                  value={categoryLabel(edit?.category_id ?? "")}
-                  selectedOptions={[edit?.category_id ?? ""]}
-                  onOptionSelect={(_, d) =>
                     setEdit((f) =>
-                      f ? { ...f, category_id: (d.optionValue ?? "") } : f,
+                      f
+                        ? {
+                            ...f,
+                            capabilities: { ...f.capabilities, [w]: d.checked },
+                          }
+                        : f,
                     )
                   }
-                >
-                  <Option value="">{t("models.filterUncategorized" as TK)}</Option>
-                  {(categories.data ?? []).map((c) => (
-                    <Option key={c.id} value={String(c.id)}>{c.name}</Option>
-                  ))}
-                </Dropdown>
-              </Field>
-              <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
-                <Dropdown
-                  value={edit?.brand ? edit.brand : t("models.brandAuto" as TK)}
-                  selectedOptions={edit?.brand ? [edit.brand] : []}
-                  onOptionSelect={(_, d) =>
-                    setEdit((f) => (f ? { ...f, brand: d.optionValue ?? "" } : f))
-                  }
-                >
-                  <Option value="">{t("models.brandAuto" as TK)}</Option>
-                  {BRAND_KEYS.map((b) => (
-                    <Option key={b} value={b}>{b}</Option>
-                  ))}
-                </Dropdown>
-              </Field>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                <Field label={t("models.limitContext" as TK)}>
-                  <Input
-                    type="number"
-                    value={edit?.limit_context ?? ""}
-                    placeholder="200000"
-                    style={{ width: 140 }}
-                    onChange={(_, d) =>
-                      setEdit((f) => (f ? { ...f, limit_context: d.value } : f))
-                    }
-                  />
-                </Field>
-                <Field label={t("models.limitInput" as TK)}>
-                  <Input
-                    type="number"
-                    value={edit?.limit_input ?? ""}
-                    style={{ width: 140 }}
-                    onChange={(_, d) =>
-                      setEdit((f) => (f ? { ...f, limit_input: d.value } : f))
-                    }
-                  />
-                </Field>
-                <Field label={t("models.limitOutput" as TK)}>
-                  <Input
-                    type="number"
-                    value={edit?.limit_output ?? ""}
-                    style={{ width: 140 }}
-                    onChange={(_, d) =>
-                      setEdit((f) => (f ? { ...f, limit_output: d.value } : f))
-                    }
-                  />
-                </Field>
-              </div>
-              <Switch
-                label={t("models.reasoning" as TK)}
-                checked={edit?.reasoning ?? false}
-                onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, reasoning: d.checked } : f))
-                }
-              />
-              <Field label={t("models.capabilities" as TK)}>
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  {CAP_WORDS.map((w) => (
-                    <Checkbox
-                      key={w}
-                      label={w}
-                      checked={edit?.capabilities[w] ?? false}
-                      onChange={(_, d) =>
-                        setEdit((f) =>
-                          f
-                            ? {
-                                ...f,
-                                capabilities: { ...f.capabilities, [w]: d.checked },
-                              }
-                            : f,
-                        )
-                      }
-                    />
-                  ))}
-                </div>
-              </Field>
-              <div style={{ display: "flex", gap: 12 }}>
-                <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
-                  <Input
-                    type="number"
-                    value={edit?.modalities_input ?? ""}
-                    onChange={(_, d) =>
-                      setEdit((f) => (f ? { ...f, modalities_input: d.value } : f))
-                    }
-                  />
-                </Field>
-                <Field label={t("models.modalitiesOutput" as TK)}>
-                  <Input
-                    type="number"
-                    value={edit?.modalities_output ?? ""}
-                    onChange={(_, d) =>
-                      setEdit((f) => (f ? { ...f, modalities_output: d.value } : f))
-                    }
-                  />
-                </Field>
-              </div>
-              <Field
-                label={t("models.configLabel" as TK)}
-                hint={t("models.configHint" as TK)}
-              >
-                <Textarea
-                  value={edit?.config ?? ""}
-                  rows={6}
-                  placeholder={t("models.configPlaceholder" as TK)}
-                  style={{ fontFamily: tokens.fontFamilyMonospace }}
-                  onChange={(_, d) =>
-                    setEdit((f) => (f ? { ...f, config: d.value } : f))
-                  }
                 />
-              </Field>
-              <Field
-                label={t("models.configV2Label" as TK)}
-                hint={t("models.configV2Hint" as TK)}
-              >
-                <Textarea
-                  value={edit?.config_v2 ?? ""}
-                  rows={6}
-                  placeholder={t("models.configV2Placeholder" as TK)}
-                  style={{ fontFamily: tokens.fontFamilyMonospace }}
-                  onChange={(_, d) =>
-                    setEdit((f) => (f ? { ...f, config_v2: d.value } : f))
-                  }
-                />
-              </Field>
-              <Switch
-                label={t("models.availableLabel" as TK)}
-                checked={edit?.enabled ?? true}
+              ))}
+            </div>
+          </Field>
+          <div className={styles.limits}>
+            <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
+              <Input
+                type="number"
+                value={edit?.modalities_input ?? ""}
                 onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, enabled: d.checked } : f))
+                  setEdit((f) => (f ? { ...f, modalities_input: d.value } : f))
                 }
               />
-              <ModelsDevSection
-                modelsDevId={edit?.models_dev_id ?? ""}
-                onPick={(entry) =>
-                  setEdit((f) => (f ? applyModelsDev(f, entry) : f))
+            </Field>
+            <Field label={t("models.modalitiesOutput" as TK)}>
+              <Input
+                type="number"
+                value={edit?.modalities_output ?? ""}
+                onChange={(_, d) =>
+                  setEdit((f) => (f ? { ...f, modalities_output: d.value } : f))
                 }
               />
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setEdit(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" disabled={saving} onClick={saveEdit} data-shortcut="save">
-                {t("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+            </Field>
+          </div>
+          <Field label={t("models.configLabel" as TK)} hint={t("models.configHint" as TK)}>
+            <Textarea
+              value={edit?.config ?? ""}
+              rows={6}
+              placeholder={t("models.configPlaceholder" as TK)}
+              style={{ fontFamily: tokens.fontFamilyMonospace }}
+              onChange={(_, d) => setEdit((f) => (f ? { ...f, config: d.value } : f))}
+            />
+          </Field>
+          <Field label={t("models.configV2Label" as TK)} hint={t("models.configV2Hint" as TK)}>
+            <Textarea
+              value={edit?.config_v2 ?? ""}
+              rows={6}
+              placeholder={t("models.configV2Placeholder" as TK)}
+              style={{ fontFamily: tokens.fontFamilyMonospace }}
+              onChange={(_, d) => setEdit((f) => (f ? { ...f, config_v2: d.value } : f))}
+            />
+          </Field>
+          <Switch
+            label={t("models.availableLabel" as TK)}
+            checked={edit?.enabled ?? true}
+            onChange={(_, d) =>
+              setEdit((f) => (f ? { ...f, enabled: d.checked } : f))
+            }
+          />
+          <ModelsDevSection
+            modelsDevId={edit?.models_dev_id ?? ""}
+            autoSearchQuery={edit?.model_id ?? ""}
+            onPick={(entry) => setEdit((f) => (f ? applyModelsDev(f, entry) : f))}
+          />
+        </div>
+      </FormOverlay>
 
       <Dialog open={batchOpen} onOpenChange={(_, d) => !d.open && setBatchOpen(false)}>
         <DialogSurface>
@@ -2250,212 +2237,251 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         </DialogSurface>
       </Dialog>
 
-      <Dialog open={create !== null} onOpenChange={(_, d) => !d.open && setCreate(null)}>
-        <DialogSurface style={{ maxWidth: 560 }}>
-          <DialogBody>
-            <DialogTitle>{t("models.createTitle" as TK)}</DialogTitle>
-            <DialogContent
-              style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 8 }}
+      <FormOverlay
+        open={create !== null}
+        onClose={() => setCreate(null)}
+        title={t("models.createTitle" as TK)}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={saving || !create?.formOpen}
+              onClick={saveCreate}
+              data-shortcut="apply"
             >
-              <Field label={t("models.modelId" as TK)}>
+              {t("common.create" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div
+            style={{
+              border: `1px solid ${tokens.colorNeutralStroke2}`,
+              borderRadius: tokens.borderRadiusLarge,
+              padding: 12,
+              display: create?.upstreamSkipped ? "none" : "flex",
+              flexDirection: "column",
+              gap: 8,
+              background: tokens.colorNeutralBackground2,
+            }}
+          >
+            <Field label={t("models.pickUpstream" as TK)} hint={t("models.pickUpstreamHint" as TK)}>
+              <UpstreamPicker
+                source={providersSource}
+                value={create?.upstream ?? null}
+                onChange={(choice) =>
+                  setCreate((f) => (f ? applyUpstream(f, choice) : f))
+                }
+              />
+            </Field>
+            <div>
+              <Button
+                appearance="subtle"
+                onClick={() =>
+                  setCreate((f) => (f ? { ...f, formOpen: true, upstreamSkipped: true, upstream: null } : f))
+                }
+              >
+                {t("models.skipUpstream" as TK)}
+              </Button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: create?.formOpen ? "flex" : "none",
+              flexDirection: "column",
+              gap: 12,
+            }}
+          >
+            <ModelsDevSection
+              modelsDevId={create?.models_dev_id ?? ""}
+              autoSearchQuery={create?.upstream?.upstream_model || create?.model_id || ""}
+              onPick={(entry) => setCreate((f) => (f ? applyModelsDev(f, entry) : f))}
+            />
+            <Field label={t("models.modelId" as TK)}>
+              <Input
+                value={create?.model_id ?? ""}
+                placeholder={t("models.modelIdPlaceholder" as TK)}
+                onChange={(_, d) =>
+                  setCreate((f) => (f ? { ...f, model_id: d.value } : f))
+                }
+              />
+            </Field>
+            <Field
+              label={t("models.displayName" as TK)}
+              hint={t("models.displayNameHint" as TK)}
+            >
+              <Input
+                value={create?.display_name ?? ""}
+                placeholder={displayNamePlaceholder(create?.model_id ?? "")}
+                onChange={(_, d) =>
+                  setCreate((f) => (f ? { ...f, display_name: d.value } : f))
+                }
+              />
+            </Field>
+            <Field label={t("models.description" as TK)}>
+              <Textarea
+                value={create?.description ?? ""}
+                rows={2}
+                onChange={(_, d) =>
+                  setCreate((f) => (f ? { ...f, description: d.value } : f))
+                }
+              />
+            </Field>
+            <Field label={t("models.category" as TK)}>
+              <Dropdown
+                value={categoryLabel(create?.category_id ?? "")}
+                selectedOptions={[create?.category_id ?? ""]}
+                onOptionSelect={(_, d) =>
+                  setCreate((f) =>
+                    f ? { ...f, category_id: d.optionValue ?? "" } : f,
+                  )
+                }
+              >
+                <Option value="">{t("models.filterUncategorized" as TK)}</Option>
+                {(categories.data ?? []).map((c) => (
+                  <Option key={c.id} value={String(c.id)}>
+                    {c.name}
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
+            <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
+              <Dropdown
+                value={create?.brand || t("models.brandAuto" as TK)}
+                selectedOptions={create?.brand ? [create.brand] : []}
+                onOptionSelect={(_, d) =>
+                  setCreate((f) => (f ? { ...f, brand: d.optionValue ?? "" } : f))
+                }
+              >
+                <Option value="">{t("models.brandAuto" as TK)}</Option>
+                {BRAND_KEYS.map((brand) => (
+                  <Option key={brand} value={brand}>
+                    {brand}
+                  </Option>
+                ))}
+              </Dropdown>
+            </Field>
+
+            <div className={styles.limits}>
+              <Field label={t("models.limitContext" as TK)}>
                 <Input
-                  value={create?.model_id ?? ""}
-                  placeholder={t("models.modelIdPlaceholder" as TK)}
-                  contentAfter={
-                    <Tooltip content={t("models.pickExistingModel" as TK)} relationship="label">
-                      <Button
-                        appearance="subtle"
-                        size="small"
-                        icon={<SearchRegular />}
-                        aria-label={t("models.pickExistingModel" as TK)}
-                        onClick={() => setCreatePickerOpen((open) => !open)}
-                      />
-                    </Tooltip>
-                  }
+                  type="number"
+                  value={create?.limit_context ?? ""}
+                  placeholder="200000"
                   onChange={(_, d) =>
-                    setCreate((f) =>
-                      f ? { ...f, model_id: d.value } : f,
-                    )
+                    setCreate((f) => (f ? { ...f, limit_context: d.value } : f))
                   }
                 />
               </Field>
-              <div
-                style={{
-                  display: createPickerOpen ? "flex" : "none",
-                  flexDirection: "column",
-                  gap: 8,
-                  border: `1px solid ${tokens.colorNeutralStroke2}`,
-                  borderRadius: tokens.borderRadiusLarge,
-                  padding: 12,
-                  background: tokens.colorNeutralBackground2,
-                }}
-              >
-                <Text size={200} className={styles.dim}>
-                  {t("models.pickExistingModelHint" as TK)}
-                </Text>
-                <Field label={t("models.pickProvider" as TK)}>
-                  <Dropdown
-                    value={(providers.data ?? []).find((p) => String(p.id) === create?.provider_id)?.slug ?? t("models.pickProvider" as TK)}
-                    selectedOptions={[create?.provider_id ?? ""]}
-                    onOptionSelect={(_, d) => setCreate((f) => f ? { ...f, provider_id: d.optionValue ?? "", upstream_model: "" } : f)}
-                  >
-                    <Option value="">{t("models.pickProvider" as TK)}</Option>
-                    {(providers.data ?? []).map((p) => <Option key={p.id} value={String(p.id)}>{p.slug || p.name}</Option>)}
-                  </Dropdown>
-                </Field>
-                <Field label={t("models.upstreamModel" as TK)}>
-                  <Dropdown
-                    value={create?.upstream_model || t("models.upstreamPlaceholder" as TK)}
-                    selectedOptions={[create?.upstream_model ?? ""]}
-                    onOptionSelect={(_, d) => setCreate((f) => f ? { ...f, upstream_model: d.optionValue ?? "", model_id: d.optionValue ?? "" } : f)}
-                  >
-                    {((providers.data ?? []).find((p) => String(p.id) === create?.provider_id)?.models ?? []).map((model) => <Option key={model} value={model}>{model}</Option>)}
-                  </Dropdown>
-                </Field>
-              </div>
-              <Field
-                label={t("models.displayName" as TK)}
-                hint={t("models.displayNameHint" as TK)}
-              >
+              <Field label={t("models.limitInput" as TK)}>
                 <Input
-                  value={create?.display_name ?? ""}
-                  placeholder={displayNamePlaceholder(create?.model_id ?? "")}
+                  type="number"
+                  value={create?.limit_input ?? ""}
                   onChange={(_, d) =>
-                    setCreate((f) =>
-                      f ? { ...f, display_name: d.value } : f,
-                    )
+                    setCreate((f) => (f ? { ...f, limit_input: d.value } : f))
                   }
                 />
               </Field>
-              <Field label={t("models.description" as TK)}>
-                <Textarea
-                  value={create?.description ?? ""}
-                  rows={2}
+              <Field label={t("models.limitOutput" as TK)}>
+                <Input
+                  type="number"
+                  value={create?.limit_output ?? ""}
                   onChange={(_, d) =>
-                    setCreate((f) =>
-                      f ? { ...f, description: d.value } : f,
-                    )
+                    setCreate((f) => (f ? { ...f, limit_output: d.value } : f))
                   }
                 />
               </Field>
-              <Field label={t("models.category" as TK)}>
-                <Dropdown
-                  value={categoryLabel(create?.category_id ?? "")}
-                  selectedOptions={[create?.category_id ?? ""]}
-                  onOptionSelect={(_, d) =>
-                    setCreate((f) =>
-                      f ? { ...f, category_id: (d.optionValue ?? "") } : f,
-                    )
-                  }
-                >
-                  <Option value="">{t("models.filterUncategorized" as TK)}</Option>
-                  {(categories.data ?? []).map((c) => (
-                    <Option key={c.id} value={String(c.id)}>{c.name}</Option>
-                  ))}
-                </Dropdown>
-              </Field>
-              <div
-                style={{
-                  border: `1px solid ${tokens.colorNeutralStroke2}`,
-                  borderRadius: tokens.borderRadiusLarge,
-                  padding: 12,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
-                  background: tokens.colorNeutralBackground2,
-                }}
-              >
-                <Text size={200} className={styles.dim}>
-                  {t("models.providerPickerHint" as TK)}
-                </Text>
-                <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-                  <Field label={t("models.pickProvider" as TK)} style={{ flex: "1 1 180px" }}>
-                    <Dropdown
-                      value={
-                        create?.provider_id
-                          ? (providers.data ?? []).find(
-                              (p) => String(p.id) === create.provider_id,
-                            )?.slug ?? t("models.pickProvider" as TK)
-                          : t("models.pickProvider" as TK)
-                      }
-                      selectedOptions={[create?.provider_id ?? ""]}
-                      onOptionSelect={(_, d) =>
-                        setCreate((f) =>
-                          f ? { ...f, provider_id: (d.optionValue ?? "") } : f,
-                        )
-                      }
-                    >
-                      <Option value="">{t("models.pickProvider" as TK)}</Option>
-                      {(providers.data ?? []).map((p) => (
-                        <Option key={p.id} value={String(p.id)}>
-                          {p.slug || p.name}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                  </Field>
-                  <Field label={t("models.upstreamModel" as TK)} style={{ flex: "1 1 180px" }}>
-                    <Input
-                      value={create?.upstream_model ?? ""}
-                      placeholder={t("models.upstreamPlaceholder" as TK)}
-                      onChange={(_, d) =>
-                        setCreate((f) =>
-                          f ? { ...f, upstream_model: d.value } : f,
-                        )
-                      }
-                    />
-                  </Field>
-                </div>
-              </div>
-              <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
-                <Dropdown
-                  value={create?.brand || t("models.brandAuto" as TK)}
-                  selectedOptions={create?.brand ? [create.brand] : []}
-                  onOptionSelect={(_, d) => setCreate((f) => f ? { ...f, brand: d.optionValue ?? "" } : f)}
-                >
-                  <Option value="">{t("models.brandAuto" as TK)}</Option>
-                  {BRAND_KEYS.map((brand) => <Option key={brand} value={brand}>{brand}</Option>)}
-                </Dropdown>
-              </Field>
+            </div>
+
+            <Switch
+              label={t("models.reasoning" as TK)}
+              checked={create?.reasoning ?? false}
+              onChange={(_, d) =>
+                setCreate((f) => (f ? { ...f, reasoning: d.checked } : f))
+              }
+            />
+            <Field label={t("models.capabilities" as TK)}>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                {(["limit_context", "limit_input", "limit_output"] as const).map((field) => (
-                  <Field key={field} label={t(`models.${field === "limit_context" ? "limitContext" : field === "limit_input" ? "limitInput" : "limitOutput"}` as TK)}>
-                    <Input type="number" value={create?.[field] ?? ""} style={{ width: 140 }} onChange={(_, d) => setCreate((f) => f ? { ...f, [field]: d.value } : f)} />
-                  </Field>
+                {CAP_WORDS.map((word) => (
+                  <Checkbox
+                    key={word}
+                    label={word}
+                    checked={create?.capabilities[word] ?? false}
+                    onChange={(_, d) =>
+                      setCreate((f) =>
+                        f
+                          ? {
+                              ...f,
+                              capabilities: {
+                                ...f.capabilities,
+                                [word]: d.checked,
+                              },
+                            }
+                          : f,
+                      )
+                    }
+                  />
                 ))}
               </div>
-              <Switch label={t("models.reasoning" as TK)} checked={create?.reasoning ?? false} onChange={(_, d) => setCreate((f) => f ? { ...f, reasoning: d.checked } : f)} />
-              <Field label={t("models.capabilities" as TK)}>
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  {CAP_WORDS.map((word) => <Checkbox key={word} label={word} checked={create?.capabilities[word] ?? false} onChange={(_, d) => setCreate((f) => f ? { ...f, capabilities: { ...f.capabilities, [word]: d.checked } } : f)} />)}
-                </div>
+            </Field>
+            <div className={styles.limits}>
+              <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
+                <Input
+                  type="number"
+                  value={create?.modalities_input ?? ""}
+                  onChange={(_, d) =>
+                    setCreate((f) => (f ? { ...f, modalities_input: d.value } : f))
+                  }
+                />
               </Field>
-              <div style={{ display: "flex", gap: 12 }}>
-                <Field label={t("models.modalitiesInput" as TK)}><Input type="number" value={create?.modalities_input ?? ""} onChange={(_, d) => setCreate((f) => f ? { ...f, modalities_input: d.value } : f)} /></Field>
-                <Field label={t("models.modalitiesOutput" as TK)}><Input type="number" value={create?.modalities_output ?? ""} onChange={(_, d) => setCreate((f) => f ? { ...f, modalities_output: d.value } : f)} /></Field>
-              </div>
-              <Field label={t("models.configLabel" as TK)} hint={t("models.configHint" as TK)}>
-                <Textarea value={create?.config ?? ""} rows={6} placeholder={t("models.configPlaceholder" as TK)} style={{ fontFamily: tokens.fontFamilyMonospace }} onChange={(_, d) => setCreate((f) => f ? { ...f, config: d.value } : f)} />
+              <Field label={t("models.modalitiesOutput" as TK)}>
+                <Input
+                  type="number"
+                  value={create?.modalities_output ?? ""}
+                  onChange={(_, d) =>
+                    setCreate((f) => (f ? { ...f, modalities_output: d.value } : f))
+                  }
+                />
               </Field>
-              <Field label={t("models.configV2Label" as TK)} hint={t("models.configV2Hint" as TK)}>
-                <Textarea value={create?.config_v2 ?? ""} rows={6} placeholder={t("models.configV2Placeholder" as TK)} style={{ fontFamily: tokens.fontFamilyMonospace }} onChange={(_, d) => setCreate((f) => f ? { ...f, config_v2: d.value } : f)} />
-              </Field>
-              <Switch label={t("models.availableLabel" as TK)} checked={create?.enabled ?? true} onChange={(_, d) => setCreate((f) => f ? { ...f, enabled: d.checked } : f)} />
-              <ModelsDevSection
-                modelsDevId={create?.models_dev_id ?? ""}
-                onPick={(entry) => setCreate((f) => (f ? applyModelsDev(f, entry) : f))}
+            </div>
+            <Field label={t("models.configLabel" as TK)} hint={t("models.configHint" as TK)}>
+              <Textarea
+                value={create?.config ?? ""}
+                rows={6}
+                placeholder={t("models.configPlaceholder" as TK)}
+                style={{ fontFamily: tokens.fontFamilyMonospace }}
+                onChange={(_, d) =>
+                  setCreate((f) => (f ? { ...f, config: d.value } : f))
+                }
               />
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setCreate(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" disabled={saving} onClick={saveCreate} data-shortcut="apply">
-                {t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+            </Field>
+            <Field label={t("models.configV2Label" as TK)} hint={t("models.configV2Hint" as TK)}>
+              <Textarea
+                value={create?.config_v2 ?? ""}
+                rows={6}
+                placeholder={t("models.configV2Placeholder" as TK)}
+                style={{ fontFamily: tokens.fontFamilyMonospace }}
+                onChange={(_, d) =>
+                  setCreate((f) => (f ? { ...f, config_v2: d.value } : f))
+                }
+              />
+            </Field>
+            <Switch
+              label={t("models.availableLabel" as TK)}
+              checked={create?.enabled ?? true}
+              onChange={(_, d) =>
+                setCreate((f) => (f ? { ...f, enabled: d.checked } : f))
+              }
+            />
+          </div>
+        </div>
+      </FormOverlay>
 
       <Dialog
         open={groupEdit !== null}
@@ -2671,7 +2697,24 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         </DialogSurface>
       </Dialog>
 
-      <ModelDetailDialog model={detail} onClose={() => setDetail(null)} />
+      <ModelDetailDialog
+        model={detail}
+        roleGroups={roleGroups.data ?? []}
+        onClose={() => setDetail(null)}
+        onEdit={(m) => {
+          setDetail(null);
+          openEdit(m);
+        }}
+        onAccess={(m) => {
+          setDetail(null);
+          openGroupEdit(m);
+        }}
+        onRoute={(m) => navigate(`/models/${encodeURIComponent(m.model_id)}/route`)}
+        onDelete={(m) => {
+          setDetail(null);
+          void remove(m);
+        }}
+      />
     </div>
   );
 }
@@ -2682,13 +2725,24 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
 // Nodes, so this is where its per-model half now lives.
 function ModelDetailDialog({
   model,
+  roleGroups,
   onClose,
+  onEdit,
+  onAccess,
+  onRoute,
+  onDelete,
 }: {
   model: ModelEntry | null;
+  roleGroups: RoleGroup[];
   onClose: () => void;
+  onEdit: (m: ModelEntry) => void;
+  onAccess: (m: ModelEntry) => void;
+  onRoute: (m: ModelEntry) => void;
+  onDelete: (m: ModelEntry) => void;
 }) {
   const { t } = useTranslation();
   type TK = keyof Translations;
+  const styles = useStyles();
   const { isStaff } = useAuth();
   const detail = useAsync<ModelDetailResponse>(
     () =>
@@ -2706,6 +2760,13 @@ function ModelDetailDialog({
   const caps = MODEL_CAPABILITIES.filter((c) =>
     Boolean((model.capabilities as Record<string, unknown>)[c]),
   );
+  const mods = (model.modalities ?? {}) as Record<string, unknown>;
+  const groupNames = isStaff
+    ? model.allowed_role_group_ids
+        .map((id) => roleGroups.find((g) => g.id === id)?.name)
+        .filter((name): name is string => Boolean(name))
+    : [];
+  const isPassthrough = !!model.provider;
 
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
@@ -2717,176 +2778,246 @@ function ModelDetailDialog({
               <span>{model.display_name || model.model_id}</span>
             </span>
           </DialogTitle>
-          <DialogContent>
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {model.description ? (
-                <Text size={200} style={{ whiteSpace: "pre-line" }}>
-                  {model.description}
-                </Text>
+          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {model.description ? (
+              <Text size={200} style={{ whiteSpace: "pre-line" }}>
+                {model.description}
+              </Text>
+            ) : (
+              <Text size={200} className={styles.dim}>
+                {t("models.noDescription" as TK)}
+              </Text>
+            )}
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              <Badge appearance="tint" color={isPassthrough ? "informative" : "brand"}>
+                {isPassthrough
+                  ? t("models.kindPassthrough" as TK)
+                  : t("models.kindRegular" as TK)}
+              </Badge>
+              {!model.enabled ? (
+                <Badge appearance="filled" color="subtle">
+                  {t("models.unavailableHidden" as TK)}
+                </Badge>
               ) : null}
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {!model.enabled ? (
-                  <Badge appearance="filled" color="subtle">
-                    {t("models.unavailableHidden" as TK)}
-                  </Badge>
-                ) : null}
-                {model.reasoning ? (
-                  <Badge appearance="tint" color="brand">
-                    {t("models.reasoningBadge" as TK)}
-                  </Badge>
-                ) : null}
-                {caps.map((c) => (
-                  <Badge key={c} appearance="outline" color="informative" style={{ borderStyle: "dashed" }}>
-                    {t(`models.capability_${c}` as TK)}
-                  </Badge>
-                ))}
-                {model.category_name && !model.provider ? (
-                  <Badge appearance="outline" color="brand">
-                    {model.category_name}
-                  </Badge>
-                ) : null}
-                {model.provider_name ? (
-                  <Badge appearance="tint" color="informative">
-                    {model.provider_name}
-                  </Badge>
-                ) : null}
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 16px", fontSize: tokens.fontSizeBase200 }}>
-                <DetailRow label={t("models.modelId" as TK)} value={model.model_id} />
-                <DetailRow
-                  label={t("models.limitContext" as TK)}
-                  value={model.limit_context != null ? String(model.limit_context) : "—"}
-                />
-                <DetailRow
-                  label={t("models.limitOutput" as TK)}
-                  value={model.limit_output != null ? String(model.limit_output) : "—"}
-                />
-                <DetailRow
-                  label={t("models.access" as TK)}
-                  value={
-                    model.allowed_role_group_ids.length > 0
-                      ? t("models.accessCount" as TK).replace(
-                          "{count}",
-                          String(model.allowed_role_group_ids.length),
-                        )
-                      : t("models.accessTooltip" as TK)
-                  }
-                />
-              </div>
-
-              {health ? (
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                    padding: "10px 12px",
-                    borderRadius: tokens.borderRadiusLarge,
-                    borderLeft: `3px solid ${health.status === "healthy" ? tokens.colorPaletteGreenBorderActive : tokens.colorPaletteDarkOrangeBorderActive}`,
-                    background: tokens.colorNeutralBackground2,
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <Badge appearance="tint" color={health.status === "healthy" ? "success" : "warning"}>
-                      {t(`models.health.${health.status}` as TK)}
-                    </Badge>
-                    <Text size={200}>
-                      {t("models.detailHealthLine" as TK)
-                        .replace(
-                          "{rate}",
-                          health.recent_success_rate == null
-                            ? "--"
-                            : (health.recent_success_rate * 100).toFixed(1),
-                        )
-                        .replace(
-                          "{ttft}",
-                          health.recent_avg_ttft_ms == null
-                            ? "--"
-                            : String(Math.round(health.recent_avg_ttft_ms)),
-                        )
-                        .replace(
-                          "{tps}",
-                          health.tokens_per_second == null
-                            ? "--"
-                            : String(health.tokens_per_second),
-                        )
-                        .replace("{samples}", String(health.recent_request_count))}
-                    </Text>
-                  </div>
-                  {health.recent_since ? (
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                      {t("models.detailWindow" as TK).replace(
-                        "{time}",
-                        relativeHealthTime(health.recent_since, t),
-                      )}
-                    </Text>
-                  ) : null}
-                </div>
+              {model.reasoning ? (
+                <Badge appearance="tint" color="brand">
+                  {t("models.reasoningBadge" as TK)}
+                </Badge>
               ) : null}
-
-              {upstreams.length > 0 ? (
-                <div>
-                  <Text size={200} weight="semibold" block style={{ marginBottom: 4 }}>
-                    {t("models.detailUpstreams" as TK)} ({upstreams.length})
-                  </Text>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {upstreams.map((u) => (
-                      <div
-                        key={u.upstream_id}
-                        style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          alignItems: "center",
-                          gap: 8,
-                          padding: "6px 8px",
-                          borderRadius: tokens.borderRadiusMedium,
-                          background: tokens.colorNeutralBackground3,
-                          fontSize: tokens.fontSizeBase200,
-                        }}
-                      >
-                        <Badge appearance="outline" color="informative" size="small">
-                          {u.provider_name ?? "—"}
-                        </Badge>
-                        <Text size={200} style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                          {u.upstream_model}
-                        </Text>
-                        <Badge
-                          appearance="tint"
-                          color={u.status === "healthy" ? "success" : u.status === "unavailable" ? "danger" : "warning"}
-                          size="small"
-                        >
-                          {t(`models.health.${u.status}` as TK)}
-                        </Badge>
-                        <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                          {t("models.detailUpstreamLine" as TK)
-                            .replace(
-                              "{rate}",
-                              u.success_rate == null ? "--" : (u.success_rate * 100).toFixed(1),
-                            )
-                            .replace(
-                              "{ttft}",
-                              u.ttft_ms == null ? "--" : String(Math.round(u.ttft_ms)),
-                            )
-                            .replace("{samples}", String(u.samples ?? 0))}
-                        </Text>
-                        {u.cooled_until ? (
-                          <Badge appearance="outline" color="warning" size="small">
-                            {t("models.cooledUntil" as TK).replace(
-                              "{time}",
-                              formatDate(u.cooled_until),
-                            )}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </div>
+              {caps.map((c) => (
+                <Badge key={c} appearance="outline" color="informative" style={{ borderStyle: "dashed" }}>
+                  {t(`models.capability_${c}` as TK)}
+                </Badge>
+              ))}
+              {model.category_name && !model.provider ? (
+                <Badge appearance="outline" color="brand">
+                  {model.category_name}
+                </Badge>
+              ) : null}
+              {model.provider_name ? (
+                <Badge appearance="tint" color="informative">
+                  {model.provider_name}
+                </Badge>
               ) : null}
             </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 16px", fontSize: tokens.fontSizeBase200 }}>
+              <DetailRow label={t("models.modelId" as TK)} value={model.model_id} />
+              <DetailRow
+                label={t("models.brand" as TK)}
+                value={model.brand ? model.brand : t("models.brandAuto" as TK)}
+              />
+              <DetailRow
+                label={t("models.limitContext" as TK)}
+                value={model.limit_context != null ? String(model.limit_context) : "—"}
+              />
+              <DetailRow
+                label={t("models.limitOutput" as TK)}
+                value={model.limit_output != null ? String(model.limit_output) : "—"}
+              />
+              <DetailRow
+                label={t("models.modalitiesInput" as TK)}
+                value={mods.input != null ? String(mods.input) : "—"}
+              />
+              <DetailRow
+                label={t("models.modalitiesOutput" as TK)}
+                value={mods.output != null ? String(mods.output) : "—"}
+              />
+            </div>
+
+            <div>
+              <Text size={200} weight="semibold" block style={{ marginBottom: 4 }}>
+                {t("models.access" as TK)}
+              </Text>
+              {!isStaff ? (
+                <Text size={200} className={styles.dim}>
+                  {model.allowed_role_group_ids.length === 0
+                    ? t("models.accessStaffOnly" as TK)
+                    : t("models.accessCount" as TK).replace(
+                        "{count}",
+                        String(model.allowed_role_group_ids.length),
+                      )}
+                </Text>
+              ) : groupNames.length > 0 ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {groupNames.map((name) => (
+                    <Badge key={name} appearance="tint" color="informative">
+                      {name}
+                    </Badge>
+                  ))}
+                </div>
+              ) : (
+                <Text size={200} className={styles.dim}>
+                  {t("models.accessStaffOnly" as TK)}
+                </Text>
+              )}
+            </div>
+
+            {health ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  padding: "10px 12px",
+                  borderRadius: tokens.borderRadiusLarge,
+                  borderLeft: `3px solid ${health.status === "healthy" ? tokens.colorPaletteGreenBorderActive : tokens.colorPaletteDarkOrangeBorderActive}`,
+                  background: tokens.colorNeutralBackground2,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Badge appearance="tint" color={health.status === "healthy" ? "success" : "warning"}>
+                    {t(`models.health.${health.status}` as TK)}
+                  </Badge>
+                  <Text size={200}>
+                    {t("models.detailHealthLine" as TK)
+                      .replace(
+                        "{rate}",
+                        health.recent_success_rate == null
+                          ? "--"
+                          : (health.recent_success_rate * 100).toFixed(1),
+                      )
+                      .replace(
+                        "{ttft}",
+                        health.recent_avg_ttft_ms == null
+                          ? "--"
+                          : String(Math.round(health.recent_avg_ttft_ms)),
+                      )
+                      .replace(
+                        "{tps}",
+                        health.tokens_per_second == null
+                          ? "--"
+                          : String(health.tokens_per_second),
+                      )
+                      .replace("{samples}", String(health.recent_request_count))}
+                  </Text>
+                </div>
+                {health.recent_since ? (
+                  <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                    {t("models.detailWindow" as TK).replace(
+                      "{time}",
+                      relativeHealthTime(health.recent_since, t),
+                    )}
+                  </Text>
+                ) : null}
+              </div>
+            ) : null}
+
+            {upstreams.length > 0 ? (
+              <div>
+                <Text size={200} weight="semibold" block style={{ marginBottom: 4 }}>
+                  {t("models.detailUpstreams" as TK)} ({upstreams.length})
+                </Text>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {upstreams.map((u) => (
+                    <div
+                      key={u.upstream_id}
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "6px 8px",
+                        borderRadius: tokens.borderRadiusMedium,
+                        background: tokens.colorNeutralBackground3,
+                        fontSize: tokens.fontSizeBase200,
+                      }}
+                    >
+                      <Badge appearance="outline" color="informative" size="small">
+                        {u.provider_name ?? "—"}
+                      </Badge>
+                      <Text size={200} style={{ fontFamily: tokens.fontFamilyMonospace }}>
+                        {u.upstream_model}
+                      </Text>
+                      <Badge
+                        appearance="tint"
+                        color={u.status === "healthy" ? "success" : u.status === "unavailable" ? "danger" : "warning"}
+                        size="small"
+                      >
+                        {t(`models.health.${u.status}` as TK)}
+                      </Badge>
+                      <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                        {t("models.detailUpstreamLine" as TK)
+                          .replace(
+                            "{rate}",
+                            u.success_rate == null ? "--" : (u.success_rate * 100).toFixed(1),
+                          )
+                          .replace(
+                            "{ttft}",
+                            u.ttft_ms == null ? "--" : String(Math.round(u.ttft_ms)),
+                          )
+                          .replace("{samples}", String(u.samples ?? 0))}
+                      </Text>
+                      {u.cooled_until ? (
+                        <Badge appearance="outline" color="warning" size="small">
+                          {t("models.cooledUntil" as TK).replace(
+                            "{time}",
+                            formatDate(u.cooled_until),
+                          )}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </DialogContent>
           <DialogActions>
+            {isStaff && (
+              <div style={{ display: "flex", gap: 8, marginRight: "auto" }}>
+                {!model.provider && (
+                  <Button
+                    appearance="subtle"
+                    icon={<ArrowRoutingRegular />}
+                    onClick={() => onRoute(model)}
+                  >
+                    {t("models.route" as TK)}
+                  </Button>
+                )}
+                <Button
+                  appearance="subtle"
+                  icon={<EditRegular />}
+                  onClick={() => onEdit(model)}
+                >
+                  {t("common.edit" as TK)}
+                </Button>
+                <Button
+                  appearance="subtle"
+                  icon={<PeopleTeamRegular />}
+                  onClick={() => onAccess(model)}
+                >
+                  {t("models.access" as TK)}
+                </Button>
+                <Button
+                  appearance="subtle"
+                  icon={<DeleteRegular />}
+                  onClick={() => onDelete(model)}
+                >
+                  {t("common.delete" as TK)}
+                </Button>
+              </div>
+            )}
             <Button appearance="primary" onClick={onClose}>
               {t("common.close" as TK)}
             </Button>
@@ -2910,11 +3041,34 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+// Normalise a model id for comparison: lowercase, unify separators, and keep
+// version/flash/pro/thinking tokens intact so distinct models stay distinct.
+function normalizeModelKey(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^\/+|\/+$/g, "");
+}
+
+// Auto-search input: drop an org/aggregator prefix ("deepseek-v4-pro" from
+// "deepseek/deepseek-v4-pro") so the registry lookup still finds the model, but
+// keep the full token otherwise.
+function modelsDevSearchTerm(value: string): string {
+  const key = normalizeModelKey(value);
+  const slash = key.lastIndexOf("/");
+  const tail = slash >= 0 ? key.slice(slash + 1) : key;
+  return tail || key;
+}
+
 function ModelsDevSection({
   modelsDevId,
+  autoSearchQuery,
   onPick,
 }: {
   modelsDevId: string;
+  autoSearchQuery?: string;
   onPick: (entry: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation();
@@ -2924,27 +3078,78 @@ function ModelsDevSection({
   const [results, setResults] = useState<Record<string, unknown>[]>([]);
   const [searching, setSearching] = useState(false);
   const [syncingMd, setSyncingMd] = useState(false);
+  const [devSectionOpen, setDevSectionOpen] = useState(false);
+  const reqSeq = useRef(0);
 
-  async function search() {
-    const query = q.trim();
-    if (!query) return;
+  function fullIdOf(entry: Record<string, unknown>): string {
+    const id = String(entry.id ?? "");
+    const provider = String(entry.provider ?? "");
+    return provider ? `${provider}/${id}` : id;
+  }
+
+  function label(entry: Record<string, unknown>): string {
+    return String(entry.name ?? entry.id ?? "");
+  }
+
+  // Stable order: registry relevance is kept, ties broken by full id so the
+  // list never reshuffles between renders or re-searches.
+  function ordered(list: Record<string, unknown>[]): Record<string, unknown>[] {
+    return [...list].sort((a, b) => fullIdOf(a).localeCompare(fullIdOf(b)));
+  }
+
+  async function runSearch(query: string): Promise<Record<string, unknown>[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const seq = ++reqSeq.current;
     setSearching(true);
     try {
       const r = await api.get<ModelsDevSearchResult>(
         "/api/models/models-dev/search",
-        { q: query },
+        { q: trimmed },
       );
-      setResults(r.results ?? []);
+      // A newer search superseded this one: discard the stale response so it
+      // never overwrites the draft or a fresher result set.
+      if (seq !== reqSeq.current) return [];
+      const list = ordered(r.results ?? []);
+      setResults(list);
+      return list;
     } catch (e) {
-      notify(
-        t("models.modelsDevSearchFailed" as TK),
-        e instanceof Error ? e.message : String(e),
-        "error",
-      );
+      if (seq === reqSeq.current) {
+        notify(
+          t("models.modelsDevSearchFailed" as TK),
+          e instanceof Error ? e.message : String(e),
+          "error",
+        );
+      }
+      return [];
     } finally {
-      setSearching(false);
+      if (seq === reqSeq.current) setSearching(false);
     }
   }
+
+  function search() {
+    void runSearch(q);
+  }
+
+  // Run the automatic search once, when the form first has a candidate id. Only
+  // an unambiguous exact hit fills blank fields; a fuzzy hit stays for manual
+  // selection so nothing is silently guessed.
+  useEffect(() => {
+    const term = (autoSearchQuery ?? "").trim();
+    if (!term) return;
+    const wanted = normalizeModelKey(term);
+    const primary = modelsDevSearchTerm(term);
+    const timer = window.setTimeout(() => {
+      setQ(primary);
+      void runSearch(primary).then((list) => {
+        const full = list.filter((entry) => normalizeModelKey(fullIdOf(entry)) === wanted);
+        const exact = full.length ? full : list.filter((entry) => normalizeModelKey(String(entry.id ?? "")) === primary);
+        if (exact.length === 1 && !modelsDevId) onPick(exact[0]);
+      });
+    }, 300);
+    return () => { window.clearTimeout(timer); reqSeq.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSearchQuery]);
 
   async function syncMd() {
     setSyncingMd(true);
@@ -2969,20 +3174,8 @@ function ModelsDevSection({
     }
   }
 
-  const [devSectionOpen, setDevSectionOpen] = useState(false);
-
-  function label(entry: Record<string, unknown>): string {
-    return String(entry.name ?? entry.id ?? "");
-  }
-
-  function fullIdOf(entry: Record<string, unknown>): string {
-    const id = String(entry.id ?? "");
-    const provider = String(entry.provider ?? "");
-    return provider ? `${provider}/${id}` : id;
-  }
-
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
       <Button
         appearance="subtle"
         icon={devSectionOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
@@ -2992,6 +3185,8 @@ function ModelsDevSection({
           padding: "8px 12px",
           fontWeight: 600,
           color: tokens.colorNeutralForeground1,
+          flexWrap: "wrap",
+          overflowWrap: "anywhere",
         }}
       >
         {t("models.modelsDevTitle" as TK)}
@@ -3020,11 +3215,11 @@ function ModelsDevSection({
             <Input readOnly value={modelsDevId} />
           </Field>
         ) : null}
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Input
             placeholder={t("models.modelsDevSearch" as TK)}
             value={q}
-            style={{ flex: 1 }}
+            style={{ flex: "1 1 160px", minWidth: 0 }}
             onChange={(_, d) => setQ(d.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") search();
@@ -3074,7 +3269,7 @@ function ModelsDevSection({
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {label(entry)}
                     </div>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                    <Text size={100} style={{ color: tokens.colorNeutralForeground3, overflowWrap: "anywhere" }}>
                       {fullId}
                       {entry.provider_name ? ` · ${String(entry.provider_name)}` : ""}
                     </Text>

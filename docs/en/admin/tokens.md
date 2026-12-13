@@ -6,7 +6,11 @@ not just their own. It is **owner / co-owner only**. (Members manage their own t
 ## What you can do
 
 - **Create tokens for other users** — useful for service accounts or onboarding.
-- **Rename / edit** a token's name, model whitelist, RPM limit, daily quota, and expiration.
+- **Rename / edit** a token's name, model whitelist, RPM limit, daily quota, and expiration. The edit dialog is
+  titled **Edit token**; both the owner and an admin can change the allowed models. The picker is a searchable
+  multi-select (with a selected count, per-item removal, and items no longer in the catalog flagged), and a
+  separate **pattern rules** box with a live match preview sits beside it. Clearing an existing whitelist (or
+  leaving a lone `*`) lifts the restriction — that asks for confirmation **on save**, and canceling keeps the draft.
 - **Enable / disable** a token to immediately cut off or restore its access.
 - **Rotate** a token's key (shown only once).
 - **Delete** a token. A deleted token is invalidated immediately; the system still retains the token ID, name, and creator for display in request logs and audit records.

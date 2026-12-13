@@ -14,6 +14,7 @@ import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
 import { docsUrl, visibleNav } from "./nav";
+import { useSiteConfig } from "../site/SiteConfigContext";
 import type { TranslationKey } from "../i18n/keys";
 
 const PAGE_DESCRIPTIONS: Record<string, TranslationKey> = {
@@ -47,6 +48,7 @@ interface Action {
 export function useCommandPalette() {
   const { t, i18n } = useTranslation();
   const { isStaff, isOwner, isRoleGroupAdmin } = useAuth();
+  const { config } = useSiteConfig();
   const themeMode = useUiThemeMode();
   const navigate = useUiNavigate();
   const [open, setOpen] = useState(false);
@@ -85,7 +87,7 @@ export function useCommandPalette() {
         title: t("nav.docs"),
         icon: <BookOpenRegular />,
         run: () =>
-          window.open(docsUrl(i18n.language), "_blank", "noopener,noreferrer"),
+          window.open(docsUrl(i18n.language, config.docs_url), "_blank", "noopener,noreferrer"),
       },
       {
         id: "__theme",
@@ -97,7 +99,7 @@ export function useCommandPalette() {
       },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [i18n.language, themeMode?.scheme]);
+  }, [i18n.language, themeMode?.scheme, config.docs_url]);
 
   const q = query.trim().toLowerCase();
   const matches = (text: string) => !q || text.toLowerCase().includes(q);

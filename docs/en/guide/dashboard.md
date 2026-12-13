@@ -4,6 +4,8 @@ After signing in you land on the **Dashboard** — your home page. What it shows
 
 ## Visible to everyone
 
+Open the account menu at the bottom left to choose a centered popup (default) or a right-hand drawer for supported forms. **Cancel** discards edits and closes immediately. Pressing Escape or clicking outside with unsaved edits briefly shakes the form and shows **Keep editing** and **Discard changes** in the footer. Reduced motion skips the shake. Short confirmations such as deletion stay centered. This browser keeps preferences separately for each site and account after sign-out. Choose **Reset local preferences** to restore the current account’s layout and list defaults.
+
 - **Announcements** — the latest platform announcements. See [Announcements](/en/guide/announcements).
 - The **Docs** tab in the sidebar (Account section) opens this documentation in a new tab.
 

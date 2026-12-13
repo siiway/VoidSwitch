@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
@@ -79,6 +81,68 @@ func normaliseScopes(raw []string, role string) ([]string, string) {
 	return out, ""
 }
 
+// nullableTime distinguishes an omitted "expires_at" (field absent or null → the
+// caller said nothing) from an explicit clear (the caller sent JSON null). A
+// plain *time.Time cannot tell them apart: both bind to nil, so a request that
+// only renamed a key could never drop its expiry while a request that meant to
+// keep it could never avoid rewriting it.
+type nullableTime struct {
+	Set   bool
+	Value *time.Time
+}
+
+func (n *nullableTime) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		n.Value = nil
+		return nil
+	}
+	var t time.Time
+	if err := json.Unmarshal(trimmed, &t); err != nil {
+		return err
+	}
+	n.Value = &t
+	return nil
+}
+
+// normaliseAdminScopes is normaliseScopes for an operator editing *another*
+// user's key. Scope escalation is still refused: an entry the target's role may
+// not hold is rejected when it is a new grant. But an entry that is no longer
+// grantable yet is already stored (e.g. a demoted owner's leftover owner-only
+// scope) is simply dropped, because a demotion has already made it dead — and
+// demanding the operator remove every stale entry in one save would make a
+// partial cleanup impossible (the untouched stale entries would 422 the write).
+func normaliseAdminScopes(raw []string, role string, stored []string) (scopes, dropped []string, msg string) {
+	storedSet := make(map[string]bool, len(stored))
+	for _, s := range stored {
+		storedSet[strings.TrimSpace(s)] = true
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if !core.ScopeGrantableBy(role, s) {
+			if storedSet[s] {
+				dropped = append(dropped, s)
+				continue
+			}
+			return nil, nil, "Scope not permitted for your role: " + s
+		}
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	sort.Strings(dropped)
+	return out, dropped, ""
+}
+
 func (a *App) mePlatformKeys(c *gin.Context) {
 	uv := core.GetUser(c)
 	var rows []database.PlatformAPIKey
@@ -103,9 +167,9 @@ func (a *App) mePlatformKeyCreate(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Name      *string    `json:"name"`
-		Scopes    []string   `json:"scopes"`
-		ExpiresAt *time.Time `json:"expires_at"`
+		Name      *string      `json:"name"`
+		Scopes    []string     `json:"scopes"`
+		ExpiresAt nullableTime `json:"expires_at"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
@@ -132,7 +196,7 @@ func (a *App) mePlatformKeyCreate(c *gin.Context) {
 	row := database.PlatformAPIKey{
 		UserID: uv.User.ID, Name: name, KeyHash: core.HashToken(raw),
 		KeyPrefix: core.PlatformKeyFingerprint(raw), Scopes: database.JSONOf(scopes),
-		Enabled: true, ExpiresAt: in.ExpiresAt,
+		Enabled: true, ExpiresAt: in.ExpiresAt.Value,
 	}
 	if err := a.GDB.Create(&row).Error; err != nil {
 		a.internal(c, err)
@@ -175,27 +239,31 @@ func (a *App) mePlatformKeyUpdate(c *gin.Context) {
 	}
 	row := *rowPtr
 	var in struct {
-		Name      *string    `json:"name"`
-		Enabled   *bool      `json:"enabled"`
-		Scopes    *[]string  `json:"scopes"`
-		ExpiresAt *time.Time `json:"expires_at"`
+		Name      *string      `json:"name"`
+		Enabled   *bool        `json:"enabled"`
+		Scopes    *[]string    `json:"scopes"`
+		ExpiresAt nullableTime `json:"expires_at"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
+	// Track only the columns this request changes. A full Save(&row) would copy
+	// a stale `enabled`/`disabled_reason` snapshot back, undoing a staff-loss
+	// disable that landed between our read and write.
+	updates := map[string]any{}
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
 		if name == "" {
 			a.fail(c, http.StatusUnprocessableEntity, "name cannot be empty.")
 			return
 		}
-		row.Name = name
+		updates["name"] = name
 	}
 	if in.Enabled != nil {
-		row.Enabled = *in.Enabled
+		updates["enabled"] = *in.Enabled
 		if *in.Enabled {
-			row.DisabledReason = nil
+			updates["disabled_reason"] = nil
 		}
 	}
 	if in.Scopes != nil {
@@ -208,12 +276,19 @@ func (a *App) mePlatformKeyUpdate(c *gin.Context) {
 			a.fail(c, http.StatusUnprocessableEntity, "at least one scope is required.")
 			return
 		}
-		row.Scopes = database.JSONOf(scopes)
+		updates["scopes"] = database.JSONOf(scopes)
 	}
-	if in.ExpiresAt != nil {
-		row.ExpiresAt = in.ExpiresAt
+	if in.ExpiresAt.Set {
+		updates["expires_at"] = in.ExpiresAt.Value
 	}
-	if err := a.GDB.Save(&row).Error; err != nil {
+	if len(updates) > 0 {
+		if err := a.GDB.Model(&database.PlatformAPIKey{}).Where("id = ?", row.ID).
+			Updates(updates).Error; err != nil {
+			a.internal(c, err)
+			return
+		}
+	}
+	if err := a.GDB.First(&row, row.ID).Error; err != nil {
 		a.internal(c, err)
 		return
 	}
@@ -228,6 +303,9 @@ func (a *App) mePlatformKeyUpdate(c *gin.Context) {
 	}
 	if in.Scopes != nil {
 		detail["scopes"] = row.Scopes
+	}
+	if in.ExpiresAt.Set {
+		detail["expires_at"] = row.ExpiresAt
 	}
 	_ = a.audit(c, core.AuditInput{
 		Action: "platform_key.update", ActorSub: &sub, ActorName: actor,
@@ -299,8 +377,32 @@ func (a *App) mePlatformKeyRotate(c *gin.Context) {
 
 // mePlatformKeyScopes reports the scope catalogue, marking which entries the
 // caller may grant. The dashboard renders only the grantable ones.
+//
+// An owner editing another user's key may pass ?user_id=<id> to get the
+// catalogue capped to that user's *current* role — the same cap the update
+// endpoint enforces — so the picker never offers a scope the save would reject.
 func (a *App) mePlatformKeyScopes(c *gin.Context) {
 	uv := core.GetUser(c)
+	role := uv.Role
+	if raw := strings.TrimSpace(c.Query("user_id")); raw != "" {
+		targetID, err := strconv.Atoi(raw)
+		if err != nil {
+			a.fail(c, http.StatusUnprocessableEntity, "invalid user_id.")
+			return
+		}
+		if targetID != uv.User.ID {
+			if !uv.IsOwner() {
+				a.fail(c, http.StatusForbidden, "Only owners may inspect another user's scope catalogue.")
+				return
+			}
+			var target database.User
+			if err := a.GDB.Select("id", "role").First(&target, targetID).Error; err != nil {
+				a.fail(c, http.StatusNotFound, "User not found.")
+				return
+			}
+			role = target.Role
+		}
+	}
 	actions := core.Actions()
 
 	// The picker works in categories: every action is grouped under its category
@@ -314,7 +416,7 @@ func (a *App) mePlatformKeyScopes(c *gin.Context) {
 		if act.Tier == core.TierProviderKey {
 			continue
 		}
-		if !core.ScopeGrantableBy(uv.Role, act.Name) {
+		if !core.ScopeGrantableBy(role, act.Name) {
 			continue
 		}
 		if _, seen := byCategory[act.Category]; !seen {
@@ -336,14 +438,14 @@ func (a *App) mePlatformKeyScopes(c *gin.Context) {
 	}
 
 	var broad []gin.H
-	if core.ScopeGrantableBy(uv.Role, core.ScopeRead) {
+	if core.ScopeGrantableBy(role, core.ScopeRead) {
 		broad = append(broad, gin.H{
 			"scope": core.ScopeRead, "summary": wildcardScopeSummary(core.ScopeRead),
 		})
 	}
 
 	var providers []providerScopeRef
-	if core.IsOwner(uv.Role) {
+	if core.IsOwner(role) {
 		a.GDB.Model(&database.Provider{}).Select("id", "slug", "name").
 			Order("slug").Find(&providers)
 	}
@@ -351,8 +453,8 @@ func (a *App) mePlatformKeyScopes(c *gin.Context) {
 		providers = []providerScopeRef{}
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"broad": broad, "categories": categories, "role": uv.Role,
-		"can_manage_provider_keys": core.IsOwner(uv.Role),
+		"broad": broad, "categories": categories, "role": role,
+		"can_manage_provider_keys": core.IsOwner(role),
 		"providers":                providers,
 	})
 }

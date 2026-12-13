@@ -6,7 +6,8 @@ The **Models** page lists all available model IDs on the platform, one card per 
 
 - The **exposed model ID** you use when calling (e.g. `fast-coder`; upstream model IDs are never
   advertised to you).
-- An optional **display name** and **description** set by staff.
+- The model **brand icon**, an optional **display name** and **description** set by staff, and the
+  **provider name** serving it.
 - A concise live health state — **Healthy / Degraded / Unavailable / Learning** — plus the best
   recent request success rate and average time to first token. The row stays hidden while data is insufficient.
 - Regular exposed models use dynamic routing based on recent success, time to first token, and failures.
@@ -42,8 +43,9 @@ Use the model's **exposed model ID** as the `model` field in your request. See [
 
 ## Model detail
 
-Clicking any model card opens a **model detail dialog**: the full description, capabilities / modalities,
-context and output limits, how many role groups grant access, the recent health summary (status, success
+Clicking any model card opens a **model detail dialog**: the brand, full description, a **regular /
+passthrough** marker, capabilities / modalities, context and output limits, how many role groups grant
+access, the recent health summary (status, success
 rate, average TTFT, throughput in tok/s — output tokens over the total duration, prompt tokens excluded, streamed requests only, hidden above the model throughput display ceiling — sample count) and — staff only — each upstream candidate's own
-success rate / TTFT / sample count and cooldown. Members see only the model's own information and the
-aggregated health, never the upstreams.
+success rate / TTFT / sample count and cooldown, plus inline route / edit / role-group / delete actions.
+Members see only the model's own information and the aggregated health, never the upstreams.

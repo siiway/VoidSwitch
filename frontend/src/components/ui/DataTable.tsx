@@ -139,6 +139,7 @@ export function DataTable({
   pinFirstColumn,
   stickyHeader,
   className,
+  style,
   ...rest
 }: DataTableProps) {
   const styles = useStyles();
@@ -172,7 +173,7 @@ export function DataTable({
           pinFirstColumn && pinned && styles.pinned,
           className,
         )}
-        style={minWidth ? { minWidth } : undefined}
+        style={{ minWidth, ...style }}
         {...rest}
       >
         {children}

@@ -153,10 +153,8 @@ func (a *App) mergePassthroughVirtuals(exposed []services.ModelEntryView, isStaf
 	var virtuals []services.ModelEntryView
 	for pi := range providers {
 		p := &providers[pi]
-		var list []string
-		database.DecodeJSON(p.PassthroughModels, &list)
-		for _, entry := range list {
-			exposedID := parsePassthroughExposed(entry)
+		for _, entry := range services.ReadMappings(p.PassthroughModels) {
+			exposedID := entry.Exposed
 			modelID := p.Slug + "/" + exposedID
 			if taken[modelID] {
 				continue

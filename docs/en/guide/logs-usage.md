@@ -17,6 +17,16 @@ From top to bottom the page shows:
 - **Over time** — a time series of requests and tokens, with an extra **average TTFT** column per period.
 - **By user / By token / By model / By provider** — usage rankings per dimension; click an entry to open the corresponding requests in the log browser.
 
+The **Over time** section's heading carries a switch for how the chart follows the page's time range:
+**Overview** (the default — a trailing overview that does not move with the range), **Follow · one series**
+(one series at a granularity picked for the range) and **Follow · tabs** (the day / week / month / year
+tabs, clipped to the range). The choice is kept for this browser.
+
+The by-user / by-token / by-model / by-provider tables can be **sorted** by clicking a heading
+(ascending → descending → the default token order), and each one has its own **rows per page** and pager;
+the "show" selector still limits how many rows of that table take part. The page size is kept per table,
+for this browser.
+
 In the staff **by user** breakdown, usernames are clickable: clicking one opens a popup with that user's **activity heatmap**
 (the same heatmap as at the bottom of the dashboard — daily token usage, cumulative / peak, longest task duration, and streak).
 
@@ -34,25 +44,35 @@ The **Logs** page has two views:
   arrives (ignoring control frames such as `message_start` / `ping`), not the time to the first network byte.
 - **Audit** *(staff)* — an administrative record of who changed what.
 
-Use filters to narrow the results, and use the paginator to browse pages:
+Filtering, sorting and paging all happen on the **server**: the whole matching set is filtered, then
+sorted, and only then is a page cut from it — so moving to the next page never repeats or skips a row.
+The filter bar starts with a single **Add filter** button:
 
-- **Request** logs can be filtered by **model**, **user**, **token** (all "search + select" dropdowns where you can type a keyword to filter and then select),
-  **provider** (a plain dropdown selection), **client IP** (free text — partial match, `*` / `?` wildcards supported, e.g. `10.0.*`),
-  **status code** (free text), and **request status** (a dropdown:
-  in progress / completed / cancelled / error / terminated). For the status code you can enter a specific number (e.g. `404`),
-  or enter just a single digit `2` / `3` / `4` / `5` and blur the field, and it will be auto-completed to `2xx` / `3xx` / `4xx` / `5xx`,
-  matching all status codes in that class.
-- **Audit** logs can be filtered by **scope**, **action**, **target type**, **actor** (search + select), and **IP** / **User-Agent**
-  text. IP and UA are partial matches and support the `*` (matches any characters) and `?` (matches a single character) wildcards,
-  e.g. `10.0.*` or `curl/*`.
-- Both views support filtering by **time range**: the **Time** dropdown offers quick ranges such as "All time / Last 1 hour / Last 24 hours /
-  Last 7 days / Last 30 days"; selecting "Custom" expands two date-time inputs so you can specify the exact start and end moments.
-  When you pick a quick range, the current moment is fixed as the window boundary, so the range stays stable across paging or refresh and does not silently drift over time.
-- **Click** any value directly in the table (for requests: user / token / model / status / client IP; for audit: actor / scope / action / target /
-  IP / UA) to fill it into the corresponding filter.
-- Text filters (the request status code, and the audit IP / User-Agent) are **debounced** as you type, only issuing a query a moment after you stop typing,
-  so filtering-as-you-type is smoother and doesn't refresh on every keystroke. When any filter (including the time range) is active,
-  a **Clear filters** button appears on the right of the filter bar to restore the unfiltered state in one click.
+- Each filter is one row, `[field] [operator] [value]`; the field, the operator and the candidate values
+  are searchable, and a choice applies at once. Click an applied filter to edit it, use its × to remove
+  just that one, and remove the last one to get back to the unfiltered table.
+- Request logs can be filtered on **ID**, **time**, **user**, **token**, **model**, **provider**,
+  **client IP**, **request status**, **status code**, **TTFT**, **duration**, **tokens** and
+  **attempts**. Audit logs can be filtered on **ID**, **time**, **actor**, **scope**, **action**,
+  **target type**, **IP**, **User-Agent** and **credential**. A field or operator outside that list is
+  rejected with `400` rather than silently returning an unfiltered page.
+- Conditions are combined with **and**. Text fields offer contains / does not contain / prefix / equals /
+  does not equal / is in / is not in / is empty / is not empty; numbers offer comparisons and sets;
+  times offer before / after / between; dropdown fields such as request status or actor accept a
+  multi-select "is in / is not in".
+- The user and token fields also match the **displayed name**, so typing a person's name finds the rows
+  they produced.
+- **Click** any value in the table (for requests: user / token / model / request status / status code /
+  client IP; for audit: actor / scope / action / target / IP / UA) to add it as a filter.
+- Click a **column heading** to order the list (ascending → descending → newest first, the default). The
+  order and the filters are kept in the address bar, so a reload or a shared link comes back to the same
+  rows. The ID is always the tie-breaker, which keeps paging stable.
+- The **pager** underneath shows the current range and the total, jumps to a page and to the first / last
+  page, and offers a **rows per page** choice. That choice is kept for this browser; a viewer who never
+  changed it keeps following the **logs page size** setting (`logs_page_size`).
+- Request and audit logs remember separate layouts. Use **Display options** to hide, reorder or reset columns. Dragging a divider shifts the following columns together. Drag a heading's right edge
+  to resize it and double-click to restore the default. The column layout is also this browser's only.
+- Any change of the filter set or the order starts again from the first page.
 
 ### Live log stream (SSE)
 
@@ -67,6 +87,10 @@ When connected, newly written request-log rows appear automatically at the top o
   setting (`sse_max_connections_per_user`, default 2; `0` = unlimited), shared with health streams; exceeding it returns `429`.
   Mind this limit if you keep several browser tabs open for the same account.
 - On a dropped connection (e.g. a timeout or a network blip) the stream stops and shows a notice — click connect again to resume.
+- While connected, **rows kept while streaming** appears under the table: how many of the newest rows the
+  stream keeps in the browser before dropping the oldest. The value belongs to this browser (300 by
+  default); a large one makes the table lag. Without the live stream the table pages normally and the
+  value does not apply.
 
 Token exchanges for An OAuth provider's login/refresh and "fetch models from API" are counted in the **Requests** log too. They
 are not model inference requests, so the model column shows a synthetic value: `<oauth-login>`,

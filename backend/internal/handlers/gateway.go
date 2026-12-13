@@ -81,10 +81,8 @@ func (a *App) visiblePassthroughModels(token *database.VoidToken, uv *core.UserV
 	exposedByID := make(map[string]string, len(candidates))
 	for pi := range providers {
 		p := &providers[pi]
-		var list []string
-		database.DecodeJSON(p.PassthroughModels, &list)
-		for _, entry := range list {
-			exposed, _, _ := services.ParsePassthroughEntry(entry)
+		for _, entry := range services.ReadMappings(p.PassthroughModels) {
+			exposed := entry.Exposed
 			if exposed == "" {
 				continue
 			}

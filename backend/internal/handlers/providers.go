@@ -86,6 +86,10 @@ func (a *App) providersList(c *gin.Context) {
 		v.SupportsImport = adapter.CanImport()
 		v.SupportsRefresh = adapter.CanRefresh()
 		v.SupportsOAuth = adapter.CanOAuth()
+		v.CatalogState, v.CatalogModelCount, v.CatalogLastSuccess, v.CatalogAnomaly =
+			services.CatalogStateForProvider(a.GDB, p)
+		// The legacy `models` field now reflects the operator-entered extra set.
+		v.Models = providerCatalogExtraClientModels(a.GDB, p.ID)
 		if !uv.IsOwner() {
 			// Redact secret config from non-owners.
 			for k := range v.ExtraHeaders {
@@ -98,26 +102,30 @@ func (a *App) providersList(c *gin.Context) {
 }
 
 type providerPayload struct {
-	Name                           *string          `json:"name"`
-	Slug                           *string          `json:"slug"`
-	Type                           *string          `json:"type"`
-	BaseURL                        *string          `json:"base_url"`
-	Enabled                        *bool            `json:"enabled"`
-	Models                         *[]string        `json:"models"`
-	BalanceURL                     *string          `json:"balance_url"`
-	ExtraHeaders                   *map[string]any  `json:"extra_headers"`
-	TimeoutSeconds                 *int             `json:"timeout_seconds"`
-	RetryOnZeroToken               *bool            `json:"retry_on_zero_token"`
-	DropOpenCodeIdentityBlock      *bool            `json:"drop_opencode_identity_block"`
-	NormalizeDeveloperRoleToSystem *bool            `json:"normalize_developer_role_to_system"`
-	NodeGroupID                    *int             `json:"node_group_id"`
-	KeySelectMode                  *string          `json:"key_select_mode"`
-	RateLimitCooldownSeconds       *int             `json:"rate_limit_cooldown_seconds"`
-	PassthroughEnabled             *bool            `json:"passthrough_enabled"`
-	PassthroughModels              *[]string        `json:"passthrough_models"`
-	NewAPIMode                     *string          `json:"new_api_mode"`
-	ProtectedErrorRetryEnabled     *bool            `json:"protected_error_retry_enabled"`
-	SelectiveIgnoreRules           *json.RawMessage `json:"selective_ignore_rules"`
+	SyncEnabled                    *bool                          `json:"sync_enabled"`
+	SyncInterval                   *int                           `json:"sync_interval_seconds"`
+	SyncURL                        *string                        `json:"sync_url"`
+	Name                           *string                        `json:"name"`
+	Slug                           *string                        `json:"slug"`
+	Type                           *string                        `json:"type"`
+	BaseURL                        *string                        `json:"base_url"`
+	Enabled                        *bool                          `json:"enabled"`
+	Models                         *[]string                      `json:"models"`
+	BalanceURL                     *string                        `json:"balance_url"`
+	ExtraHeaders                   *map[string]any                `json:"extra_headers"`
+	TimeoutSeconds                 *int                           `json:"timeout_seconds"`
+	RetryOnZeroToken               *bool                          `json:"retry_on_zero_token"`
+	DropOpenCodeIdentityBlock      *bool                          `json:"drop_opencode_identity_block"`
+	NormalizeDeveloperRoleToSystem *bool                          `json:"normalize_developer_role_to_system"`
+	NodeGroupID                    *int                           `json:"node_group_id"`
+	KeySelectMode                  *string                        `json:"key_select_mode"`
+	RateLimitCooldownSeconds       *int                           `json:"rate_limit_cooldown_seconds"`
+	PassthroughEnabled             *bool                          `json:"passthrough_enabled"`
+	PassthroughModels              *[]string                      `json:"passthrough_models"`
+	PassthroughMappings            *[]services.PassthroughMapping `json:"passthrough_mappings"`
+	NewAPIMode                     *string                        `json:"new_api_mode"`
+	ProtectedErrorRetryEnabled     *bool                          `json:"protected_error_retry_enabled"`
+	SelectiveIgnoreRules           *json.RawMessage               `json:"selective_ignore_rules"`
 }
 
 func (a *App) providerCreate(c *gin.Context) {
@@ -165,11 +173,43 @@ func (a *App) providerCreate(c *gin.Context) {
 	if in.Models != nil {
 		p.Models = database.JSONOf(*in.Models)
 	}
-	applyProviderPatch(&p, &in)
+	if err := applyProviderPatch(&p, &in); err != nil {
+		a.fail(c, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 
-	if err := a.GDB.Create(&p).Error; err != nil {
+	var auto bool
+	if err := a.GDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&p).Error; err != nil {
+			return err
+		}
+		row, err := services.LoadCatalogSync(tx, p.ID)
+		if err != nil {
+			return err
+		}
+		if in.SyncEnabled != nil {
+			row.Enabled = *in.SyncEnabled
+		}
+		if in.SyncInterval != nil {
+			row.IntervalSeconds = max(0, *in.SyncInterval)
+		}
+		if in.SyncURL != nil {
+			row.SyncURL = strings.TrimSpace(*in.SyncURL)
+		}
+		auto = p.Enabled && row.Enabled
+		if err := tx.Save(row).Error; err != nil {
+			return err
+		}
+		if in.Models != nil {
+			return providerCatalogReplaceClientModels(tx, p.ID, *in.Models)
+		}
+		return nil
+	}); err != nil {
 		a.internal(c, err)
 		return
+	}
+	if auto && a.QueueCatalog != nil {
+		a.QueueCatalog(p.ID)
 	}
 	sub, name := uv.User.Sub, services.BuildUserView(uv.User).Username
 	var sensitive map[string]any
@@ -208,6 +248,8 @@ func (a *App) providerUpdate(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
+	oldBase := services.ProviderBaseURL(&p)
+	oldType, oldEnabled := p.Type, p.Enabled
 	if in.Name != nil && *in.Name != p.Name {
 		var clash int64
 		a.GDB.Model(&database.Provider{}).Where("name = ? AND id <> ?", *in.Name, p.ID).Count(&clash)
@@ -220,8 +262,34 @@ func (a *App) providerUpdate(c *gin.Context) {
 		s := a.uniqueSlug(*in.Slug, p.ID)
 		p.Slug = s
 	}
-	applyProviderPatch(&p, &in)
-	if err := a.GDB.Save(&p).Error; err != nil {
+	if err := applyProviderPatch(&p, &in); err != nil {
+		a.fail(c, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := a.GDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&p).Error; err != nil {
+			return err
+		}
+		base := services.ProviderBaseURL(&p)
+		if base != oldBase || p.Type != oldType || p.Enabled != oldEnabled {
+			updates := map[string]any{"config_version": gorm.Expr("config_version + 1")}
+			if base != oldBase || p.Type != oldType {
+				updates["auth_failed"] = false
+				updates["last_attempt_at"] = nil
+				updates["empty_pending"] = false
+			}
+			if services.CatalogOrigin(base) != services.CatalogOrigin(oldBase) || p.Type != oldType {
+				updates["sync_key_id"] = nil
+			}
+			if err := tx.Model(&database.ProviderCatalogSync{}).Where("provider_id = ?", p.ID).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+		if in.Models != nil {
+			return providerCatalogReplaceClientModels(tx, p.ID, *in.Models)
+		}
+		return nil
+	}); err != nil {
 		a.internal(c, err)
 		return
 	}
@@ -242,6 +310,9 @@ func (a *App) providerOut(c *gin.Context, p *database.Provider) {
 	ad := providers.GetAdapter(p)
 	v.SupportsBalance = ad.GetBalanceURL() != ""
 	v.SupportsImport, v.SupportsRefresh, v.SupportsOAuth = ad.CanImport(), ad.CanRefresh(), ad.CanOAuth()
+	v.CatalogState, v.CatalogModelCount, v.CatalogLastSuccess, v.CatalogAnomaly =
+		services.CatalogStateForProvider(a.GDB, p)
+	v.Models = providerCatalogExtraClientModels(a.GDB, p.ID)
 	c.JSON(http.StatusOK, v)
 }
 
@@ -376,7 +447,7 @@ func (a *App) providerFetchModelKeys(c *gin.Context) {
 }
 
 // applyProviderPatch applies non-nil payload fields to the provider row.
-func applyProviderPatch(p *database.Provider, in *providerPayload) {
+func applyProviderPatch(p *database.Provider, in *providerPayload) error {
 	if in.Name != nil {
 		p.Name = *in.Name
 	}
@@ -388,9 +459,6 @@ func applyProviderPatch(p *database.Provider, in *providerPayload) {
 	}
 	if in.Enabled != nil {
 		p.Enabled = *in.Enabled
-	}
-	if in.Models != nil {
-		p.Models = database.JSONOf(*in.Models)
 	}
 	if in.BalanceURL != nil {
 		v := *in.BalanceURL
@@ -427,9 +495,11 @@ func applyProviderPatch(p *database.Provider, in *providerPayload) {
 	if in.PassthroughEnabled != nil {
 		p.PassthroughEnabled = *in.PassthroughEnabled
 	}
-	if in.PassthroughModels != nil {
-		p.PassthroughModels = database.JSONOf(*in.PassthroughModels)
+	mappings, err := services.EncodeMappings(p.PassthroughModels, in.PassthroughModels, in.PassthroughMappings)
+	if err != nil {
+		return err
 	}
+	p.PassthroughModels = mappings
 	if in.NewAPIMode != nil {
 		p.NewAPIMode = *in.NewAPIMode
 	}
@@ -439,6 +509,7 @@ func applyProviderPatch(p *database.Provider, in *providerPayload) {
 	if in.SelectiveIgnoreRules != nil {
 		p.SelectiveIgnoreRules = database.JSON(*in.SelectiveIgnoreRules)
 	}
+	return nil
 }
 
 // RegisterProviderRoutes wires /api/admin/providers.

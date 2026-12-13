@@ -13,7 +13,7 @@ import {
   Textarea,
   tokens,
 } from "@fluentui/react-components";
-import { AddRegular } from "@fluentui/react-icons";
+import { AddRegular, StackRegular } from "@fluentui/react-icons";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -212,8 +212,9 @@ function ModelPickerDialog({
                 <ErrorText error={models.error} />
               ) : visible.length === 0 ? (
                 <EmptyState
-                  title={t("tokens.noModelsToPick" as TK)}
-                  description={t("tokens.noModelsToPickHint" as TK)}
+                  icon={<StackRegular />}
+                  title={t((search.trim() ? "common.emptyResults" : "tokens.noModelsToPick") as TK)}
+                  description={t((search.trim() ? "common.emptyResultsDesc" : "tokens.noModelsToPickHint") as TK)}
                 />
               ) : (
                 visible.map((group) => (

@@ -185,10 +185,8 @@ func (a *App) matchPassthrough(model string) *passthroughModel {
 	if !p.Enabled || !p.PassthroughEnabled {
 		return nil
 	}
-	var list []string
-	database.DecodeJSON(p.PassthroughModels, &list)
-	for _, e := range list {
-		if parsePassthroughExposed(e) == exposed {
+	for _, e := range services.ReadMappings(p.PassthroughModels) {
+		if e.Exposed == exposed {
 			return &passthroughModel{provider: &p}
 		}
 	}

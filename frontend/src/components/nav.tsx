@@ -114,7 +114,14 @@ export function visibleNav(access: NavAccess): NavSection[] {
 }
 
 /** The documentation's URL in the reader's language. */
-export function docsUrl(lang: string): string {
-  return lang === "en" ? `${DOCS_URL}en/` : DOCS_URL;
+export function docsUrl(lang: string, configured?: string): string {
+  let base = DOCS_URL;
+  if (configured && URL.canParse(configured)) {
+    const url = new URL(configured);
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
+      base = url.href.replace(/\/+$/, "") + "/";
+    }
+  }
+  return lang.toLowerCase().startsWith("en") ? `${base}en/` : base;
 }
 

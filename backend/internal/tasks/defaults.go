@@ -59,6 +59,17 @@ func RegisterDefaults(m *Manager, db *gorm.DB, secretKey string) {
 			return nil
 		},
 	})
+	// Catalog sync ticks often; each provider's own interval decides whether it
+	// actually syncs this pass.
+	m.Register(&Task{
+		Name:        "provider_catalog_sync",
+		IntervalKey: "provider_catalog_sync_tick_seconds",
+		MinInterval: 60,
+		Tick: func(ctx context.Context) error {
+			services.RunCatalogSyncPass(ctx, db, secretKey)
+			return nil
+		},
+	})
 }
 
 // reconcilePendingLogs marks stale "pending" request logs as terminated, safe

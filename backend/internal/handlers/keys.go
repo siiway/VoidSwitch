@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/siiway/voidswitch/internal/constants"
 	"github.com/siiway/voidswitch/internal/core"
@@ -242,7 +243,15 @@ func (a *App) keysUpdate(c *gin.Context) {
 	if in.Pool != nil {
 		k.Pool = *in.Pool
 	}
-	if err := a.GDB.Save(&k).Error; err != nil {
+	if err := a.GDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&k).Error; err != nil {
+			return err
+		}
+		if in.Key == nil && in.Status == nil && in.Enabled == nil {
+			return nil
+		}
+		return tx.Model(&database.ProviderCatalogSync{}).Where("provider_id = ? AND sync_key_id = ?", pid, kid).Updates(map[string]any{"config_version": gorm.Expr("config_version + 1"), "last_attempt_at": nil, "auth_failed": k.Status != "active", "last_error": nil, "consecutive_failures": 0}).Error
+	}); err != nil {
 		a.internal(c, err)
 		return
 	}
@@ -252,12 +261,20 @@ func (a *App) keysUpdate(c *gin.Context) {
 func (a *App) keysDelete(c *gin.Context) {
 	pid, _ := strconv.Atoi(c.Param("id"))
 	kid, _ := strconv.Atoi(c.Param("kid"))
-	res := a.GDB.Where("id = ? AND provider_id = ?", kid, pid).Delete(&database.ApiKey{})
-	if res.Error != nil {
-		a.internal(c, res.Error)
+	var deleted int64
+	err := a.GDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&database.ProviderCatalogSync{}).Where("provider_id = ? AND sync_key_id = ?", pid, kid).Updates(map[string]any{"sync_key_id": nil, "config_version": gorm.Expr("config_version + 1"), "auth_failed": true, "last_error": "sync credential deleted"}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ? AND provider_id = ?", kid, pid).Delete(&database.ApiKey{})
+		deleted = res.RowsAffected
+		return res.Error
+	})
+	if err != nil {
+		a.internal(c, err)
 		return
 	}
-	if res.RowsAffected == 0 {
+	if deleted == 0 {
 		a.fail(c, http.StatusNotFound, "Key not found.")
 		return
 	}

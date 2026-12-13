@@ -60,6 +60,7 @@ func main() {
 	}
 	defer rdb.Close()
 	services.SetSettingsRedis(rdb)
+	services.SetCatalogRedis(rdb)
 
 	// Seed settings + special groups, then load into cache.
 	if err := services.EnsureSettingsDefaults(db.Gorm); err != nil {
@@ -93,6 +94,17 @@ func main() {
 
 	handlers.SetClientIPHeader(cfg.Server.ClientIPHeader)
 	app := &handlers.App{DB: db, GDB: db.Gorm, Cfg: cfg, RDB: rdb, Tasks: taskMgr}
+	workerCtx, stopCatalog := context.WithCancel(ctx)
+	queue := make(chan int, 128)
+	app.QueueCatalog = func(id int) {
+		select {
+		case queue <- id:
+		default:
+		}
+	}
+	for range 3 {
+		go services.RunCatalogWorker(workerCtx, db.Gorm, cfg.Server.SecretKey, queue)
+	}
 	// Operator-side upstream calls (OAuth login/refresh, provider catalog fetch)
 	// are written to request_logs through the same connection.
 	services.RecordInternalCall = app.RecordInternalCall
@@ -116,6 +128,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stopCatalog()
 	slog.Info("shutting down")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -180,11 +193,13 @@ func buildRouter(app *handlers.App, cfg *config.Settings) *gin.Engine {
 			handlers.RegisterStatsRoutes(admin, app)
 			handlers.RegisterSettingsRoutes(admin, app)
 			handlers.RegisterProviderRoutes(admin, app)
+			handlers.RegisterProviderCatalogRoutes(admin, app)
 			handlers.RegisterKeyRoutes(admin, app)
 			handlers.RegisterNodeRoutes(admin, app)
 			handlers.RegisterRoleGroupRoutes(admin, app)
 			handlers.RegisterUserRoutes(admin, app)
 			handlers.RegisterAdminTokenRoutes(admin, app)
+			handlers.RegisterAdminPlatformKeyRoutes(admin, app)
 			handlers.RegisterRevealRoutes(admin, app)
 		}
 	}

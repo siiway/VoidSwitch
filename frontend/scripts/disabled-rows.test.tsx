@@ -128,13 +128,21 @@ describe("disabled table records", () => {
       const rows = Array.from(host.querySelectorAll("tbody tr"));
       expect(rows).toHaveLength(2);
       expect(rows[1].className).not.toBe(rows[0].className);
+      // Columns are addressable by heading rather than by position: the table
+      // lets a viewer hide and reorder its own columns.
+      const columnIndex = (heading: string) =>
+        Array.from(host.querySelectorAll("thead th")).findIndex((th) =>
+          th.textContent?.trim() === heading,
+        );
+      const statusColumn = columnIndex(i18n.t("providers.status"));
+      expect(statusColumn).toBeGreaterThanOrEqual(0);
       for (const [index, row] of rows.entries()) {
-        const status = row.querySelectorAll("td")[5];
+        const status = row.querySelectorAll("td")[statusColumn];
         expect(status.textContent).toBe(i18n.t(index === 0 ? "common.enabled" : "common.disabled"));
         expect(status.querySelector("button")).toBeNull();
         await act(async () => { (status as HTMLElement).click(); });
         expect(mutations).toHaveLength(0);
-        const actions = row.querySelectorAll("td")[6];
+        const actions = row.querySelectorAll("td")[statusColumn + 1];
         expect(actions.querySelector(`[aria-label="${i18n.t("common.delete")}"]`) !== null).toBe(role === "owner");
       }
       const toggle = rows[1].querySelector<HTMLButtonElement>(`button[aria-label="${i18n.t("common.enable")}"]`);

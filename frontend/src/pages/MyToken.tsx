@@ -1,15 +1,7 @@
 import {
   Badge,
   Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Divider,
-  Field,
-  Input,
   Tab,
   TabList,
   TableBody,
@@ -30,6 +22,7 @@ import {
   CopyRegular,
   DeleteRegular,
   EditRegular,
+  KeyRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
 import { useState } from "react";
@@ -38,13 +31,16 @@ import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
 import { writeClipboard } from "../lib/clipboard";
 import { useSiteConfig } from "../site/SiteConfigContext";
+import { docsUrl } from "../components/nav";
 import { useFormatNumber } from "../lib/formatNumber";
 import type { ModelEntry, VoidToken, VoidTokenWithSecret } from "../api/types";
 import {
   ErrorText,
   DataTable,
+  EmptyState,
   Loading,
   PageHeader,
+  FormOverlay,
   formatDate,
   useAsync,
   useConfirm,
@@ -52,7 +48,7 @@ import {
   useRowClasses,
 } from "../components/ui";
 import { buildOpencodeConfig, type ModelInfo } from "../lib/opencodeConfig";
-import { ModelSelectField } from "../components/ModelSelectField";
+import { TokenForm, liftsRestriction } from "../components/TokenForm";
 import { SecretDialog } from "./Tokens";
 
 interface Usage {
@@ -139,22 +135,17 @@ export function MyToken() {
   const { t, i18n } = useTranslation();
   const fmt = useFormatNumber();
   type TK = keyof Translations;
-  // Public docs site (English lives under /en/); track the dashboard language.
-  const docsBase =
-    i18n.language === "en"
-      ? "https://voidswitch.siiway.page/en"
-      : "https://voidswitch.siiway.page";
   const tokensList = useAsync<VoidToken[]>(() => api.get("/api/me/tokens"));
   const usage = useAsync<Usage>(() => api.get("/api/me/usage"));
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("default");
-  const [allowed, setAllowed] = useState("");
+  const [allowed, setAllowed] = useState<string[]>([]);
   const [secret, setSecret] = useState<VoidTokenWithSecret | null>(null);
   const [client, setClient] = useState("openai");
   const [pluginVersion, setPluginVersion] = useState<"v2" | "v1">("v2");
   const [editing, setEditing] = useState<VoidToken | null>(null);
   const [editName, setEditName] = useState("");
-  const [editAllowed, setEditAllowed] = useState("");
+  const [editAllowed, setEditAllowed] = useState<string[]>([]);
   const { config: siteConfig } = useSiteConfig();
 
   // The manual (no-script) OpenCode config is only built once the user expands
@@ -200,19 +191,15 @@ export function MyToken() {
   }
 
   async function create() {
-    const allowed_models = allowed
-      .split(/[\n,]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
     try {
       const created = await api.post<VoidTokenWithSecret>("/api/me/tokens", {
-        name,
-        allowed_models,
+        name: name.trim() || "default",
+        allowed_models: allowed,
       });
       setSecret(created);
       setCreating(false);
       setName("default");
-      setAllowed("");
+      setAllowed([]);
       tokensList.reload();
       usage.reload();
     } catch (e) {
@@ -297,18 +284,24 @@ export function MyToken() {
   function openEdit(token: VoidToken) {
     setEditing(token);
     setEditName(token.name);
-    setEditAllowed((token.allowed_models ?? []).join("\n"));
+    setEditAllowed(token.allowed_models ?? []);
   }
 
   async function saveEdit() {
     if (!editing) return;
+    if (liftsRestriction(editing.allowed_models ?? [], editAllowed)) {
+      const ok = await confirm({
+        title: t("tokens.liftConfirmTitle" as TK),
+        message: t("tokens.liftConfirmMsg" as TK),
+        confirmLabel: t("common.save" as TK),
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     try {
       await api.patch(`/api/me/tokens/${editing.id}`, {
         name: editName.trim() || "default",
-        allowed_models: editAllowed
-          .split(/[\n,]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        allowed_models: editAllowed,
       });
       setEditing(null);
       tokensList.reload();
@@ -563,7 +556,7 @@ export function MyToken() {
                     components={{
                       code: <code />,
                       strong: <strong />,
-                      docs: <a href={`${docsBase}/guide/opencode`} target="_blank" rel="noreferrer" />,
+                      docs: <a href={`${docsUrl(i18n.language, siteConfig.docs_url)}guide/opencode`} target="_blank" rel="noreferrer" />,
                     }}
                   />
                 </Text>
@@ -608,7 +601,7 @@ export function MyToken() {
           icon={<AddRegular />}
           onClick={() => {
             setName("default");
-            setAllowed("");
+            setAllowed([]);
             setCreating(true);
           }}
           data-shortcut="apply"
@@ -617,37 +610,37 @@ export function MyToken() {
         </Button>
       </div>
 
-      <Dialog open={creating} onOpenChange={(_, d) => !d.open && setCreating(false)}>
-        <DialogSurface style={{ maxWidth: 640 }}>
-          <DialogBody>
-            <DialogTitle>{t("myToken.createTitle" as TK)}</DialogTitle>
-            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <Field label={t("myToken.newTokenName" as TK)}>
-                <Input value={name} onChange={(_, d) => setName(d.value)} />
-              </Field>
-              <ModelSelectField
-                label={t("tokens.allowedModelsHint" as TK)}
-                hint={t("tokens.allowedModelsNote" as TK)}
-                value={allowed}
-                onChange={setAllowed}
-              />
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setCreating(false)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" onClick={create} data-shortcut="save">
-                {t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      <FormOverlay
+        open={creating}
+        onClose={() => setCreating(false)}
+        title={t("myToken.createTitle" as TK)}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={create} data-shortcut="save">
+              {t("common.create" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <TokenForm
+          name={name}
+          allowedModels={allowed}
+          onChange={(d) => {
+            setName(d.name);
+            setAllowed(d.allowedModels);
+          }}
+        />
+      </FormOverlay>
 
       {tokensList.loading ? (
         <Loading />
       ) : tokensList.error ? (
         <ErrorText error={tokensList.error} />
+      ) : !tokensList.data?.length ? (
+        <EmptyState icon={<KeyRegular />} title={t("tokens.emptyTitle" as TK)} description={t("tokens.emptyDesc" as TK)} />
       ) : (
         <DataTable ariaLabel={t("myToken.title" as TK)}>
           <TableHeader>
@@ -658,6 +651,7 @@ export function MyToken() {
               <TableHeaderCell>{t("myToken.tokens" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("tokens.status" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("myToken.lastUsed" as TK)}</TableHeaderCell>
+              <TableHeaderCell>{t("tokens.created" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("myToken.actions" as TK)}</TableHeaderCell>
             </TableRow>
           </TableHeader>
@@ -682,6 +676,9 @@ export function MyToken() {
                 </TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
                   {formatDate(token.last_used_at)}
+                </TableCell>
+                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+                  {formatDate(token.created_at)}
                 </TableCell>
                 <TableCell>
                   <Tooltip content={t("common.edit" as TK)} relationship="label">
@@ -740,26 +737,35 @@ export function MyToken() {
       )}
 
       <SecretDialog secret={secret} onClose={() => setSecret(null)} />
-      <Dialog open={editing !== null} onOpenChange={(_, d) => !d.open && setEditing(null)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("tokens.renameTitle" as TK)}</DialogTitle>
-            <DialogContent>
-              <Field label={t("myToken.name" as TK)}>
-                <Input value={editName} onChange={(_, d) => setEditName(d.value)} />
-              </Field>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setEditing(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" onClick={saveEdit} data-shortcut="save">
-                {t("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+      <FormOverlay
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={t("tokens.editTitle" as TK)}
+        dirty={
+          editing !== null &&
+          (editName !== editing.name ||
+            JSON.stringify(editAllowed) !== JSON.stringify(editing.allowed_models ?? []))
+        }
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={saveEdit} data-shortcut="save">
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <TokenForm
+          name={editName}
+          allowedModels={editAllowed}
+          onChange={(d) => {
+            setEditName(d.name);
+            setEditAllowed(d.allowedModels);
+          }}
+        />
+      </FormOverlay>
     </div>
   );
 }

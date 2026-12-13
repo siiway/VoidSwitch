@@ -7,6 +7,7 @@ import "encoding/json"
 // DefaultSettingsJSON is the canonical map of runtime-tunable settings seeded
 // into the settings table on first boot (matches Python DEFAULT_SETTINGS).
 var DefaultSettingsJSON = map[string]json.RawMessage{
+	"docs_url":                               json.RawMessage(`"https://voidswitch.siiway.page/"`),
 	"announcements_home_count":               json.RawMessage("3"),
 	"audit_log_retention_days":               json.RawMessage("0"),
 	"auto_disable_zero_balance":              json.RawMessage("true"),
@@ -46,6 +47,9 @@ var DefaultSettingsJSON = map[string]json.RawMessage{
 	"node_rank_gamma":                        json.RawMessage("1000.0"),
 	"opencode_default_model":                 json.RawMessage("\"claude-opus-4-8\""),
 	"opencode_small_model":                   json.RawMessage("\"claude-haiku-4-5-20251001\""),
+	"provider_catalog_sync_interval_seconds": json.RawMessage("21600"),
+	"provider_catalog_sync_concurrency":      json.RawMessage("3"),
+	"provider_catalog_sync_tick_seconds":     json.RawMessage("300"),
 	"platform_api_rate_limit_max_requests":   json.RawMessage("30"),
 	"platform_api_rate_limit_window_seconds": json.RawMessage("20"),
 	"proxy_probe_interval_seconds":           json.RawMessage("120"),

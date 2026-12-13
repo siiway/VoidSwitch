@@ -131,9 +131,12 @@ Owner-only (use `require_owner` on the backend and gate the control with `isOwne
 
 ### Shared building blocks (`components/ui/`)
 
-- SiiWay components (`PageHeader`-family, `DataList`, `Pagination`, `Settings*`, …) come from `@siiway/ui-react`; VoidSwitch-specific pieces (refresh button, dense `DataTable`, toasts, confirm, click-to-copy) live in `components/ui/`. Import both through `components/ui` — one import line per page.
+- SiiWay owns reusable controls, toast presentation, form surfaces, filters, column controls and pagination. Keep requests, routes, preference keys, access decisions, `useNotify`, `useConfirm`, `DataTable` and copy actions in VoidSwitch. Import shared controls through `components/ui`.
+- Use searchable single/multi selection for user-generated, dynamic or potentially long choices. Short fixed enums may use a plain selector. Filters are optional, removable and clearable, including keyword and date range. Join committed conditions with AND. Group membership defaults to any, capabilities to all; expose the operator. Do not submit incomplete drafts.
+- Validate fields and operators server-side. Filter all rows before pinning and sorting within groups, then paginate. Pins never affect routing. Reset page and selection on filter changes. Select this page before offering all matching rows, and show the count before bulk actions. Preserve primary, selection and action columns. Interactive cells, resize handles and their keyboard events must not open details or change sorting.
 - `PageHeader` owns the refresh button — pass `onRefresh` (+ `refreshing` to keep the icon spinning); don't roll a bespoke refresh button.
-- `Pager` is the one paginator (item-based `offset`/`limit`, wrapping the library's `Pagination`); the Logs page size is the runtime `logs_page_size` setting, surfaced on the public `/api/auth/config`.
+- Reuse `Pager` (offset/limit over `Pagination`); `logs_page_size` is the Logs fallback when a viewer has no preference. Keep filters, sort, page, tab and detail in `lib/queryState.ts`. Store page size, layout, pins, form style and display preferences via `lib/prefs.ts` scoped by site, account, page and table. Retain on logout. Never store drafts or credentials there.
+- New create/edit/detail forms follow `useOverlayMode`; short confirmations stay centered. Compare drafts against initial values and pass `dirty` to `FormOverlay` for inline discard and keep-editing actions. Preserve the draft and focus when editing continues.
 - Use `useAsync`, `useNotify`, `useConfirm`, `DataTable`, `EmptyState`, `Loading`, `ErrorText` rather than re-implementing.
 - Density is a theme concern: spacing is tightened once in `theme/ThemeProvider.tsx`. Pages never pass `size="small"` to shrink controls.
 - Click-to-copy: `CopyButton` / `CopyIdText` / `CopyField` (detail rows) / `CopyableCode` (bodies) — a user should never hand-select an ID or a JSON blob.
@@ -146,7 +149,7 @@ Owner-only (use `require_owner` on the backend and gate the control with `isOwne
 
 ### Role groups & model access
 
-- `moderator` (staff) can always call every model. Other users need a role group that the model lists in `allowed_role_group_ids`; membership is auto-evaluated from Prism team mappings at login. Per-model and batch model edits both go through `/api/models` / `/api/models/batch`.
+- Staff bypass model group membership checks only. Always intersect the token owner's current access with the token allowlist; malformed restrictions fail closed. Other users need a role group that the model lists in `allowed_role_group_ids`; membership is auto-evaluated from Prism team mappings at login. Discovery does not grant access or enable passthrough.
 - Batch OpenCode config edits support **merge** (deep-merge into each model's existing config — `_deep_merge`, nested dicts combined, lists/scalars replaced) and **overwrite**.
 
 ### Proxy switching
@@ -159,7 +162,7 @@ Owner-only (use `require_owner` on the backend and gate the control with `isOwne
 
 **Rules** (also apply to any wrapper that owns focus management: Popover, Drawer, etc.):
 
-- Never conditionally mount / unmount content inside a Dialog. Toggle visibility with `display: none` / `display: block` (or `visibility: hidden`) so the DOM tree stays stable.
+- Keep form controls mounted inside a Dialog or Drawer. Toggle controlled sections with `display: none` / `display: block` so the DOM tree stays stable.
 - Never use native `<details>` / `<summary>` inside a Dialog. Toggling `open` on `<details>` shows/hides its children, which counts as the same focusable-set change. Use a controlled collapsible: a `Button` + React state + a `<div style={{ display: open ? "block" : "none" }}>` wrapper.
 
 ```tsx
