@@ -1,4 +1,4 @@
-# opencode-voidswitch（V1 — 旧版）
+# opencode-voidswitch（V1 — 已停止维护）
 
 > **这是面向 OpenCode 1.x 的 V1 插件。** 它基于 `@opencode-ai/plugin` 与 V1 的
 > `server()` 入口。若使用 OpenCode 2.x，请改用

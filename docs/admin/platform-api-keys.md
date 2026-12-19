@@ -1,5 +1,7 @@
 # 平台 API Key
 
+Owner 和 Co-owner 可点击创建按钮旁的眼睛图标，在「Reveal 密钥」中输入完整密钥，查看匹配的平台 API Key 名称、编号、所属用户和状态。「全部」范围也包含平台 API Key。查询不会显示密钥原文。
+
 **平台 API Key**（`vsapi-…`）是管理人员（owner / co-owner / admin）专用的自动化
 凭据。一把 Key 同时驱动两个入口：
 

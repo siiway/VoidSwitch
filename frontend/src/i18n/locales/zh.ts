@@ -1191,6 +1191,8 @@ const zh: Translations = {
     scope: "范围",
     scope_provider: "提供商 Key",
     scope_token: "Void-Token",
+    scope_platform: "平台 API Key",
+    expired: "已过期",
     scope_all: "全部",
     reveal: "Reveal",
     failed: "Reveal 失败",
@@ -1672,7 +1674,7 @@ const zh: Translations = {
     status: "状态",
     opencodeDesc: "一行命令即可自动将 VoidSwitch 提供商添加到你的 <code>opencode.json</code>。",
     pluginV2: "OpenCode 2.x（V2 插件）",
-    pluginV1: "OpenCode 1.x（V1 插件）",
+    pluginV1: "OpenCode 1.x（V1，已停止维护）",
     pluginV2Desc:
       "<strong>推荐</strong>使用。通过 OpenCode 原生提供商 API 注册 VoidSwitch 提供商——无需编辑 <code>opencode.json</code>，并启用推理 <strong>effort</strong>、fast mode、自适应思考与 1M 上下文。",
     pluginV1Desc:

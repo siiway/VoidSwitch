@@ -13,6 +13,14 @@ import { Rpc } from "@opencode/plugin/rpc";
 export interface SyncResult {
   ok: boolean;
   note: string;
+  conflicts?: DefaultModelConflict[];
+}
+
+export interface DefaultModelConflict {
+  id: string;
+  key: "model" | "small_model";
+  current: string;
+  recommended: string;
 }
 
 /** The gateway the server part resolves to, plus why (`option`|`env`|`config`|`install`|`default`). */
@@ -97,6 +105,40 @@ export const VoidSwitchRpc = Rpc.define({
     /** Refresh the model catalog from the gateway and persist it. */
     syncModels: {
       input: { type: "object", properties: {}, additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          note: { type: "string" },
+          conflicts: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                key: { type: "string", enum: ["model", "small_model"] },
+                current: { type: "string" },
+                recommended: { type: "string" },
+              },
+              required: ["id", "key", "current", "recommended"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["ok", "note"],
+        additionalProperties: false,
+      },
+    },
+    defaultModelDecide: {
+      input: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          choice: { type: "string", enum: ["keep", "use"] },
+        },
+        required: ["id", "choice"],
+        additionalProperties: false,
+      },
       output: {
         type: "object",
         properties: { ok: { type: "boolean" }, note: { type: "string" } },

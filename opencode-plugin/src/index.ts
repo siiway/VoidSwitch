@@ -38,6 +38,7 @@ import {
   type DisplaySettings,
   type McpStatusInfo,
   type SyncResult,
+  type DefaultModelConflict,
 } from "./rpc";
 import {
   appendFileSync,
@@ -657,16 +658,13 @@ function persistModels(infos: ModelInfo[], display: DisplaySettings): void {
   }
 }
 
-/**
- * Sync OpenCode's top-level `model` selector from the gateway's recommended
- * default. Values are written as `voidswitch/<id>`. An unset key is filled
- * silently; a key holding a *different* value is left untouched (V2 commands run
- * without an interactive prompt, so we never overwrite the user's choice).
- */
-function persistDefaultModels(remote: {
-  defaultModel?: string;
-  smallModel?: string;
-}): string[] {
+function persistDefaultModels(
+  remote: {
+    defaultModel?: string;
+    smallModel?: string;
+  },
+  onConflict?: (conflict: Omit<DefaultModelConflict, "id">) => boolean,
+): string[] {
   const notes: string[] = [];
   const path = opencodeConfigPath();
   if (!existsSync(path)) {
@@ -705,6 +703,11 @@ function persistDefaultModels(remote: {
       notes.push(`${t.label}: set to ${want}`);
       continue;
     }
+    if (
+      typeof cur === "string" &&
+      onConflict?.({ key: t.key, current: cur, recommended: want })
+    )
+      continue;
     notes.push(`${t.label}: kept "${cur}" (gateway recommends "${want}")`);
   }
 
@@ -1489,11 +1492,95 @@ export default Plugin.define({
     // RPC (drives the TUI part's palette commands; never touches a session)
     // --------------------------------------------------------------------- //
 
-    /** Refresh the catalog from the gateway and persist it (RPC entry). */
+    let syncRevision = 0;
+    const pendingDefaults = new Map<
+      string,
+      {
+        conflict: DefaultModelConflict;
+        path: string;
+        gateway: string;
+        decisionKey: string;
+      }
+    >();
+    const defaultDecisionPath = () =>
+      join(
+        process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"),
+        "opencode",
+        "voidswitch-default-models.json",
+      );
+    function readDefaultDecisions(): Record<string, string> {
+      try {
+        const value: unknown = JSON.parse(
+          readFileSync(defaultDecisionPath(), "utf8"),
+        );
+        return isPlainObject(value) ? (value as Record<string, string>) : {};
+      } catch {
+        return {};
+      }
+    }
+    async function decideDefaultModel(input: unknown): Promise<SyncResult> {
+      const { id, choice } = (input ?? {}) as {
+        id?: unknown;
+        choice?: unknown;
+      };
+      const pending =
+        typeof id === "string" ? pendingDefaults.get(id) : undefined;
+      if (!pending || (choice !== "keep" && choice !== "use"))
+        return {
+          ok: false,
+          note: "Model recommendation expired; sync again. Local configuration kept.",
+        };
+      if (pending.path !== opencodeConfigPath() || pending.gateway !== gateway)
+        return {
+          ok: false,
+          note: "Configuration or gateway changed; sync again. Local configuration kept.",
+        };
+      try {
+        const raw = readFileSync(pending.path, "utf8");
+        const cfg = JSON.parse(stripJsonc(raw));
+        const { key, current, recommended } = pending.conflict;
+        if (cfg?.[key] !== current)
+          return {
+            ok: false,
+            note: "Local model changed; sync again. Local configuration kept.",
+          };
+        if (choice === "use") {
+          cfg[key] = recommended;
+          writeFileSync(
+            pending.path,
+            JSON.stringify(cfg, null, detectIndent(raw)) + "\n",
+          );
+        }
+        const path = defaultDecisionPath();
+        const decisions = readDefaultDecisions();
+        decisions[pending.decisionKey] = choice;
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify(decisions, null, 2) + "\n", {
+          mode: 0o600,
+        });
+        pendingDefaults.delete(pending.conflict.id);
+        return {
+          ok: true,
+          note: `${key}: ${choice === "use" ? `set to ${recommended}` : `kept ${current}`}`,
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          note: `Could not save model choice: ${String(error)}`,
+        };
+      }
+    }
     async function syncNow(): Promise<SyncResult> {
+      const revision = ++syncRevision;
+      pendingDefaults.clear();
+      const stale = { ok: false, note: "Gateway or sync changed; sync again." };
       const { ok, note, defaults } = await syncModels();
+      if (revision !== syncRevision) return stale;
       if (!ok) return { ok: false, note };
-      const infos = await fetchModels(await currentToken());
+      const token = await currentToken();
+      if (revision !== syncRevision) return stale;
+      const infos = await fetchModels(token);
+      if (revision !== syncRevision) return stale;
       if (infos === FALLBACK_MODEL_INFOS)
         return {
           ok: false,
@@ -1503,13 +1590,40 @@ export default Plugin.define({
             'Run "opencode auth login", pick VoidSwitch and paste a fresh vs-… token.',
         };
       persistModels(infos, display);
+      const conflicts: DefaultModelConflict[] = [];
+      const decisions = readDefaultDecisions();
       const notes = [
         note,
         `${infos.length} models written to config.`,
-        ...persistDefaultModels(defaults),
+        ...persistDefaultModels(defaults, (conflict) => {
+          const path = opencodeConfigPath();
+          const decisionKey = JSON.stringify([
+            path,
+            gateway,
+            conflict.key,
+            conflict.current,
+            conflict.recommended,
+          ]);
+          if (
+            decisions[decisionKey] === "keep" ||
+            decisions[decisionKey] === "use"
+          )
+            return true;
+          const id = crypto.randomUUID();
+          const item = { ...conflict, id };
+          pendingDefaults.set(id, {
+            conflict: item,
+            path,
+            gateway,
+            decisionKey,
+          });
+          conflicts.push(item);
+          return true;
+        }),
       ];
       await registerModels(infos);
-      return { ok: true, note: notes.join("\n") };
+      if (revision !== syncRevision) return stale;
+      return { ok: true, note: notes.join("\n"), conflicts };
     }
 
     /** Point the plugin at another gateway; empty resets to the default. */
@@ -1525,6 +1639,8 @@ export default Plugin.define({
         }
       }
       persistBaseUrl(url || undefined);
+      syncRevision++;
+      pendingDefaults.clear();
       const next = url ? { url, source: "config" } : resolveGateway();
       gateway = next.url.replace(/\/+$/, "");
       gatewaySource = next.source;
@@ -1588,6 +1704,7 @@ export default Plugin.define({
       }
       await ctx.rpc.register(VoidSwitchRpc, {
         syncModels: async () => syncNow(),
+        defaultModelDecide: async (input) => decideDefaultModel(input),
         displayGet: async () => display,
         displaySet: async (input) =>
           setDisplay((input ?? {}) as Partial<DisplaySettings>),

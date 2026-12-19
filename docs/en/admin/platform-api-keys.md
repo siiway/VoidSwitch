@@ -1,5 +1,7 @@
 # Platform API Keys
 
+Owners and co-owners can click the eye icon beside Create and enter a full key in **Reveal key** to see its name, ID, owner and status. **All** also includes platform API keys. Results never display the full key.
+
 A **Platform API Key** (`vsapi-…`) is an automation credential reserved for staff
 (owner / co-owner / admin). One key drives both surfaces:
 

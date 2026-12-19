@@ -9,7 +9,7 @@ The plugin comes in **two generations**, matching OpenCode's two plugin APIs:
 | Plugin            | OpenCode | SDK                   | Entrypoint   |
 | ----------------- | -------- | --------------------- | ------------ |
 | **V2** (recommended) | 2.x      | `@opencode/plugin`    | `setup(ctx)` |
-| V1 (legacy)       | 1.x      | `@opencode-ai/plugin` | `server()`   |
+| V1 (no longer maintained) | 1.x      | `@opencode-ai/plugin` | `server()`   |
 
 They are **not interchangeable**: a V1 plugin does not run in OpenCode 2, and vice versa. If you are unsure which you
 have, run `opencode --version` first.
@@ -44,7 +44,7 @@ gateway from the palette (**VoidSwitch: set gateway URL**), reset it there (subm
 new host — the persisted value outranks the baked one. To switch hosts on reinstall you can also pass it
 explicitly: `VOIDSWITCH_GATEWAY=https://… curl -fsSL …/install.sh | sh`.
 
-## One-line install (V1, legacy)
+## One-line install (V1, no longer maintained)
 
 If you have not upgraded to OpenCode 2 yet, install the legacy plugin with `?v=1`:
 
@@ -149,6 +149,8 @@ The plugin reads the platform model catalog. Press `Ctrl+P` to open the command 
 access to and that are not hidden, and it also syncs the recommended `model` / `small_model` top-level selectors. The
 palette command runs through the plugin's RPC in the background and **never writes a message to the session** (the old
 `/sync-models` slash command was removed, because slash commands always produce a session message).
+
+V2 fills unset default and small models automatically. When a local value differs, the first sync prompts you to keep it (the default) or use the recommendation. The same pair of values for that setting, config file and gateway won't prompt again after your choice. Esc defers the decision until the next sync. Without an interactive menu, your local value stays in place.
 
 Two paths exist outside the palette: run `opencode auth login`, pick VoidSwitch and paste the token again (the catalog
 refreshes automatically), or run **VoidSwitch: set gateway URL** from the palette to switch gateways (it refreshes and

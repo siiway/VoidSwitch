@@ -23,7 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import { UserHandle, useNotify } from "./ui";
 
-type Scope = "provider" | "token" | "all";
+type Scope = "provider" | "token" | "platform" | "all";
 
 interface ProviderMatch {
   provider_id: number;
@@ -50,6 +50,12 @@ interface TokenMatch {
 }
 
 interface RevealResult {
+  platform_matches?: Array<
+    Pick<TokenMatch, "name" | "owner_id" | "owner_name" | "owner_nickname" | "enabled"> & {
+      key_id: number;
+      expires_at: string | null;
+    }
+  >;
   provider_matches: ProviderMatch[];
   token_matches: TokenMatch[];
 }
@@ -95,7 +101,11 @@ export function KeyRevealDialog({
     onClose();
   }
 
-  const total = (result?.provider_matches.length ?? 0) + (result?.token_matches.length ?? 0);
+  const platformMatches = result?.platform_matches ?? [];
+  const total =
+    (result?.provider_matches.length ?? 0) +
+    (result?.token_matches.length ?? 0) +
+    platformMatches.length;
 
   return (
     <Dialog open={open} onOpenChange={(_, d) => !d.open && close()}>
@@ -105,9 +115,30 @@ export function KeyRevealDialog({
           <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {result ? (
               total === 0 ? (
-                <Text style={{ color: tokens.colorNeutralForeground3 }}>{t("reveal.noMatches" as TK)}</Text>
+                <Text style={{ color: tokens.colorNeutralForeground3 }}>
+                  {t("reveal.noMatches" as TK)}
+                </Text>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {platformMatches.map((m) => (
+                    <div key={`platform-${m.key_id}`}>
+                      <Text weight="semibold" block>
+                        {t("reveal.scope_platform" as TK)} · {m.name} #{m.key_id}
+                      </Text>
+                      <Text block style={{ color: tokens.colorNeutralForeground3 }}>
+                        <UserHandle
+                          handle={m.owner_name || `#${m.owner_id}`}
+                          nickname={m.owner_nickname}
+                        />
+                        {" · "}
+                        {!m.enabled
+                          ? t("common.disabled" as TK)
+                          : m.expires_at && Date.parse(m.expires_at) <= Date.now()
+                            ? t("reveal.expired" as TK)
+                            : t("common.enabled" as TK)}
+                      </Text>
+                    </div>
+                  ))}
                   {result.provider_matches.map((m) => (
                     <div key={`p-${m.provider_id}-${m.key_id}`}>
                       <Text weight="semibold" block>
@@ -127,7 +158,9 @@ export function KeyRevealDialog({
                         <UserHandle
                           handle={m.owner_name || `#${m.owner_id}`}
                           nickname={m.owner_nickname}
-                        /> · {m.total_requests} / {m.total_tokens} · {m.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
+                        />{" "}
+                        · {m.total_requests} / {m.total_tokens} ·{" "}
+                        {m.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
                       </Text>
                       <Button
                         size="small"
@@ -150,7 +183,12 @@ export function KeyRevealDialog({
             ) : (
               <>
                 <Field label={t("reveal.key" as TK)}>
-                  <Input type="text" autoComplete="off" value={secret} onChange={(_, d) => setSecret(d.value)} />
+                  <Input
+                    type="password"
+                    autoComplete="off"
+                    value={secret}
+                    onChange={(_, d) => setSecret(d.value)}
+                  />
                 </Field>
                 <Field label={t("reveal.scope" as TK)}>
                   <Dropdown
@@ -158,8 +196,10 @@ export function KeyRevealDialog({
                     selectedOptions={[scope]}
                     onOptionSelect={(_, d) => d.optionValue && setScope(d.optionValue as Scope)}
                   >
-                    {(["provider", "token", "all"] as Scope[]).map((s) => (
-                      <Option key={s} value={s}>{t(`reveal.scope_${s}` as TK)}</Option>
+                    {(["provider", "token", "platform", "all"] as Scope[]).map((s) => (
+                      <Option key={s} value={s}>
+                        {t(`reveal.scope_${s}` as TK)}
+                      </Option>
                     ))}
                   </Dropdown>
                 </Field>
@@ -167,9 +207,16 @@ export function KeyRevealDialog({
             )}
           </DialogContent>
           <DialogActions>
-            <Button appearance="secondary" onClick={close}>{t("common.close" as TK)}</Button>
+            <Button appearance="secondary" onClick={close}>
+              {t("common.close" as TK)}
+            </Button>
             {!result ? (
-              <Button appearance="primary" icon={busy ? <Spinner size="tiny" /> : <EyeRegular />} disabled={busy || !secret.trim()} onClick={reveal}>
+              <Button
+                appearance="primary"
+                icon={busy ? <Spinner size="tiny" /> : <EyeRegular />}
+                disabled={busy || !secret.trim()}
+                onClick={reveal}
+              >
                 {t("reveal.reveal" as TK)}
               </Button>
             ) : null}

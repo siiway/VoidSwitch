@@ -1,18 +1,23 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { StrictMode, act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { RendererProvider, createDOMRenderer } from "@fluentui/react-components";
+import { FluentProvider, RendererProvider, createDOMRenderer } from "@fluentui/react-components";
 import "../src/i18n";
 import { ThemeProvider } from "../src/theme/ThemeProvider";
 import { Pager, ToastProvider, useNotify } from "../src/components/ui";
 import type { Notify } from "../src/components/ui/feedback";
 
 const window = new GlobalWindow({ url: "http://localhost/" });
-Object.assign(globalThis, {
+const globals = {
   window,
   document: window.document,
   navigator: window.navigator,
+  NodeFilter: window.NodeFilter,
+  HTMLElement: window.HTMLElement,
+  Element: window.Element,
+  Event: window.Event,
+  CustomEvent: window.CustomEvent,
   localStorage: window.localStorage,
   sessionStorage: window.sessionStorage,
   location: window.location,
@@ -22,12 +27,45 @@ Object.assign(globalThis, {
   matchMedia: window.matchMedia.bind(window),
   getComputedStyle: window.getComputedStyle.bind(window),
   IS_REACT_ACT_ENVIRONMENT: true,
+};
+
+let descriptors: Map<string, PropertyDescriptor | undefined>;
+const animations: { element: HTMLElement; duration: number; cancel: () => void }[] = [];
+const rules: string[] = [];
+let ruleSpy: ReturnType<typeof spyOn>;
+let animateDescriptor: PropertyDescriptor | undefined;
+beforeEach(() => {
+  descriptors = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  Object.assign(globalThis, globals);
+  animations.length = 0;
+  rules.length = 0;
+  const insertRule = window.CSSStyleSheet.prototype.insertRule;
+  ruleSpy = spyOn(window.CSSStyleSheet.prototype, "insertRule").mockImplementation(function (this: CSSStyleSheet, rule: string, index?: number) {
+    rules.push(rule);
+    return insertRule.call(this, rule, index);
+  });
+  animateDescriptor = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, "animate");
+  Object.defineProperty(window.HTMLElement.prototype, "animate", {
+    configurable: true,
+    value(this: HTMLElement, _: unknown, options: KeyframeAnimationOptions) {
+      const animation = { element: this, duration: Number(options.duration), cancel: () => {} };
+      animations.push(animation);
+      return animation;
+    },
+  });
 });
 
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
+  ruleSpy.mockRestore();
+  if (animateDescriptor) Object.defineProperty(window.HTMLElement.prototype, "animate", animateDescriptor);
+  else Reflect.deleteProperty(window.HTMLElement.prototype, "animate");
+  for (const [key, descriptor] of descriptors) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
 });
 
 async function render(ui: ReactNode) {
@@ -43,7 +81,7 @@ async function render(ui: ReactNode) {
       <StrictMode>
         <RendererProvider renderer={createDOMRenderer(document)}>
           <ThemeProvider accent="#0078d4" locale="en">
-            {ui}
+            <FluentProvider targetDocument={document}>{ui}</FluentProvider>
           </ThemeProvider>
         </RendererProvider>
       </StrictMode>,
@@ -71,10 +109,6 @@ function notices() {
 
 function stack() {
   return document.querySelector<HTMLElement>('[role="list"]');
-}
-
-function ms(value: string) {
-  return value.endsWith("ms") ? Number.parseFloat(value) : Number.parseFloat(value) * 1000;
 }
 
 describe("ToastProvider through the app's useNotify", () => {
@@ -113,13 +147,11 @@ describe("ToastProvider through the app's useNotify", () => {
     const card = notices()[0];
     const style = window.getComputedStyle(surface);
     expect(style.position).toBe("fixed");
-    const top = surface.getBoundingClientRect().top;
-    expect(top).toBeGreaterThanOrEqual(52);
-    expect(top).toBeGreaterThanOrEqual(16);
+    const stackRules = rules.filter((rule) => Array.from(surface.classList).some((name) => rule.includes(`.${name}{`))).join("\n");
+    expect(stackRules).toContain("max(88px, env(safe-area-inset-top))");
+    expect(stackRules).toContain("min(360px, calc(100vw - 32px))");
     expect(style.pointerEvents).toBe("none");
-    const box = card.getBoundingClientRect();
-    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
-    expect(box.top).toBeGreaterThanOrEqual(top);
+    expect(window.getComputedStyle(card).pointerEvents).toBe("auto");
   });
 
   test("each intent keeps its own lifetime; an error is announced as an alert", async () => {
@@ -138,15 +170,15 @@ describe("ToastProvider through the app's useNotify", () => {
       const card = notices().find((node) => node.querySelector('[role="alert"], [role="status"]'))!;
       const role = card.querySelector('[role="alert"], [role="status"]')!.getAttribute("role");
       const bar = card.querySelector<HTMLElement>("[data-timer-status] div");
-      const animation = bar!.getAnimations()[0];
-      const duration = ms(animation.effect!.getTiming().duration as string);
+      const animation = animations.find((entry) => entry.element === bar)!;
+      expect(animation).toBeDefined();
       await act(async () => {
         card
           .querySelector<HTMLButtonElement>(`button[aria-label]`)!
           .click();
       });
       await nudge();
-      return { intent: intent ?? "info", role, duration: animation.effect!.getTiming().duration };
+      return { intent: intent ?? "info", role, duration: animation.duration };
     };
     expect(await budget("success")).toMatchObject({ role: "status", duration: 3000 });
     expect(await budget(undefined)).toMatchObject({ role: "status", duration: 3500 });
@@ -193,11 +225,11 @@ describe("ToastProvider through the app's useNotify", () => {
     const track = card.querySelector("[data-timer-status]")!;
     expect(track.getAttribute("data-timer-status")).toBe("running");
     await act(async () => {
-      card.dispatchEvent(new window.MouseEvent("mouseenter", { bubbles: false }));
+      card.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
     });
     expect(track.getAttribute("data-timer-status")).toBe("paused");
     await act(async () => {
-      card.dispatchEvent(new window.MouseEvent("mouseleave", { bubbles: false }));
+      card.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true }));
     });
     expect(track.getAttribute("data-timer-status")).toBe("running");
   });
@@ -213,20 +245,30 @@ describe("ToastProvider through the app's useNotify", () => {
         <Sender />
       </ToastProvider>,
     );
-    await act(async () => {
-      notify("Goes away", undefined, "info");
-    });
-    await act(async () => {
-      notify("Short", undefined, "success");
-    });
-    await nudge();
-    expect(notices()).toHaveLength(2);
+    const timers = spyOn(globalThis, "setTimeout");
+    let expiration;
+    try {
+      await act(async () => {
+        notify("Goes away", undefined, "info");
+      });
+      await act(async () => {
+        notify("Short", undefined, "success");
+      });
+      await nudge();
+      expect(notices()).toHaveLength(2);
+      expiration = timers.mock.calls.find((call) => call[1] === 3500)?.[0];
+    } finally {
+      timers.mockRestore();
+    }
+    expect(typeof expiration).toBe("function");
     const close = notices()[0].querySelector<HTMLButtonElement>("button")!;
     await act(async () => {
       close.click();
     });
     await nudge();
     expect(notices()).toHaveLength(1);
+    await act(async () => { (expiration as () => void)(); });
+    expect(notices()).toHaveLength(0);
   });
 
   test("the stack keeps no more than five notices", async () => {
@@ -255,7 +297,7 @@ describe("ToastProvider through the app's useNotify", () => {
 describe("Pager over the shared pagination", () => {
   test("maps a one-based page onto the page size", async () => {
     const pages: number[] = [];
-    await render(<Pager total={95} offset={0} limit={25} onChange={(offset) => pages.push(offset)} />);
+    await render(<Pager total={95} offset={0} limit={25} onChange={(offset) => pages.push(offset)} onLimitChange={() => {}} />);
     const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
     const byName = (pattern: RegExp) => buttons.find((node) => pattern.test(node.getAttribute("aria-label") ?? ""))!;
     await act(async () => {
@@ -268,15 +310,17 @@ describe("Pager over the shared pagination", () => {
   });
 
   test("a partial last page still reports the whole range", async () => {
-    await render(<Pager total={95} offset={75} limit={25} onChange={() => {}} />);
-    expect(document.body.textContent).toContain("4");
-    const rows = document.querySelector('[aria-label="per page"], select');
+    await render(<Pager total={95} offset={75} limit={25} onChange={() => {}} onLimitChange={() => {}} />);
+    expect(document.body.textContent).toContain("76");
+    expect(document.body.textContent).toContain("95");
+    const rows = document.querySelector('[role="combobox"]');
     expect(rows).not.toBeNull();
   });
 
   test("no page-size picker without a handler", async () => {
-    await render(<Pager total={10} offset={0} limit={10} onChange={() => {}} />);
-    expect(document.querySelector("select")).toBeNull();
+    await render(<Pager total={95} offset={0} limit={10} onChange={() => {}} />);
+    expect(document.querySelector('[role="combobox"]')).toBeNull();
+    expect(document.querySelector('button[aria-label*="Next"], button[aria-label*="next"]')).not.toBeNull();
   });
 
   test("changing the page size reports the size and returns to the first page", async () => {
@@ -291,10 +335,14 @@ describe("Pager over the shared pagination", () => {
         onLimitChange={(limit) => sizes.push(limit)}
       />,
     );
-    const select = document.querySelector<HTMLSelectElement>("select")!;
+    const select = document.querySelector<HTMLButtonElement>('[role="combobox"]')!;
     await act(async () => {
-      select.value = "50";
-      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      select.click();
+    });
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((node) => node.textContent === "50")!;
+    expect(option).toBeDefined();
+    await act(async () => {
+      option.click();
     });
     expect(sizes).toEqual([50]);
     expect(pages).toEqual([0]);

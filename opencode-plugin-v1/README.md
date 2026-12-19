@@ -1,4 +1,4 @@
-# opencode-voidswitch (V1 — legacy)
+# opencode-voidswitch (V1 — no longer maintained)
 
 > **This is the V1 plugin, for OpenCode 1.x.** It targets `@opencode-ai/plugin`
 > and the V1 `server()` entrypoint. For OpenCode 2.x use

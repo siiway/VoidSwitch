@@ -31,6 +31,7 @@ import {
   DeleteRegular,
   DismissRegular,
   EditRegular,
+  EyeRegular,
   KeyRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
@@ -39,6 +40,7 @@ import { useTranslation } from "react-i18next";
 import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { KeyRevealDialog } from "../components/KeyRevealDialog";
 import type {
   PlatformAPIKey,
   PlatformAPIKeyScopeCatalogue,
@@ -444,6 +446,7 @@ export function PlatformAPIKeys() {
   const notify = useNotify();
   const confirm = useConfirm();
   const { isOwner, user } = useAuth();
+  const [revealOpen, setRevealOpen] = useState(false);
   const overlayMode = useOverlayMode();
   // The cross-user view is owner/co-owner only and off by default: a staff
   // member's own keys are the normal case, and revealing everyone's should be a
@@ -800,6 +803,11 @@ export function PlatformAPIKeys() {
         >
           {t("platformApiKeys.create" as TK)}
         </Button>
+        {isOwner && (
+          <Tooltip content={t("reveal.title" as TK)} relationship="label">
+            <Button appearance="subtle" icon={<EyeRegular />} aria-label={t("reveal.title" as TK)} onClick={() => setRevealOpen(true)} />
+          </Tooltip>
+        )}
         {isOwner ? (
           <Tooltip
             content={t("platformApiKeys.ownerOnlyToggle" as TK)}
@@ -1015,6 +1023,7 @@ export function PlatformAPIKeys() {
       )}
 
       <SecretDialog created={created} onClose={() => setCreated(null)} />
+      {isOwner && revealOpen && <KeyRevealDialog open defaultScope="platform" onClose={() => setRevealOpen(false)} />}
 
       <FormOverlay
         open={creating}

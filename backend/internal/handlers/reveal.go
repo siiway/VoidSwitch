@@ -29,13 +29,14 @@ func (a *App) revealKeySearch(c *gin.Context) {
 		a.fail(c, http.StatusBadRequest, "Key is required.")
 		return
 	}
-	if scope != "provider" && scope != "token" && scope != "all" {
+	if scope != "provider" && scope != "token" && scope != "platform" && scope != "all" {
 		a.fail(c, http.StatusBadRequest, "Invalid reveal scope.")
 		return
 	}
 
 	providerMatches := []gin.H{}
 	tokenMatches := []gin.H{}
+	platformMatches := []gin.H{}
 
 	if scope == "provider" || scope == "all" {
 		var keys []database.ApiKey
@@ -71,7 +72,8 @@ func (a *App) revealKeySearch(c *gin.Context) {
 		if len(tokens) == 0 {
 			// Prefix pattern: split on a trailing marker and match token_prefix.
 			if prefix := revealPrefix(raw); prefix != "" {
-				a.GDB.Where("token_prefix LIKE ?", prefix+"%").Order("id").Find(&tokens)
+				pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(prefix) + "%"
+				a.GDB.Where("token_prefix LIKE ? ESCAPE '!'", pattern).Order("id").Find(&tokens)
 			}
 		}
 		for i := range tokens {
@@ -87,6 +89,35 @@ func (a *App) revealKeySearch(c *gin.Context) {
 		}
 	}
 
+	if scope == "platform" || scope == "all" {
+		var keys []database.PlatformAPIKey
+		query := a.GDB.Select("id", "user_id", "name", "enabled", "expires_at").
+			Preload("User", a.GDB.Select("id", "username", "name"))
+		if prefix := revealPrefix(raw); prefix != "" {
+			pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(prefix) + "%"
+			query = query.Where("key_prefix LIKE ? ESCAPE '!'", pattern)
+		} else if strings.Contains(raw, "…") {
+			query = query.Where("key_prefix = ?", raw)
+		} else {
+			query = query.Where("key_hash = ?", core.HashToken(raw))
+		}
+		if err := query.Order("id").Find(&keys).Error; err != nil {
+			a.internal(c, err)
+			return
+		}
+		for _, key := range keys {
+			owner := key.User
+			if owner == nil {
+				owner = &database.User{}
+			}
+			platformMatches = append(platformMatches, gin.H{
+				"key_id": key.ID, "name": key.Name, "owner_id": key.UserID,
+				"owner_name": owner.Username, "owner_nickname": owner.Name,
+				"enabled": key.Enabled, "expires_at": key.ExpiresAt,
+			})
+		}
+	}
+
 	// A search reveal exposes which providers or tokens hold a secret, so it is
 	// recorded even though the secret itself is only partially echoed.
 	uv := core.GetUser(c)
@@ -97,7 +128,8 @@ func (a *App) revealKeySearch(c *gin.Context) {
 			Scope: core.AuditScopeAdmin, TargetType: strPtr("key"),
 			Detail: map[string]any{
 				"scope": scope, "provider_matches": len(providerMatches),
-				"token_matches": len(tokenMatches),
+				"token_matches":    len(tokenMatches),
+				"platform_matches": len(platformMatches),
 			},
 			IP: strPtr(clientIP(c)),
 		})
@@ -105,6 +137,7 @@ func (a *App) revealKeySearch(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"provider_matches": providerMatches, "token_matches": tokenMatches,
+		"platform_matches": platformMatches,
 	})
 }
 
@@ -112,7 +145,7 @@ func (a *App) revealKeySearch(c *gin.Context) {
 // "vs-abc..." or "vs-abc*" (suffix-only patterns are unsupported for tokens).
 func revealPrefix(raw string) string {
 	for _, marker := range []string{"…", "...", "*"} {
-		if prefix, _, ok := strings.Cut(raw, marker); ok {
+		if prefix, ok := strings.CutSuffix(raw, marker); ok && prefix != "" {
 			return prefix
 		}
 	}

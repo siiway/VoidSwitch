@@ -339,6 +339,31 @@ export default Plugin.define({
                 rpc.syncModels({}),
               )) as SyncResult;
               toast(result.note, result.ok ? "success" : "error");
+              if (!result.ok || !hasMenu) return;
+              for (const conflict of result.conflicts ?? []) {
+                const choice = await context.ui.dialog.select<"keep" | "use">({
+                  title: `VoidSwitch: ${conflict.key}`,
+                  current: "keep",
+                  options: [
+                    {
+                      title: "Keep local model",
+                      value: "keep",
+                      description: conflict.current,
+                    },
+                    {
+                      title: "Use gateway recommendation",
+                      value: "use",
+                      description: conflict.recommended,
+                    },
+                  ],
+                });
+                if (choice === undefined) return;
+                const saved = (await callRpc(() =>
+                  rpc.defaultModelDecide({ id: conflict.id, choice }),
+                )) as SyncResult;
+                toast(saved.note, saved.ok ? "success" : "error");
+                if (!saved.ok) return;
+              }
             } catch (e) {
               toast(
                 `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
@@ -398,8 +423,8 @@ export default Plugin.define({
             }
             let current: DisplaySettings;
             try {
-              current = (await callRpc(
-                () => rpc.displayGet({}),
+              current = (await callRpc(() =>
+                rpc.displayGet({}),
               )) as DisplaySettings;
             } catch (e) {
               toast(

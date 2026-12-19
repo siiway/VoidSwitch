@@ -1220,6 +1220,8 @@ const en = {
     scope: "Scope",
     scope_provider: "Provider keys",
     scope_token: "Void-Tokens",
+    scope_platform: "Platform API Keys",
+    expired: "Expired",
     scope_all: "All",
     reveal: "Reveal",
     failed: "Reveal failed",
@@ -1713,7 +1715,7 @@ const en = {
     status: "Status",
     opencodeDesc: "One line adds the VoidSwitch provider to your <code>opencode.json</code> automatically.",
     pluginV2: "OpenCode 2.x (V2 plugin)",
-    pluginV1: "OpenCode 1.x (V1 plugin)",
+    pluginV1: "OpenCode 1.x (V1, no longer maintained)",
     pluginV2Desc:
       "The <strong>recommended</strong> generation. It registers the VoidSwitch provider through OpenCode's native provider API — no <code>opencode.json</code> editing, and it enables reasoning <strong>effort</strong>, fast mode, adaptive thinking and 1M context.",
     pluginV1Desc:

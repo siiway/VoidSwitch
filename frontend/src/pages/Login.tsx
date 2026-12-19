@@ -10,6 +10,7 @@
 
 import {
   Button,
+  Card,
   Divider,
   Field,
   MessageBar,
@@ -36,13 +37,21 @@ const useStyles = makeStyles({
   title: { margin: 0, letterSpacing: "-0.02em", textAlign: "center" },
   tagline: { color: tokens.colorNeutralForeground3, textAlign: "center" },
   returnBar: { width: "100%" },
-  backLink: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "4px",
-    fontSize: "13px",
-    color: tokens.colorNeutralForeground3,
-    "&:hover": { color: tokens.colorNeutralForeground1 },
+  card: {
+    width: "100%",
+    boxSizing: "border-box",
+    padding: "clamp(20px, 6vw, 36px)",
+    gap: tokens.spacingVerticalL,
+    borderRadius: tokens.borderRadiusXLarge,
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    boxShadow: tokens.shadow16,
+    overflowWrap: "anywhere",
+  },
+  heading: {
+    display: "grid",
+    gap: tokens.spacingVerticalXS,
+    marginBottom: tokens.spacingVerticalS,
   },
   footer: { color: tokens.colorNeutralForeground4, textAlign: "center" },
 });
@@ -93,93 +102,93 @@ export function Login() {
   const version = buildLabel(config);
 
   return (
-    <AuthShell maxWidth={380}>
+    <AuthShell maxWidth={440} gap={12}>
       <div style={{ position: "absolute", top: 12, right: 12 }}>
         <ThemeMenu label={t("login.toggleTheme" as TK)} />
       </div>
 
-      <div>
-        <Text size={600} weight="bold" className={styles.title} block>
-          {t("login.brand" as TK)}
-        </Text>
-        <Text size={300} className={styles.tagline} block>
-          {t("login.tagline" as TK)}
-        </Text>
-      </div>
-
-      {isSessionExpired() ? (
-        <MessageBar className={styles.returnBar} intent="info">
-          <MessageBarBody>{t("common.signInExpired" as TK)}</MessageBarBody>
-        </MessageBar>
-      ) : null}
-
-      {loading ? (
-        <div style={{ display: "grid", placeItems: "center", padding: 24 }}>
-          <Spinner size="small" label={t("login.checking" as TK)} />
+      <Card className={styles.card} appearance="subtle">
+        <div className={styles.heading}>
+          <Text as="h1" size={600} weight="bold" className={styles.title} block>
+            {t("login.brand" as TK)}
+          </Text>
+          <Text size={300} className={styles.tagline} block>
+            {t("login.tagline" as TK)}
+          </Text>
         </div>
-      ) : (
-        <>
-          <Button appearance="primary" size="large" onClick={startOAuth} disabled={busy}>
-            {t("login.signIn" as TK)}
-          </Button>
-          {config.dev_mode ? (
-            <>
-              <Divider>{t("login.devMode" as TK)}</Divider>
-              <Button
-                appearance="outline"
-                size="large"
-                onClick={() => void run(devLogin)}
-                disabled={busy}
-              >
-                {t("login.devSignIn" as TK)}
-              </Button>
-              <Text size={200} className={styles.tagline} block>
-                {t("login.devHint" as TK)}
-              </Text>
-            </>
-          ) : null}
-          {tokenOpen ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <Divider>{t("login.tokenDivider" as TK)}</Divider>
-              <Field label={t("login.tokenLabel" as TK)}>
-                <PasswordInput
-                  value={loginToken}
-                  disabled={busy}
-                  onChange={(_, d) => setLoginToken(d.value)}
-                  autoComplete="off"
-                />
-              </Field>
-              <Button
-                appearance="outline"
-                icon={<KeyRegular />}
-                disabled={busy || !loginToken.trim()}
-                onClick={() => void run(() => tokenLogin(loginToken.trim()))}
-              >
-                {t("login.tokenSubmit" as TK)}
-              </Button>
-            </div>
-          ) : null}
-          {error ? <MessageBar intent="error">{error}</MessageBar> : null}
-        </>
-      )}
 
-      <div style={{ display: "grid", gap: 4, justifyItems: "center" }}>
+        {isSessionExpired() ? (
+          <MessageBar className={styles.returnBar} intent="info">
+            <MessageBarBody>{t("common.signInExpired" as TK)}</MessageBarBody>
+          </MessageBar>
+        ) : null}
+
+        {loading ? (
+          <div style={{ display: "grid", placeItems: "center", padding: 24 }}>
+            <Spinner size="small" label={t("login.checking" as TK)} />
+          </div>
+        ) : (
+          <>
+            <Button appearance="primary" size="large" onClick={startOAuth} disabled={busy}>
+              {t("login.signIn" as TK)}
+            </Button>
+            {config.dev_mode ? (
+              <>
+                <Divider>{t("login.devMode" as TK)}</Divider>
+                <Button
+                  appearance="outline"
+                  size="large"
+                  onClick={() => void run(devLogin)}
+                  disabled={busy}
+                >
+                  {t("login.devSignIn" as TK)}
+                </Button>
+                <Text size={200} className={styles.tagline} block>
+                  {t("login.devHint" as TK)}
+                </Text>
+              </>
+            ) : null}
+            {tokenOpen ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <Divider>{t("login.tokenDivider" as TK)}</Divider>
+                <Field label={t("login.tokenLabel" as TK)}>
+                  <PasswordInput
+                    value={loginToken}
+                    disabled={busy}
+                    onChange={(_, d) => setLoginToken(d.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Button
+                  appearance="outline"
+                  icon={<KeyRegular />}
+                  disabled={busy || !loginToken.trim()}
+                  onClick={() => void run(() => tokenLogin(loginToken.trim()))}
+                >
+                  {t("login.tokenSubmit" as TK)}
+                </Button>
+              </div>
+            ) : null}
+            {error ? <MessageBar intent="error">{error}</MessageBar> : null}
+          </>
+        )}
+
         {!tokenOpen && !loading ? (
           <Button
             appearance="transparent"
-            size="small"
+            icon={<KeyRegular />}
             onClick={() => setTokenOpen(true)}
             style={{ color: tokens.colorNeutralForeground3 }}
           >
             {t("login.useToken" as TK)}
           </Button>
         ) : null}
-        {version ? (
-          <Text size={100} className={styles.footer}>
-            {t("nav.brand" as TK)} {version}
-          </Text>
-        ) : null}
-      </div>
+      </Card>
+      {version ? (
+        <Text size={100} className={styles.footer}>
+          {t("nav.brand" as TK)} {version}
+        </Text>
+      ) : null}
     </AuthShell>
   );
 }
