@@ -3,10 +3,21 @@
 // set back into typed values, and asking the server for a window.
 
 import type { FilterCondition, FilterField, FilterOperator } from "@siiway/ui-react";
+import { validFilter as validSharedFilter } from "@siiway/ui-react";
+
+export function validFilter(fields: FilterField[], condition: FilterCondition): boolean {
+  const field = fields.find((candidate) => candidate.id === condition.field);
+  if (field && (field.type === "text" || field.type === "number") &&
+      (condition.operator === "in" || condition.operator === "notIn")) {
+    return validSharedFilter([{ ...field, type: "choice" }], condition) &&
+      (field.type !== "number" || condition.values.every((value) => Number.isFinite(Number(value))));
+  }
+  return validSharedFilter(fields, condition);
+}
 
 /** The operators each field type offers, mirroring the server's whitelist. */
 export const OPERATORS_BY_TYPE: Record<FilterField["type"], FilterOperator[]> = {
-  text: ["eq", "ne", "contains", "notContains", "prefix", "in", "notIn", "empty", "notEmpty"],
+  text: ["eq", "ne", "contains", "notContains", "prefix", "wildcard", "in", "notIn", "empty", "notEmpty"],
   number: ["eq", "ne", "lt", "lte", "gt", "gte", "in", "notIn", "empty", "notEmpty"],
   time: ["before", "after", "between", "empty", "notEmpty"],
   boolean: ["eq", "ne", "empty", "notEmpty"],

@@ -77,7 +77,7 @@ var (
 		"req_status":  {Column: "req_status", Type: filterText},
 		"status_code": {Column: "status_code", Type: filterNumber},
 		"ttft":        {Column: "first_token_ms", Type: filterNumber},
-		"duration":    {Column: "duration_ms", Type: filterNumber},
+		"duration":    {Column: "latency_ms", Type: filterNumber},
 		"tokens":      {Column: "total_tokens", Type: filterNumber},
 		"attempts":    {Column: "attempts", Type: filterNumber},
 	}
@@ -99,7 +99,7 @@ var (
 // operatorsByType is the whitelist of operators each field type accepts. It
 // mirrors the FilterBuilder's own list: a type offers only what it can compare.
 var operatorsByType = map[filterValueType][]string{
-	filterText:   {"eq", "ne", "contains", "notContains", "prefix", "in", "notIn", "empty", "notEmpty"},
+	filterText:   {"eq", "ne", "contains", "notContains", "prefix", "wildcard", "in", "notIn", "empty", "notEmpty"},
 	filterNumber: {"eq", "ne", "lt", "lte", "gt", "gte", "in", "notIn", "empty", "notEmpty"},
 	filterTime:   {"before", "after", "between", "empty", "notEmpty"},
 	filterBool:   {"eq", "ne", "empty", "notEmpty"},
@@ -167,6 +167,12 @@ func applyLogFilter(q *gorm.DB, name string, field logFilterField, condition log
 	column := quoteIdentifier(field.Column)
 	op := condition.Operator
 	if unaryOperator(op) {
+		if field.Type != filterText {
+			if op == "empty" {
+				return q.Where(column + " IS NULL"), nil
+			}
+			return q.Where(column + " IS NOT NULL"), nil
+		}
 		if op == "empty" {
 			return q.Where("(" + column + " IS NULL OR " + column + " = '')"), nil
 		}
@@ -282,6 +288,8 @@ func applyLogFilter(q *gorm.DB, name string, field logFilterField, condition log
 		return q.Where(strings.Join(clauses, " AND "), args...), nil
 	case "prefix":
 		return like(likePattern(values[0], "", "%")), nil
+	case "wildcard":
+		return like(wildcardPattern(values[0])), nil
 	case "in":
 		if field.TextColumn != "" {
 			return q.Where("("+column+" IN ? OR "+quoteIdentifier(field.TextColumn)+" IN ?)", values, values), nil
@@ -305,6 +313,10 @@ func applyLogFilter(q *gorm.DB, name string, field logFilterField, condition log
 func likePattern(value, before, after string) string {
 	escaped := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(value)
 	return before + escaped + after
+}
+
+func wildcardPattern(value string) string {
+	return strings.NewReplacer("*", "%", "?", "_").Replace(likePattern(value, "", ""))
 }
 
 func parseFilterTime(value string) (time.Time, error) {

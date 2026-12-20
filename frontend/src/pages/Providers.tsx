@@ -72,8 +72,7 @@ import {
 } from "../components/ui";
 import { queryNumber, useQueryState } from "../lib/queryState";
 import { usePageSize, useOverlayMode, usePreference } from "../lib/prefs";
-import { FilterBuilder, FormOverlay, validFilter, ColumnOptions, ColumnResizeHandle, columnTableStyle, visibleColumns, nextSort, type ColumnLayout, type LayoutColumn, type ListSort } from "../components/ui";
-import type { FilterCondition, FilterField } from "@siiway/ui-react";
+import { FilterBuilder, FormOverlay, validFilter, ColumnOptions, ColumnResizeHandle, columnTableStyle, visibleColumns, nextSort, useColumnReorder, matchesWildcard, type FilterCondition, type FilterField, type ColumnLayout, type LayoutColumn, type ListSort } from "../components/ui";
 import { ProviderCatalogPanel } from "../components/ProviderCatalogPanel";
 import {
   CATALOG_STATE_COLORS,
@@ -505,6 +504,7 @@ export function Providers() {
     {id:"actions",label:t("providers.actions" as TK),width:280,required:true},
   ];
   const visible=visibleColumns(columns,layout);
+  const reorderColumn=useColumnReorder(columns,layout,setLayout);
   const [sortId,direction]=sortKey.split(":");
   const sort:ListSort|undefined=columns.some(c=>c.id===sortId&&c.id!=="actions")&&(direction==="asc"||direction==="desc")?{id:sortId,direction}:undefined;
   const [pinnedIds, setPinnedIds] = usePreference<number[]>("providers.table.pins", []);
@@ -675,7 +675,7 @@ export function Providers() {
     return [
       { id: "name", label: t("providers.name" as TK), type: "text" },
       { id: "slug", label: t("providers.slug" as TK), type: "text" },
-      { id: "base_url", label: t("providers.baseUrl" as TK), type: "text" },
+      { id: "base_url", label: t("providers.baseUrl" as TK), type: "text", allowEmpty: true },
       {
         id: "type",
         label: t("providers.type" as TK),
@@ -684,6 +684,7 @@ export function Providers() {
       },
       {
         id: "added_by",
+        allowEmpty: true,
         label: t("providers.addedBy" as TK),
         type: "choice",
         options: [...names].sort().map((v) => ({ value: v, label: v })),
@@ -748,6 +749,8 @@ export function Providers() {
         return !values.some((v) => s.includes(v));
       case "prefix":
         return s.startsWith(values[0] ?? "");
+      case "wildcard":
+        return matchesWildcard(s, c.values[0]);
       case "in":
         return values.includes(s);
       case "notIn":
@@ -1117,7 +1120,7 @@ export function Providers() {
                     aria-label={t("providers.selectPage" as TK).replace("{count}", String(pageProviders.length))}
                   />
                 </TableHeaderCell>
-                {visible.map(c=><TableHeaderCell key={c.id} style={{position:"relative",width:c.width,minWidth:c.width}}>
+                {visible.map(c=><TableHeaderCell key={c.id} {...reorderColumn(c.id)} style={{position:"relative",width:c.width,minWidth:c.width}}>
                   {c.id==="actions" ? c.label : <Button appearance="subtle" onClick={()=>{const next=nextSort(sort,c.id);setSortKey(next?`${next.id}:${next.direction}`:"")}}>{c.label}{sort?.id===c.id?(sort.direction==="asc"?" ↑":" ↓"):null}</Button>}
                   <ColumnResizeHandle label={c.label} width={c.width} onChange={w=>{const widths={...layout.widths};if(w===undefined)delete widths[c.id];else widths[c.id]=w;setLayout({...layout,widths})}}/>
                 </TableHeaderCell>)}

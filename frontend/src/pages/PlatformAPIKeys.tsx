@@ -54,7 +54,7 @@ import {
   ErrorText,
   Loading,
   PageHeader,
-  FormOverlay, FilterBuilder, validFilter, type FilterCondition, type FilterField,
+  FormOverlay, FilterBuilder, validFilter, matchesWildcard, type FilterCondition, type FilterField,
   UserHandle,
   formatDate,
   useAsync,
@@ -685,8 +685,8 @@ export function PlatformAPIKeys() {
     {id:"enabled", type:"boolean", label:t("platformApiKeys.status" as TK)},
     {id:"scopes", type:"set", label:t("platformApiKeys.scopes" as TK), options:[...new Set((list.data ?? []).flatMap(k=>k.scopes))].map(value=>({value,label:value}))},
     {id:"created_at", type:"time", label:t("platformApiKeys.created" as TK)},
-    {id:"expires_at", type:"time", label:t("platformApiKeys.expires" as TK)},
-    {id:"last_used_at", type:"time", label:t("platformApiKeys.lastUsed" as TK)},
+    {id:"expires_at", type:"time", allowEmpty:true, label:t("platformApiKeys.expires" as TK)},
+    {id:"last_used_at", type:"time", allowEmpty:true, label:t("platformApiKeys.lastUsed" as TK)},
   ];
   const filters = keyFilters.filter(f=>validFilter(fields,f));
   const shownKeys = (list.data ?? []).filter(k=>adminMode ? filters.every(({field,operator:op,values})=>{
@@ -701,6 +701,9 @@ export function PlatformAPIKeys() {
       case "contains": return text.includes(value);
       case "notContains": return !text.includes(value);
       case "prefix": return text.startsWith(value);
+      case "wildcard": return matchesWildcard(String(raw ?? ""), values[0]);
+      case "in": return values.some(v=>v.toLowerCase()===text);
+      case "notIn": return !values.some(v=>v.toLowerCase()===text);
       case "before": return Date.parse(text)<Date.parse(value);
       case "after": return Date.parse(text)>Date.parse(value);
       case "between": return Date.parse(text)>=Date.parse(value)&&Date.parse(text)<=Date.parse(values[1]);

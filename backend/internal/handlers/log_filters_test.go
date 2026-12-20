@@ -270,6 +270,12 @@ func TestJoinedFilterValue(t *testing.T) {
 
 func TestRequestLogFilterTimeAndEmpty(t *testing.T) {
 	_, r := logFilterTestApp(t, "admin")
+	status, _ := fetchLogPage(t, r, "/api/admin/logs/requests", conditions(t,
+		logFilterCondition{Field: "duration", Operator: "empty"},
+	))
+	if status != http.StatusOK {
+		t.Fatalf("duration empty filter returned %d", status)
+	}
 
 	// Times are the local `datetime-local` strings the page sends, read as UTC
 	// by the parser, so a window covers what the picker showed.
@@ -445,5 +451,52 @@ func TestLikePatternEscapesMetacharacters(t *testing.T) {
 	}
 	if got := likePattern(`c:\x`, "%", "%"); got != `%c:\\x%` {
 		t.Fatalf("backslash escaped as %q", got)
+	}
+}
+
+func TestLogWildcardFilters(t *testing.T) {
+	app, r := logFilterTestApp(t, "admin")
+	for _, tc := range []struct {
+		field   string
+		pattern string
+		want    int64
+	}{
+		{"model", "GPT-?O*", 2},
+		{"model", "gpt", 0},
+		{"model", "*", 3},
+		{"model", "gpt%", 0},
+		{"model", "gpt_4o", 0},
+		{"user", "*ALICE*", 3},
+	} {
+		code, page := fetchLogPage(t, r, "/api/admin/logs/requests", conditions(t,
+			logFilterCondition{Field: tc.field, Operator: "wildcard", Values: []string{tc.pattern}},
+		))
+		if code != http.StatusOK || page.Total != tc.want {
+			t.Errorf("%s %q: status=%d total=%d want=%d", tc.field, tc.pattern, code, page.Total, tc.want)
+		}
+	}
+	if got := wildcardPattern(`a%_\?*.[x]`); got != `a\%\_\\_%.[x]` {
+		t.Fatalf("escaped wildcard: %q", got)
+	}
+	code, _ := fetchLogPage(t, r, "/api/admin/logs/requests", conditions(t,
+		logFilterCondition{Field: "id", Operator: "wildcard", Values: []string{"*"}},
+	))
+	if code != http.StatusBadRequest {
+		t.Fatalf("numeric wildcard: %d", code)
+	}
+	if err := app.GDB.Model(&database.RequestLog{}).Where("id = ?", 1).Update("status_code", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, page := fetchLogPage(t, r, "/api/admin/logs/requests", conditions(t,
+		logFilterCondition{Field: "status_code", Operator: "empty"},
+	))
+	if code != http.StatusOK || page.Total != 1 {
+		t.Fatalf("numeric empty: status=%d total=%d", code, page.Total)
+	}
+	code, page = fetchLogPage(t, r, "/api/admin/logs/audit", conditions(t,
+		logFilterCondition{Field: "action", Operator: "wildcard", Values: []string{"PROVIDER.*"}},
+	))
+	if code != http.StatusOK || page.Total != 1 {
+		t.Fatalf("audit wildcard: status=%d total=%d", code, page.Total)
 	}
 }

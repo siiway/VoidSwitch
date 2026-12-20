@@ -18,7 +18,8 @@ export {
   LoadingPage,
   // Lists
   FilterBuilder,
-  validFilter,
+  matchesWildcard,
+  useColumnReorder,
   ColumnOptions,
   ColumnResizeHandle,
   columnTableStyle,
@@ -65,6 +66,7 @@ export {
 } from "@siiway/ui-react";
 
 export { SearchSelect, type SearchChoice, type SearchSelectProps } from "@siiway/ui-react";
+export { validFilter } from "./filters";
 
 export { PageHeader } from "./PageHeader";
 export {

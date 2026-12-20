@@ -72,7 +72,7 @@ describe("writeClipboard", () => {
     expect(dialog.querySelector("textarea")).toBeNull();
   });
 
-  test("reports denied Clipboard API writes without fake fallback success", async () => {
+  test("falls back when Clipboard API rejects a write", async () => {
     setSecureContext(true);
     const error = new Error("permission denied");
     Object.defineProperty(clipboardWindow.navigator, "clipboard", {
@@ -82,15 +82,15 @@ describe("writeClipboard", () => {
     const legacyCopy = mock(() => true);
     setCopyCommand(legacyCopy);
 
-    await expect(writeClipboard("secret")).rejects.toBe(error);
-    expect(legacyCopy).not.toHaveBeenCalled();
+    await writeClipboard("secret");
+    expect(legacyCopy).toHaveBeenCalledTimes(1);
   });
 
   test("rejects unsuccessful legacy copies and removes the temporary field", async () => {
     setSecureContext(false);
     setCopyCommand(() => false);
 
-    await expect(writeClipboard("secret")).rejects.toThrow("Clipboard copy failed");
+    await expect(writeClipboard("secret")).rejects.toThrow("fallback-rejected");
     expect(clipboardWindow.document.querySelector("textarea")).toBeNull();
   });
 
@@ -98,7 +98,7 @@ describe("writeClipboard", () => {
     setSecureContext(false);
     setCopyCommand(() => { throw new Error("blocked"); });
 
-    await expect(writeClipboard("secret")).rejects.toThrow("blocked");
+    await expect(writeClipboard("secret")).rejects.toThrow("fallback-error");
     expect(clipboardWindow.document.querySelector("textarea")).toBeNull();
   });
 

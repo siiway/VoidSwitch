@@ -291,6 +291,7 @@ func (d *Dispatcher) resolve() error {
 	}
 	now := time.Now().UTC()
 	var candidates []Candidate
+	var cooledCandidates []Candidate
 	// keyless names the providers skipped for having no usable key. Unlike a
 	// cooled-down upstream (which may recover), a provider without a key cannot
 	// serve the call, so it fails immediately and the reason is reported.
@@ -304,9 +305,7 @@ func (d *Dispatcher) resolve() error {
 		if err := db.Where("id = ? AND enabled = ?", *u.ProviderID, true).First(&provider).Error; err != nil {
 			continue
 		}
-		if d.cooled(provider.ID, u.UpstreamModel, u.KeyPool, now) {
-			continue
-		}
+		cooled := d.cooled(provider.ID, u.UpstreamModel, u.KeyPool, now)
 		keys, err := d.candidateKeys(&provider, u.KeyPool, now)
 		if err != nil {
 			continue
@@ -316,13 +315,25 @@ func (d *Dispatcher) resolve() error {
 			continue
 		}
 		for i := range keys {
-			candidates = append(candidates, Candidate{
+			candidate := Candidate{
 				Provider:      &provider,
 				Upstream:      u,
 				Key:           &keys[i],
 				UpstreamModel: u.UpstreamModel,
-			})
+			}
+			if cooled {
+				cooledCandidates = append(cooledCandidates, candidate)
+			} else {
+				candidates = append(candidates, candidate)
+			}
 		}
+	}
+	behavior := route.UpstreamAllCooledBehavior
+	if behavior == "" {
+		behavior = GetString("upstream_all_cooled_behavior", "ignore_cooldown")
+	}
+	if behavior == "ignore_cooldown" {
+		candidates = append(candidates, cooledCandidates...)
 	}
 	if len(candidates) == 0 {
 		if len(keyless) > 0 {
@@ -980,6 +991,15 @@ func (d *Dispatcher) buildUpstreamBody(cand Candidate, upstreamStyle constants.A
 	}
 	if adapter := ResolveAdapter(cand.Provider); adapter != nil {
 		out = adapter.PrepareBody(out)
+	}
+	if upstreamStyle == constants.ApiStyleOpenAIResponses && d.req.InboundStyle != constants.ApiStyleOpenAIResponses {
+		tools, _ := out["tools"].([]any)
+		for _, item := range tools {
+			tool, _ := item.(map[string]any)
+			if tool["type"] == "function" && tool["strict"] == nil {
+				tool["strict"] = false
+			}
+		}
 	}
 	return out, nil
 }

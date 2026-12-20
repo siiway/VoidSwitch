@@ -70,7 +70,8 @@ The filter bar starts with a single **Add filter** button:
 - The **pager** underneath shows the current range and the total, jumps to a page and to the first / last
   page, and offers a **rows per page** choice. That choice is kept for this browser; a viewer who never
   changed it keeps following the **logs page size** setting (`logs_page_size`).
-- Request and audit logs remember separate layouts. Use **Display options** to hide, reorder or reset columns. Dragging a divider shifts the following columns together. Drag a heading's right edge
+- Text wildcard filters match the entire field. `*` matches any number of characters and `?` matches one, e.g. `192.168.*`. Optional fields also support empty and non-empty checks.
+- Request and audit logs remember separate layouts. Drag a header horizontally or focus it and press Alt + Left or Right to move it. Use **Display options** to hide or reset columns. Dragging a divider shifts the following columns together. Drag a heading's right edge
   to resize it and double-click to restore the default. The column layout is also this browser's only.
 - Any change of the filter set or the order starts again from the first page.
 

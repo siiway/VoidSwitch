@@ -71,6 +71,8 @@ import {
   EmptyState,
   ErrorText,
   FilterBuilder,
+  matchesWildcard,
+  useColumnReorder,
   filterQuery,
   ColumnOptions,
   ColumnResizeHandle,
@@ -526,7 +528,7 @@ function requestLogFilterFields(
     label: t(REQ_STATUS_LABEL[s]),
   }));
 
-  return REQUEST_FILTER_FIELDS.map((column) => {
+  return REQUEST_FILTER_FIELDS.map((column): RequestLogField | undefined => {
     if (!column.field) return undefined;
     const current = conditions.find((c) => c.field === column.id)?.values ?? [];
     const candidates =
@@ -540,6 +542,7 @@ function requestLogFilterFields(
       ...column.field,
       id: column.id,
       label: t(column.heading),
+      allowEmpty: ["user", "token", "model", "provider", "client_ip", "req_status", "status_code", "ttft", "duration"].includes(column.id),
       ...(candidates ? { options: candidates } : {}),
     };
   }).filter((field): field is RequestLogField => field !== undefined);
@@ -574,8 +577,7 @@ function matchesFilterSet(
   for (const condition of conditions) {
     const values = condition.values.map((v) => v.trim()).filter(Boolean);
     const op = condition.operator;
-    if (op === "empty" || op === "notEmpty") continue;
-    if (values.length === 0) continue;
+    if (values.length === 0 && op !== "empty" && op !== "notEmpty") continue;
     const raw =
       condition.field === "id" ? String(r.id)
       : condition.field === "time" ? (r.started_at ?? r.ts)
@@ -587,13 +589,21 @@ function matchesFilterSet(
       : condition.field === "req_status" ? (r.req_status ?? "")
       : condition.field === "status_code" ? (r.status_code != null ? String(r.status_code) : "")
       : condition.field === "ttft" ? String(r.first_token_ms ?? "")
+      : condition.field === "duration" ? String(r.latency_ms ?? "")
       : condition.field === "tokens" ? String(r.total_tokens)
       : condition.field === "attempts" ? String(r.attempts)
       : null;
-    // duration depends on the clock and the stream; leave it to a refresh.
     if (raw == null) continue;
-    const numeric = ["id", "token", "status_code", "ttft", "tokens", "attempts"].includes(condition.field);
+    if (op === "empty" || op === "notEmpty") {
+      if ((raw === "") !== (op === "empty")) return false;
+      continue;
+    }
+    const numeric = ["id", "token", "status_code", "ttft", "duration", "tokens", "attempts"].includes(condition.field);
     if (numeric) {
+      if (raw === "") {
+        if (op === "ne" || op === "notIn") continue;
+        return false;
+      }
       const got = Number(raw);
       const want = Number(values[0]);
       const ok =
@@ -623,12 +633,20 @@ function matchesFilterSet(
     }
     const text = raw.toLowerCase();
     const needle = values[0].toLowerCase();
+    if (op === "wildcard" && (
+      (condition.field === "user" && r.user_sub == null) ||
+      (condition.field === "model" && r.model == null) ||
+      (condition.field === "provider" && r.provider_name == null) ||
+      (condition.field === "client_ip" && r.client_ip == null) ||
+      (condition.field === "req_status" && r.req_status == null)
+    )) return false;
     const ok =
       op === "eq" ? text === needle
       : op === "ne" ? text !== needle
       : op === "contains" ? text.includes(needle)
       : op === "notContains" ? !text.includes(needle)
       : op === "prefix" ? text.startsWith(needle)
+      : op === "wildcard" ? matchesWildcard(raw, values[0])
       : op === "in" ? values.map((v) => v.toLowerCase()).includes(text)
       : op === "notIn" ? !values.map((v) => v.toLowerCase()).includes(text)
       : true;
@@ -910,6 +928,7 @@ function RequestLogs({
   const styles = useStyles();
   const columns = useMemo(() => requestTableColumns(tr), [tr]);
   const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const reorderColumn = useColumnReorder(columns, layout, setLayout);
   const [offset, setOffset] = useState(0);
   // Every change of the filter set or the order starts again from page one: the
   // old offset would otherwise point into a different result set.
@@ -1577,6 +1596,7 @@ function RequestLogs({
               return (
                 <TableHeaderCell
                   key={column.id}
+                  {...reorderColumn(column.id)}
                   style={{ width: column.width, position: "relative" }}
                   aria-sort={
                     target && sort.column === target
@@ -2106,7 +2126,7 @@ function auditLogFilterFields(
     target_type: (options?.target_types ?? []).map((tt) => ({ value: tt, label: tt })),
     credential: (options?.credentials ?? []).map((c) => ({ value: c, label: c })),
   };
-  return AUDIT_COLUMNS.map((column) => {
+  return AUDIT_COLUMNS.map((column): AuditLogField | undefined => {
     if (!column.field) return undefined;
     const current = conditions.find((c) => c.field === column.id)?.values ?? [];
     const list = candidates[column.id];
@@ -2114,6 +2134,7 @@ function auditLogFilterFields(
       ...column.field,
       id: column.id,
       label: t(column.heading),
+      allowEmpty: ["actor", "target_type", "target_id", "ip", "user_agent", "credential"].includes(column.id),
       ...(list ? { options: choices(current, list) } : {}),
     };
   }).filter((field): field is AuditLogField => field !== undefined);
@@ -2146,6 +2167,7 @@ function AuditLogs({
     ...(isOwner ? [{ id: "sensitive", label: ta("logs.sensitive" as TK), width: 110, required: true }] : []),
   ], [ta, isOwner]);
   const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const reorderColumn = useColumnReorder(columns, layout, setLayout);
   const [pageSizePref, setPageSizePref] = usePageSize("logs.audit.pageSize");
   const { config: site } = useSiteConfig();
   const pageSize = Math.max(1, pageSizePref ?? site.logs_page_size ?? DEFAULT_PAGE);
@@ -2337,7 +2359,7 @@ function AuditLogs({
             <TableHeader>
               <TableRow>
                 {shownColumns.map((column) => (
-                  <TableHeaderCell key={column.id} title={column.label} style={{ width: column.width, position: "relative" }}>
+                  <TableHeaderCell key={column.id} {...reorderColumn(column.id)} title={column.label} style={{ width: column.width, position: "relative" }}>
                     {column.label}
                     <ColumnResizeHandle label={column.label} width={column.width}
                       onChange={(width) => setLayout(columnWidthLayout(layout, column.id, width))} />

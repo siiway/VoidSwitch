@@ -15,18 +15,10 @@ in the preceding group fails or is unavailable, so a healthier later group never
 always choose the best upstream, balance among the best candidates in a group, or pin a conversation to
 either choice. Weight only affects balancing and score ties within a group.
 
-429, 529, configured 5xx responses, and network errors can cool an upstream down. Cooldowns are shared
-platform-wide by provider, upstream model, and key pool, so every exposed model referencing that same
-upstream avoids it. Retry-After/provider retry headers take precedence over route, provider, and global
-fallback cooldowns. Key rate limiting and upstream cooldown are separate states.
-The default **ignore cooldown** policy tries normal candidates first but retains cooled candidates as
-last-resort fallbacks. This allows routing to continue when a higher-ranked normal candidate has no
-eligible key or outbound node. If a restored cooled candidate only has rate-limited keys, those keys
-are also eligible as the final fallback so the request does not fail before any upstream attempt.
-A route's max-upstream-attempts budget counts only upstreams that actually send a request: a candidate
-skipped because it has no eligible keys, its provider is disabled, or it has no outbound node does not
-consume the budget, so one unusable lead candidate cannot fail the whole request early. Skipped
-candidates are recorded in the request detail's attempt list for diagnosis.
+Cooldowns are shared by provider, upstream model and key pool. A route overrides the global policy unless left blank.
+**Ignore cooldown** tries normal candidates first, then cooled candidates within the remaining attempt budget. If all are cooled, they can still be tried immediately. Success clears the corresponding cooldown. **Fail fast** skips cooled candidates. Both respect provider and key enablement, key pools and key rate limits.
+
+When converting function tools from other protocols to OpenAI Responses, the gateway defaults to `strict: false` to preserve optional arguments. Explicit strictness and native Responses requests retain the caller's settings.
 
 The Models page receives a recent health summary with its normal catalog request and no longer keeps
 an SSE connection open. The standalone **Health** page has been folded into **Models** and **Nodes**:
