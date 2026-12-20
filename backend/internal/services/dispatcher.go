@@ -702,7 +702,7 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 // object is the answer; a chat-completions stream is folded from its deltas.
 // An empty or unparseable stream is reported as an upstream failure instead of
 // a bare 200, which a non-streaming client would render as an empty reply.
-func (d *Dispatcher) aggregateStream(stream io.ReadCloser, resp *http.Response, rec *AttemptRecord, cand Candidate) (*DispatchResult, error) {
+func (d *Dispatcher) aggregateStream(stream *convertedStream, resp *http.Response, rec *AttemptRecord, cand Candidate) (*DispatchResult, error) {
 	defer stream.Close()
 	raw, err := io.ReadAll(stream)
 	if err != nil {
@@ -723,6 +723,7 @@ func (d *Dispatcher) aggregateStream(stream io.ReadCloser, resp *http.Response, 
 	// at the level that asks for them, never because a stream happened to pass.
 	// The converted reply is what the client received, so it replaces the raw
 	// upstream SSE the stream tee may have collected.
+	usage = stream.upstreamUsage(usage)
 	rec.respCapture = nil
 	if d.captureLevel(false) == LogLevelBodies {
 		rec.RespBody = captureBody(outBody, logBodyCaptureMax())
@@ -766,7 +767,9 @@ func aggregateSSE(raw []byte, format types.RelayFormat) ([]byte, Usage, error) {
 		if json.Unmarshal([]byte(data), &frame) != nil {
 			continue
 		}
-		if u := extractUsage([]byte(data)); u.TotalTokens > 0 {
+		var counts usageCounts
+		counts.observe(frame)
+		if u := counts.usage(); u.TotalTokens > 0 {
 			usage = u
 		}
 		switch format {
@@ -784,13 +787,6 @@ func aggregateSSE(raw []byte, format types.RelayFormat) ([]byte, Usage, error) {
 				incomplete, _ = json.Marshal(inner)
 			case "failed":
 				sawFailure = true
-			}
-			if inner != nil {
-				if rawUsage, uerr := json.Marshal(map[string]any{"usage": inner["usage"]}); uerr == nil {
-					if u := extractUsage(rawUsage); u.TotalTokens > 0 {
-						usage = u
-					}
-				}
 			}
 		case types.RelayFormatOpenAI:
 			// Deltas are folded into a single choice, so a reply carrying
@@ -1036,8 +1032,9 @@ func (d *Dispatcher) convertResponse(raw []byte, from, to types.RelayFormat, mod
 	return json.Marshal(res.Value)
 }
 
-func (d *Dispatcher) convertStream(body io.ReadCloser, from, to types.RelayFormat, model string) io.ReadCloser {
+func (d *Dispatcher) convertStream(body io.ReadCloser, from, to types.RelayFormat, model string) *convertedStream {
 	pr, pw := io.Pipe()
+	stream := &convertedStream{PipeReader: pr}
 	go func() {
 		defer body.Close()
 		defer pw.Close()
@@ -1056,6 +1053,7 @@ func (d *Dispatcher) convertStream(body io.ReadCloser, from, to types.RelayForma
 			if !ok {
 				break
 			}
+			stream.observe(data)
 			chunkDTO, err := parseStreamChunk(data, event, from)
 			if err != nil || chunkDTO == nil {
 				continue
@@ -1079,7 +1077,7 @@ func (d *Dispatcher) convertStream(body io.ReadCloser, from, to types.RelayForma
 		}
 		pw.Write([]byte("data: [DONE]\n\n"))
 	}()
-	return pr
+	return stream
 }
 
 func (d *Dispatcher) noteFailure(cand Candidate, status int) {

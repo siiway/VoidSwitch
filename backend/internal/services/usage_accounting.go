@@ -3,26 +3,58 @@ package services
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"sync"
 	"time"
 )
 
-// extractUsage pulls token counts from a non-stream OpenAI/Anthropic-style
-// response body (best-effort; returns zeros when absent).
-func extractUsage(raw []byte) Usage {
-	var body struct {
-		Usage map[string]any `json:"usage"`
+type usageCounts struct {
+	input, output, total  int64
+	cacheRead, cacheWrite int64
+	thoughts, toolPrompt  int64
+}
+
+func (c *usageCounts) observe(frame map[string]any) {
+	u, _ := frame["usage"].(map[string]any)
+	for _, key := range []string{"response", "message"} {
+		inner, _ := frame[key].(map[string]any)
+		if nested, ok := inner["usage"].(map[string]any); ok {
+			u = nested
+			break
+		}
 	}
-	if json.Unmarshal(raw, &body) != nil || body.Usage == nil {
-		return Usage{}
+	if g, ok := frame["usageMetadata"].(map[string]any); ok {
+		c.input = intOf(g["promptTokenCount"], c.input)
+		c.toolPrompt = intOf(g["toolUsePromptTokenCount"], c.toolPrompt)
+		c.output = intOf(g["candidatesTokenCount"], c.output)
+		c.thoughts = intOf(g["thoughtsTokenCount"], c.thoughts)
+		c.total = intOf(g["totalTokenCount"], c.total)
+	} else if u != nil {
+		c.input = intOf(u["prompt_tokens"], u["input_tokens"], c.input)
+		c.output = intOf(u["completion_tokens"], u["output_tokens"], c.output)
+		c.total = intOf(u["total_tokens"], c.total)
+		if _, chat := u["prompt_tokens"]; !chat && u["input_tokens_details"] == nil {
+			c.cacheRead = intOf(u["cache_read_input_tokens"], c.cacheRead)
+			c.cacheWrite = intOf(u["cache_creation_input_tokens"], c.cacheWrite)
+		}
 	}
-	u := body.Usage
-	u = flattenUsage(u)
+}
+
+func (c usageCounts) usage() Usage {
 	return finalizeUsage(Usage{
-		PromptTokens:     intOf(u["prompt_tokens"], u["input_tokens"]),
-		CompletionTokens: intOf(u["completion_tokens"], u["output_tokens"]),
-		TotalTokens:      intOf(u["total_tokens"]),
+		PromptTokens:     c.input + c.cacheRead + c.cacheWrite + c.toolPrompt,
+		CompletionTokens: c.output + c.thoughts,
+		TotalTokens:      c.total,
 	})
+}
+
+func extractUsage(raw []byte) Usage {
+	var frame map[string]any
+	var counts usageCounts
+	if json.Unmarshal(raw, &frame) == nil {
+		counts.observe(frame)
+	}
+	return counts.usage()
 }
 
 // finalizeUsage fills in a missing total from the parts. The Anthropic dialect
@@ -36,7 +68,31 @@ func finalizeUsage(u Usage) Usage {
 	return u
 }
 
-func flattenUsage(u map[string]any) map[string]any {
+type convertedStream struct {
+	*io.PipeReader
+	mu     sync.Mutex
+	counts usageCounts
+}
+
+func (s *convertedStream) observe(data string) {
+	if !strings.Contains(data, `"usage"`) && !strings.Contains(data, `"usageMetadata"`) {
+		return
+	}
+	var frame map[string]any
+	if json.Unmarshal([]byte(data), &frame) == nil {
+		s.mu.Lock()
+		s.counts.observe(frame)
+		s.mu.Unlock()
+	}
+}
+
+func (s *convertedStream) upstreamUsage(fallback Usage) Usage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.counts.usage()
+	if u.TotalTokens == 0 {
+		return fallback
+	}
 	return u
 }
 
@@ -70,7 +126,7 @@ type usageTee struct {
 
 	start      time.Time
 	firstToken *float64
-	usage      Usage
+	counts     usageCounts
 	buf        []byte
 	mu         sync.Mutex
 }
@@ -103,12 +159,12 @@ func (t *usageTee) finish() {
 	t.once.Do(func() {
 		t.mu.Lock()
 		t.inspect()
-		// Anthropic streams report input/output tokens but never a total, so
-		// derive it here — otherwise the rollups record 0 total tokens for every
-		// successful Anthropic request.
-		t.usage = finalizeUsage(t.usage)
-		t.usage.FirstTokenMs = t.firstToken
-		t.res.Usage = t.usage
+		usage := t.counts.usage()
+		if stream, ok := t.src.(*convertedStream); ok {
+			usage = stream.upstreamUsage(usage)
+		}
+		usage.FirstTokenMs = t.firstToken
+		t.res.Usage = usage
 		t.mu.Unlock()
 		close(t.ready)
 	})
@@ -137,23 +193,7 @@ func (t *usageTee) inspect() {
 			ms := float64(time.Since(t.start).Milliseconds())
 			t.firstToken = &ms
 		}
-		if u, ok := frame["usage"].(map[string]any); ok && u != nil {
-			if pt := intOf(u["prompt_tokens"], u["input_tokens"]); pt > 0 {
-				t.usage.PromptTokens = pt
-			}
-			if ct := intOf(u["completion_tokens"], u["output_tokens"]); ct > 0 {
-				t.usage.CompletionTokens = ct
-			}
-			if tt := intOf(u["total_tokens"]); tt > 0 {
-				t.usage.TotalTokens = tt
-			}
-		}
-		if m, ok := frame["message"].(map[string]any); ok {
-			if u, ok := m["usage"].(map[string]any); ok && u != nil {
-				t.usage.PromptTokens = intOf(u["input_tokens"], u["prompt_tokens"])
-				t.usage.CompletionTokens = intOf(u["output_tokens"], u["completion_tokens"])
-			}
-		}
+		t.counts.observe(frame)
 	}
 }
 

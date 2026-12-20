@@ -7,6 +7,8 @@ VoidSwitch records every request so you can see what happened and how much was u
 The **Stats** page shows usage analytics. Members view **their own** traffic; staff view platform-wide totals broken down by user, token, model, and provider,
 across day, week, month, and year windows.
 
+Token usage uses the upstream total when available. Otherwise, VoidSwitch adds input and output tokens. Input includes cache reads and writes, counted once. If the upstream omits usage or the stream ends early, the recorded count may be zero or incomplete.
+
 From top to bottom the page shows:
 
 - **Summary** — total requests, successes / failures, tokens used, and the **success rate**.

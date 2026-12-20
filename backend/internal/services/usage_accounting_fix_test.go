@@ -1,11 +1,91 @@
 package services
 
 import (
+	"context"
 	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/QuantumNous/new-api/relaykit/types"
 )
+
+func TestUsageProtocols(t *testing.T) {
+	for _, raw := range []string{
+		`{"response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":90},"output_tokens":7}}}`,
+		`{"usage":{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":10,"output_tokens":7}}`,
+		`{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":90},"completion_tokens":7}}`,
+		`{"usageMetadata":{"promptTokenCount":98,"toolUsePromptTokenCount":2,"cachedContentTokenCount":90,"candidatesTokenCount":4,"thoughtsTokenCount":3}}`,
+	} {
+		if u := extractUsage([]byte(raw)); u.PromptTokens != 100 || u.CompletionTokens != 7 || u.TotalTokens != 107 {
+			t.Errorf("%s: %+v", raw, u)
+		}
+	}
+	if u := extractUsage([]byte(`{"usageMetadata":{"totalTokenCount":107}}`)); u.TotalTokens != 107 {
+		t.Errorf("Gemini total: %+v", u)
+	}
+}
+
+func TestUsageAcrossStreamFormats(t *testing.T) {
+	const responses = `data: {"type":"response.output_text.delta","delta":"x"}
+
+data: {"type":"response.completed","response":{"id":"resp_test","status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":90},"output_tokens":7,"total_tokens":107}}}
+
+`
+	const chat = `data: {"choices":[{"index":0,"delta":{"content":"x"}}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":90},"completion_tokens":7,"total_tokens":107}}
+
+`
+	d := &Dispatcher{req: &DispatchRequest{Ctx: context.Background(), ExposedModel: "test"}}
+	for from, raw := range map[types.RelayFormat]string{types.RelayFormatOpenAIResponses: responses, types.RelayFormatOpenAI: chat} {
+		for _, to := range []types.RelayFormat{types.RelayFormatOpenAIResponses, types.RelayFormatOpenAI, types.RelayFormatClaude} {
+			t.Run(string(from)+"/"+string(to), func(t *testing.T) {
+				s := d.convertStream(io.NopCloser(strings.NewReader(raw)), from, to, "test")
+				res := &DispatchResult{}
+				tee := newUsageTee(s, res, make(chan struct{}))
+				defer tee.Close()
+				if _, err := io.Copy(io.Discard, tee); err != nil {
+					t.Fatal(err)
+				}
+				if u := res.Usage; u.PromptTokens != 100 || u.CompletionTokens != 7 || u.TotalTokens != 107 {
+					t.Fatalf("usage: %+v", u)
+				}
+				if from == to && res.Usage.FirstTokenMs == nil {
+					t.Fatal("missing first token time")
+				}
+			})
+		}
+	}
+}
+
+func TestUsageStreamSnapshots(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{
+		{`data: {"type":"response.incomplete","response":{"usage":{"input_tokens":100,"output_tokens":7}}}`, 107},
+		{`data: {"message":{"usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":1}}}
+
+data: {"usage":{"input_tokens":10,"output_tokens":7}}`, 107},
+		{`data: {"usageMetadata":{"promptTokenCount":100,"totalTokenCount":100}}
+
+data: {"usageMetadata":{"candidatesTokenCount":7,"totalTokenCount":107}}`, 107},
+		{`data: {"type":"response.output_text.delta","delta":"x"}`, 0},
+	} {
+		res := &DispatchResult{}
+		tee := newUsageTee(io.NopCloser(strings.NewReader(tc.raw+"\n\n")), res, make(chan struct{}))
+		if _, err := io.Copy(io.Discard, tee); err != nil {
+			t.Fatal(err)
+		}
+		tee.Close()
+		if res.Usage.TotalTokens != tc.want {
+			t.Errorf("%s: %+v", tc.raw, res.Usage)
+		}
+	}
+}
 
 // Anthropic non-stream body: input/output tokens, no total_tokens.
 func TestExtractUsageAnthropicNoTotal(t *testing.T) {
