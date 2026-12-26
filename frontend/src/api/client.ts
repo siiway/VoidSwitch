@@ -96,6 +96,50 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
+async function stream(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const url = new URL(API_BASE + path);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  const token = getToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
+  const res = await fetch(url.toString(), {
+    method: "POST",
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+    cache: "no-store",
+  });
+
+  if (res.status === 401) {
+    clearToken();
+    if (token) setSessionExpired(true);
+    if (token && !location.pathname.startsWith("/login")) {
+      rememberRedirect();
+      location.assign("/login");
+    }
+    throw new ApiError(401, "Unauthorized");
+  }
+
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      message = data.detail || data.error?.message || message;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, message);
+  }
+
+  return res;
+}
+
 export const api = {
   get: <T>(path: string, query?: Options["query"]) =>
     request<T>(path, { query }),
@@ -106,4 +150,6 @@ export const api = {
   put: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "PUT", body }),
   del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  stream: (path: string, body?: unknown, signal?: AbortSignal) =>
+    stream(path, body, signal),
 };

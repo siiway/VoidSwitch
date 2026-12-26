@@ -2,12 +2,6 @@ import {
   Badge,
   Button,
   Checkbox,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Divider,
   Field,
   Input,
@@ -143,7 +137,7 @@ function ScopePicker({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16, width: "100%", minWidth: 0 }}>
       {notGrantable && notGrantable.length > 0 ? (
         <div>
           <Text weight="semibold" block style={{ marginBottom: 6 }}>
@@ -302,6 +296,7 @@ function SecretDialog({
     "mcp",
     queryEnum(["mcp", "curl"] as const, "mcp"),
   );
+  const overlayMode = useOverlayMode();
 
   const key = created?.key ?? "vsapi-...";
   const mcpConfig = `{
@@ -320,11 +315,19 @@ curl -s ${API_BASE}/api/v1/models \\
   -H "Authorization: Bearer ${key}"`;
 
   return (
-    <Dialog open={created !== null} onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface style={{ maxWidth: 720 }}>
-        <DialogBody>
-          <DialogTitle>{t("platformApiKeys.secretTitle" as TK)}</DialogTitle>
-          <DialogContent>
+    <FormOverlay
+      open={created !== null}
+      onClose={onClose}
+      title={t("platformApiKeys.secretTitle" as TK)}
+      mode={overlayMode}
+      width={720}
+      actions={() => (
+        <Button appearance="primary" onClick={onClose}>
+          {t("platformApiKeys.secretDone" as TK)}
+        </Button>
+      )}
+    >
+      <div style={{ width: "100%", minWidth: 0 }}>
             <Text
               block
               style={{ color: tokens.colorNeutralForeground3, marginBottom: 8 }}
@@ -380,15 +383,8 @@ curl -s ${API_BASE}/api/v1/models \\
                 <CodeBlock code={curlSnippet} />
               </>
             )}
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="primary" onClick={onClose}>
-              {t("platformApiKeys.secretDone" as TK)}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
+      </div>
+    </FormOverlay>
   );
 }
 
@@ -1045,29 +1041,31 @@ export function PlatformAPIKeys() {
           </>
         )}
       >
-        <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
-          <Input value={name} onChange={(_, d) => setName(d.value)} />
-        </Field>
-        <Divider style={{ marginBottom: 12 }} />
-        <Text weight="semibold" block style={{ marginBottom: 8 }}>
-          {t("platformApiKeys.pickScopes" as TK)}
-        </Text>
-        {catalogue.loading ? (
-          <Loading />
-        ) : catalogue.error ? (
-          <ErrorText error={catalogue.error} />
-        ) : catalogue.data ? (
-          <ScopePicker catalogue={catalogue.data} selected={scopes} onChange={setScopes} />
-        ) : null}
-        {!isOwner ? (
-          <Text
-            size={200}
-            block
-            style={{ color: tokens.colorNeutralForeground3, marginTop: 10 }}
-          >
-            {t("platformApiKeys.ownerOnlyHint" as TK)}
+        <div style={{ width: "100%", minWidth: 0 }}>
+          <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
+            <Input value={name} onChange={(_, d) => setName(d.value)} />
+          </Field>
+          <Divider style={{ marginBottom: 12 }} />
+          <Text weight="semibold" block style={{ marginBottom: 8 }}>
+            {t("platformApiKeys.pickScopes" as TK)}
           </Text>
-        ) : null}
+          {catalogue.loading ? (
+            <Loading />
+          ) : catalogue.error ? (
+            <ErrorText error={catalogue.error} />
+          ) : catalogue.data ? (
+            <ScopePicker catalogue={catalogue.data} selected={scopes} onChange={setScopes} />
+          ) : null}
+          {!isOwner ? (
+            <Text
+              size={200}
+              block
+              style={{ color: tokens.colorNeutralForeground3, marginTop: 10 }}
+            >
+              {t("platformApiKeys.ownerOnlyHint" as TK)}
+            </Text>
+          ) : null}
+        </div>
       </FormOverlay>
 
       <FormOverlay
@@ -1091,29 +1089,31 @@ export function PlatformAPIKeys() {
           </>
         )}
       >
-        <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
-          <Input value={editName} onChange={(_, d) => setEditName(d.value)} />
-        </Field>
-        <Divider style={{ marginBottom: 12 }} />
-        {catalogue.data ? (
-          <ScopePicker
-            catalogue={catalogue.data}
-            selected={editScopes}
-            onChange={setEditScopes}
-          />
-        ) : (
-          <Textarea
-            value={editScopes.join("\n")}
-            onChange={(_, d) =>
-              setEditScopes(
-                d.value
-                  .split("\n")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              )
-            }
-          />
-        )}
+        <div style={{ width: "100%", minWidth: 0 }}>
+          <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
+            <Input value={editName} onChange={(_, d) => setEditName(d.value)} />
+          </Field>
+          <Divider style={{ marginBottom: 12 }} />
+          {catalogue.data ? (
+            <ScopePicker
+              catalogue={catalogue.data}
+              selected={editScopes}
+              onChange={setEditScopes}
+            />
+          ) : (
+            <Textarea
+              value={editScopes.join("\n")}
+              onChange={(_, d) =>
+                setEditScopes(
+                  d.value
+                    .split("\n")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                )
+              }
+            />
+          )}
+        </div>
       </FormOverlay>
 
       <FormOverlay
@@ -1138,59 +1138,61 @@ export function PlatformAPIKeys() {
           </>
         )}
       >
-        <Text
-          size={200}
-          block
-          style={{ color: tokens.colorNeutralForeground3, marginBottom: 10 }}
-        >
-          {t("platformApiKeys.adminEditHint" as TK)}
-        </Text>
-        <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
-          <Input
-            value={adminEditName}
-            onChange={(_, d) => setAdminEditName(d.value)}
-          />
-        </Field>
-        <Field
-          label={t("platformApiKeys.expires" as TK)}
-          hint={t("platformApiKeys.expiresHint" as TK)}
-          style={{ marginBottom: 14 }}
-        >
-          <Input
-            type="date"
-            value={adminEditExpires}
-            onChange={(_, d) => setAdminEditExpires(d.value)}
-          />
-        </Field>
-        {adminEditing?.enabled &&
-        adminEditing.expires_at &&
-        new Date(adminEditing.expires_at) < new Date() ? (
+        <div style={{ width: "100%", minWidth: 0 }}>
           <Text
             size={200}
             block
-            style={{ color: tokens.colorPaletteDarkOrangeForeground1, marginBottom: 12 }}
+            style={{ color: tokens.colorNeutralForeground3, marginBottom: 10 }}
           >
-            {t("platformApiKeys.renewsHint" as TK)}
+            {t("platformApiKeys.adminEditHint" as TK)}
           </Text>
-        ) : null}
-        <Divider style={{ marginBottom: 12 }} />
-        {adminCatalogue.data ? (
-          <ScopePicker
-            catalogue={adminCatalogue.data}
-            selected={adminEditScopes}
-            onChange={setAdminEditScopes}
-            notGrantable={adminEditScopes.filter(
-              (s) =>
-                !adminCatalogue.data!.categories.some((g) =>
-                  g.actions.some((a) => a.scope === s),
-                ) &&
-                !adminCatalogue.data!.broad.some((b) => b.scope === s) &&
-                !adminCatalogue.data!.providers.some(
-                  (p) => s === `provider-key:${p.slug}.*`,
-                ),
-            )}
-          />
-        ) : null}
+          <Field label={t("platformApiKeys.name" as TK)} style={{ marginBottom: 14 }}>
+            <Input
+              value={adminEditName}
+              onChange={(_, d) => setAdminEditName(d.value)}
+            />
+          </Field>
+          <Field
+            label={t("platformApiKeys.expires" as TK)}
+            hint={t("platformApiKeys.expiresHint" as TK)}
+            style={{ marginBottom: 14 }}
+          >
+            <Input
+              type="date"
+              value={adminEditExpires}
+              onChange={(_, d) => setAdminEditExpires(d.value)}
+            />
+          </Field>
+          {adminEditing?.enabled &&
+          adminEditing.expires_at &&
+          new Date(adminEditing.expires_at) < new Date() ? (
+            <Text
+              size={200}
+              block
+              style={{ color: tokens.colorPaletteDarkOrangeForeground1, marginBottom: 12 }}
+            >
+              {t("platformApiKeys.renewsHint" as TK)}
+            </Text>
+          ) : null}
+          <Divider style={{ marginBottom: 12 }} />
+          {adminCatalogue.data ? (
+            <ScopePicker
+              catalogue={adminCatalogue.data}
+              selected={adminEditScopes}
+              onChange={setAdminEditScopes}
+              notGrantable={adminEditScopes.filter(
+                (s) =>
+                  !adminCatalogue.data!.categories.some((g) =>
+                    g.actions.some((a) => a.scope === s),
+                  ) &&
+                  !adminCatalogue.data!.broad.some((b) => b.scope === s) &&
+                  !adminCatalogue.data!.providers.some(
+                    (p) => s === `provider-key:${p.slug}.*`,
+                  ),
+              )}
+            />
+          ) : null}
+        </div>
       </FormOverlay>
     </div>
   );

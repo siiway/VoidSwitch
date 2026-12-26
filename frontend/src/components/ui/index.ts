@@ -32,7 +32,6 @@ export {
   type FilterCondition,
   type FilterField,
   type FilterOperator,
-  FormOverlay,
   DataList,
   DataListRow,
   DataListName,
@@ -69,6 +68,7 @@ export { SearchSelect, type SearchChoice, type SearchSelectProps } from "@siiway
 export { validFilter } from "./filters";
 
 export { PageHeader } from "./PageHeader";
+export { FormOverlay, PreferenceSurface } from "./PreferenceOverlay";
 export {
   OPERATORS_BY_TYPE,
   defaultOperator,
@@ -108,6 +108,7 @@ export { CopyField, CopyableCode, ClickToCopy } from "./copy";
 export { CopyButton, CopyIdText, CopyIdTrigger, useCopy } from "./copy";
 export {
   useQueryState,
+  useQuerySearch,
   useQueryPatch,
   buildQuery,
   queryString,
@@ -116,4 +117,5 @@ export {
   queryFlag,
   queryStrings,
   type QueryCodec,
+  type QuerySearchState,
 } from "../../lib/queryState";

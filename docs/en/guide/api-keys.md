@@ -1,6 +1,6 @@
 # Your API Keys (Void-Token)
 
-To call the gateway you need a **Void-Token** — a personal client credential that starts with `vs-`. Manage your tokens on the **My Tokens** page.
+To call the public `/v1` gateway API you need a **Void-Token** — a personal client credential that starts with `vs-`. Manage your tokens on the **My Tokens** page. (The built-in dashboard **Chat** page is the exception: it uses your dashboard session through browser-only `/api/me/chat/*` endpoints and needs no Void-Token.)
 
 ## Creating a token
 

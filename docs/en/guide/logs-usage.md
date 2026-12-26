@@ -26,8 +26,8 @@ tabs, clipped to the range). The choice is kept for this browser.
 
 The by-user / by-token / by-model / by-provider tables can be **sorted** by clicking a heading
 (ascending → descending → the default token order), and each one has its own **rows per page** and pager;
-the "show" selector still limits how many rows of that table take part. The page size is kept per table,
-for this browser.
+the "show" selector still limits how many rows of that table take part. The page size is kept per table
+for the current account in this browser and stays after signing out.
 
 In the staff **by user** breakdown, usernames are clickable: clicking one opens a popup with that user's **activity heatmap**
 (the same heatmap as at the bottom of the dashboard — daily token usage, cumulative / peak, longest task duration, and streak).
@@ -70,11 +70,11 @@ The filter bar starts with a single **Add filter** button:
   order and the filters are kept in the address bar, so a reload or a shared link comes back to the same
   rows. The ID is always the tie-breaker, which keeps paging stable.
 - The **pager** underneath shows the current range and the total, jumps to a page and to the first / last
-  page, and offers a **rows per page** choice. That choice is kept for this browser; a viewer who never
-  changed it keeps following the **logs page size** setting (`logs_page_size`).
+  page, and offers a **rows per page** choice. That choice is kept for the current account in this browser
+  and stays after signing out; a viewer who never changed it keeps following the **logs page size** setting (`logs_page_size`).
 - Text wildcard filters match the entire field. `*` matches any number of characters and `?` matches one, e.g. `192.168.*`. Optional fields also support empty and non-empty checks.
-- Request and audit logs remember separate layouts. Drag a header horizontally or focus it and press Alt + Left or Right to move it. Use **Display options** to hide or reset columns. Dragging a divider shifts the following columns together. Drag a heading's right edge
-  to resize it and double-click to restore the default. The column layout is also this browser's only.
+- Request and audit logs remember separate layouts for the current account in this browser, kept after signing out. Drag a header horizontally or focus it and press Alt + Left or Right to move it. Use **Display options** to hide or reset columns (on the Audit page it sits at the right of the toolbar). Dragging a divider shifts the following columns together. Drag a heading's right edge
+  to resize it and double-click to restore the default.
 - Any change of the filter set or the order starts again from the first page.
 
 ### Live log stream (SSE)
@@ -100,6 +100,8 @@ are not model inference requests, so the model column shows a synthetic value: `
 `<oauth-refresh>`, `<oauth-device-login>`, `<oauth-device-token>`, `<fetch-provider-models>`. These records
 usually have no Void-Token, so the token column reads `-`; an OAuth call that tried several egress routes
 leaves one row per route.
+
+Requests from the built-in **Chat** page (the browser-only `/api/me/chat/*` endpoints, no Void-Token) keep their actual **model** name in the log; their `client_type` and token column show `<dashboard-chat>`, and `token_id` is `null`. Unlike the operator-side rows above, they are ordinary user requests: they count toward the caller's personal usage (requests, token usage, statistics and heatmap) and follow the same role-group access and rate limits as `/v1` calls.
 
 Every request row has an **info** button (ℹ) that opens its regular details —
 time, start / finish time, **request duration** (the whole wall clock from start to finish), **connect time**

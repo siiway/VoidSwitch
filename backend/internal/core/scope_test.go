@@ -218,3 +218,94 @@ func TestDebugLogActionSurvivesWildcardExpansion(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitOnlyActionsRequireExactScope(t *testing.T) {
+	adminExplicit := []string{
+		"model.create", "model.batch-delete", "model.clean", "model.passthrough.delete",
+		"model.provider-group.delete", "model.models-dev.search", "model.models-dev.sync",
+		"category.update", "category.delete",
+		"node-group.list", "node-group.members.update",
+		"provider-catalog.types", "provider-catalog.get", "provider-catalog.changes",
+		"provider-catalog.preview", "provider-catalog.update", "provider-catalog.sync",
+		"provider-catalog.extra.create", "provider-catalog.extra.update", "provider-catalog.extra.delete",
+		"provider-catalog.convert", "provider-catalog.accept-empty", "provider-catalog.follow-upstream",
+		"provider-catalog.batch-enable",
+		"role-group.stats", "announcement.update",
+	}
+	ownerExplicit := []string{"role-group.update"}
+	all := append(append([]string{}, adminExplicit...), ownerExplicit...)
+	for _, action := range all {
+		act, ok := ActionByName(action)
+		if !ok {
+			t.Fatalf("%s is not declared", action)
+		}
+		if !act.ExplicitOnly {
+			t.Fatalf("%s should be explicit-only", action)
+		}
+		category := strings.SplitN(action, ".", 2)[0]
+		if !ScopeAllows([]string{action}, action) {
+			t.Fatalf("exact scope should grant %s", action)
+		}
+		for _, wildcard := range []string{ScopeAll, category + ".*", "provider-catalog.*"} {
+			if ScopeAllows([]string{wildcard}, action) {
+				t.Fatalf("%s wildcard must not grant %s", wildcard, action)
+			}
+		}
+		if ReadScopeSatisfied([]string{ScopeRead}, action) {
+			t.Fatalf("read shorthand must not grant %s", action)
+		}
+		if AllowsAction([]string{ScopeAll}, "owner", action) {
+			t.Fatalf("an existing owner '*' key must not gain %s", action)
+		}
+		if AllowsAction([]string{ScopeAll}, "admin", action) {
+			t.Fatalf("an existing admin '*' key must not gain %s", action)
+		}
+		for _, role := range []string{"owner", "admin"} {
+			eff := EffectiveScopes([]string{ScopeAll}, role)
+			if AllowsAction(eff, role, action) {
+				t.Fatalf("existing %s '*' key gained %s through %v", role, action, eff)
+			}
+		}
+		for _, role := range []string{"owner", "admin"} {
+			eff := EffectiveScopes([]string{category + ".*"}, role)
+			if AllowsAction(eff, role, action) {
+				t.Fatalf("existing %s %s.* key gained %s through %v", role, category, action, eff)
+			}
+		}
+	}
+	for _, action := range adminExplicit {
+		for _, role := range []string{"owner", "co-owner", "admin"} {
+			if !ScopeGrantableBy(role, action) {
+				t.Fatalf("%s should be able to grant %s", role, action)
+			}
+			eff := EffectiveScopes([]string{action}, role)
+			if !AllowsAction(eff, role, action) {
+				t.Fatalf("%s explicit %s did not survive: %v", role, action, eff)
+			}
+		}
+	}
+	if ScopeGrantableBy("admin", "role-group.update") {
+		t.Fatal("admin must not be able to grant role-group.update")
+	}
+	if !ScopeGrantableBy("owner", "role-group.update") {
+		t.Fatal("owner should be able to grant role-group.update")
+	}
+	if AllowsAction([]string{"role-group.update"}, "admin", "role-group.update") {
+		t.Fatal("admin must not perform role-group.update")
+	}
+	if !AllowsAction([]string{"role-group.update"}, "owner", "role-group.update") {
+		t.Fatal("owner with an exact grant should perform role-group.update")
+	}
+	if ScopeGrantableBy("admin", "provider-catalog.*") || ScopeGrantableBy("owner", "provider-catalog.*") {
+		t.Fatal("a category wildcard covering only explicit-only actions must not be grantable")
+	}
+	for _, wildcard := range []string{"provider.*", "model.*"} {
+		eff := EffectiveScopes([]string{wildcard}, "owner")
+		if AllowsAction(eff, "owner", "provider-catalog.get") || AllowsAction(eff, "owner", "model.create") {
+			t.Fatalf("legacy wildcard %s leaked new actions: %v", wildcard, eff)
+		}
+	}
+	if !AllowsAction([]string{"provider.*"}, "owner", "provider.get") {
+		t.Fatal("legacy provider.* must keep working")
+	}
+}

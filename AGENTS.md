@@ -122,6 +122,8 @@ Owner-only (use `require_owner` on the backend and gate the control with `isOwne
 
 ## UI conventions
 
+For each new or changed operation, assess Platform API and MCP exposure in the same change. Where appropriate, register both interfaces, add least-privilege scopes to the key picker, enforce the caller's role and resource visibility, and test allowed and denied calls. Keep dashboard-only flows private. Document intentional exclusions and update both language versions of the API and MCP guides.
+
 ### Action buttons (icon vs. label)
 
 - **Row-level / secondary actions** are **icon-only**: a `<Button icon={…} appearance="subtle" />` wrapped in a `<Tooltip content={…} relationship="label">`, with a matching `aria-label`. The text shows only on hover. Applies to edit, delete, rotate, debug-toggle, role-group access, members, key-API, enable/disable, view-detail, etc.
@@ -136,7 +138,7 @@ Owner-only (use `require_owner` on the backend and gate the control with `isOwne
 - Validate fields and operators server-side. Filter all rows before pinning and sorting within groups, then paginate. Pins never affect routing. Reset page and selection on filter changes. Select this page before offering all matching rows, and show the count before bulk actions. Preserve primary, selection and action columns. Interactive cells, resize handles and their keyboard events must not open details or change sorting.
 - `PageHeader` owns the refresh button — pass `onRefresh` (+ `refreshing` to keep the icon spinning); don't roll a bespoke refresh button.
 - Reuse `Pager` (offset/limit over `Pagination`); `logs_page_size` is the Logs fallback when a viewer has no preference. Keep filters, sort, page, tab and detail in `lib/queryState.ts`. Store page size, layout, pins, form style and display preferences via `lib/prefs.ts` scoped by site, account, page and table. Retain on logout. Never store drafts or credentials there.
-- New create/edit/detail forms follow `useOverlayMode`; short confirmations stay centered. Compare drafts against initial values and pass `dirty` to `FormOverlay` for inline discard and keep-editing actions. Preserve the draft and focus when editing continues.
+- Every non-confirmation dialog follows `useOverlayMode` via `FormOverlay`, including create, edit, detail, import, selection and result views. Only confirmations always stay centered. In drawer mode fill the available body width and remove dialog-only width caps from inner forms. Verify both modes at narrow and wide widths. Compare drafts against initial values and pass `dirty` to `FormOverlay` for inline discard and keep-editing actions. Preserve the draft and focus when editing continues.
 - Use `useAsync`, `useNotify`, `useConfirm`, `DataTable`, `EmptyState`, `Loading`, `ErrorText` rather than re-implementing.
 - Density is a theme concern: spacing is tightened once in `theme/ThemeProvider.tsx`. Pages never pass `size="small"` to shrink controls.
 - Click-to-copy: `CopyButton` / `CopyIdText` / `CopyField` (detail rows) / `CopyableCode` (bodies) — a user should never hand-select an ID or a JSON blob.

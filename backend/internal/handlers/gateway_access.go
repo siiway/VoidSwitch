@@ -28,7 +28,7 @@ func (a *App) checkGatewayAccess(c *gin.Context, uv *core.UserView, token *datab
 	}
 
 	// 2. RPM limit (sliding 60s window, Redis).
-	if token.RPMLimit > 0 && a.RDB != nil {
+	if token != nil && token.RPMLimit > 0 && a.RDB != nil {
 		ok, err := a.RDB.RateLimiter("rate:rpm").Acquire(c.Request.Context(),
 			fmt.Sprintf("rpm:%d", token.ID), 60, token.RPMLimit)
 		if err == nil && !ok {
@@ -37,7 +37,7 @@ func (a *App) checkGatewayAccess(c *gin.Context, uv *core.UserView, token *datab
 	}
 
 	// 3. daily quota (count today's logged requests for the token).
-	if token.DailyQuota > 0 {
+	if token != nil && token.DailyQuota > 0 {
 		startOfDay := time.Now().UTC().Truncate(24 * time.Hour)
 		var used int64
 		a.GDB.Model(&database.RequestLog{}).
@@ -110,6 +110,9 @@ func (a *App) checkGatewayAccess(c *gin.Context, uv *core.UserView, token *datab
 // An empty list allows everything; a malformed list denies everything, so a
 // corrupted column can never widen access.
 func modelAllowedForToken(token *database.VoidToken, model string) bool {
+	if token == nil {
+		return true
+	}
 	allowed, ok := allowedModelPatterns(token.AllowedModels)
 	if !ok {
 		return false

@@ -41,7 +41,7 @@ import {
   useNotify,
   useRowClasses,
 } from "../components/ui";
-import { queryEnum, queryStrings, useQueryState } from "../lib/queryState";
+import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
 
 const ASSIGNABLE_ROLES: Role[] = ["admin", "member"];
 // Owner tier reused from the shared role constants (see src/auth/constants.ts).
@@ -63,7 +63,8 @@ export function Users() {
   } = useAuth();
   const users = useAsync<User[]>(() => api.get("/api/admin/users"));
   // The filters are in the URL, so a filtered view can be reloaded and shared.
-  const [userSearch, setUserSearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const userSearch = searchState.search;
   const [userFilterRolesList, setUserFilterRolesList] = useQueryState("role", [], queryStrings);
   const userFilterRoles = useMemo(() => new Set(userFilterRolesList), [userFilterRolesList]);
   const [userFilterStatus, setUserFilterStatus] = useQueryState(
@@ -213,8 +214,7 @@ export function Users() {
             <Input
               placeholder={t("users.userFilterSearch" as TK)}
               style={{ flex: "1 1 240px", minWidth: 200 }}
-              value={userSearch}
-              onChange={(_, d) => setUserSearch(d.value)}
+              {...searchState.inputProps}
             />
             {showRoleColumn && (
               <MultiSelectFilter
@@ -285,7 +285,7 @@ export function Users() {
                 size="small"
                 appearance="subtle"
                 onClick={() => {
-                  setUserSearch("");
+                  searchState.clear();
                   setUserFilterRolesList([]);
                   setUserFilterStatus("");
                   setGroupFiltersList([]);

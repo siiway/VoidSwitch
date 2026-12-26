@@ -6,7 +6,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   Input,
@@ -17,6 +16,7 @@ import {
   shorthands,
   tokens,
 } from "@fluentui/react-components";
+import { PreferenceSurface as DialogSurface } from "./ui/PreferenceOverlay";
 import {
   AddRegular,
   DeleteRegular,

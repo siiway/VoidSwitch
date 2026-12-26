@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   Input,
@@ -13,6 +12,7 @@ import {
   Textarea,
   tokens,
 } from "@fluentui/react-components";
+import { PreferenceSurface as DialogSurface } from "./ui/PreferenceOverlay";
 import { AddRegular, StackRegular } from "@fluentui/react-icons";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";

@@ -1,11 +1,5 @@
 import {
   Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
   Dropdown,
   Field,
   Input,
@@ -20,8 +14,9 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { Translations } from "../i18n/locales/en";
 import { useTranslation } from "react-i18next";
+import { useOverlayMode } from "../lib/prefs";
 
-import { UserHandle, useNotify } from "./ui";
+import { FormOverlay, UserHandle, useNotify } from "./ui";
 
 type Scope = "provider" | "token" | "platform" | "all";
 
@@ -73,6 +68,7 @@ export function KeyRevealDialog({
   type TK = keyof Translations;
   const notify = useNotify();
   const navigate = useNavigate();
+  const overlayMode = useOverlayMode();
   const [scope, setScope] = useState<Scope>(defaultScope);
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -108,11 +104,30 @@ export function KeyRevealDialog({
     platformMatches.length;
 
   return (
-    <Dialog open={open} onOpenChange={(_, d) => !d.open && close()}>
-      <DialogSurface>
-        <DialogBody>
-          <DialogTitle>{result ? t("reveal.results" as TK) : t("reveal.title" as TK)}</DialogTitle>
-          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <FormOverlay
+      open={open}
+      onClose={close}
+      title={result ? t("reveal.results" as TK) : t("reveal.title" as TK)}
+      mode={overlayMode}
+      actions={() => (
+        <>
+          <Button appearance="secondary" onClick={close}>
+            {t("common.close" as TK)}
+          </Button>
+          {!result ? (
+            <Button
+              appearance="primary"
+              icon={busy ? <Spinner size="tiny" /> : <EyeRegular />}
+              disabled={busy || !secret.trim()}
+              onClick={reveal}
+            >
+              {t("reveal.reveal" as TK)}
+            </Button>
+          ) : null}
+        </>
+      )}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 12, width: "100%", minWidth: 0 }}>
             {result ? (
               total === 0 ? (
                 <Text style={{ color: tokens.colorNeutralForeground3 }}>
@@ -205,24 +220,7 @@ export function KeyRevealDialog({
                 </Field>
               </>
             )}
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="secondary" onClick={close}>
-              {t("common.close" as TK)}
-            </Button>
-            {!result ? (
-              <Button
-                appearance="primary"
-                icon={busy ? <Spinner size="tiny" /> : <EyeRegular />}
-                disabled={busy || !secret.trim()}
-                onClick={reveal}
-              >
-                {t("reveal.reveal" as TK)}
-              </Button>
-            ) : null}
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
+      </div>
+    </FormOverlay>
   );
 }

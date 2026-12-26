@@ -269,8 +269,10 @@ func (a *App) gatewayModels(c *gin.Context) {
 	if !ok {
 		return
 	}
-	uv := a.gatewayUserView(user)
+	a.serveModels(c, token, a.gatewayUserView(user))
+}
 
+func (a *App) serveModels(c *gin.Context, token *database.VoidToken, uv *core.UserView) {
 	data, err := a.advertisedModels(token, uv)
 	if err != nil {
 		a.internal(c, err)
@@ -396,6 +398,13 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 	if !ok {
 		return
 	}
+	a.relayFor(c, inbound, kind, token, a.gatewayUserView(user))
+}
+
+const dashboardChat = "<dashboard-chat>"
+
+func (a *App) relayFor(c *gin.Context, inbound constants.ApiStyle, kind services.RelayKind, token *database.VoidToken, uv *core.UserView) {
+	user := uv.User
 	bodyBytes, err := io.ReadAll(io.LimitReader(c.Request.Body, 32<<20))
 	if err != nil {
 		a.fail(c, http.StatusBadRequest, "Cannot read body.")
@@ -429,7 +438,6 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 	}
 	// Gateway access gates: token allow-list, RPM, daily quota, model resolution,
 	// role-group access, per-role-group call rate limit.
-	uv := a.gatewayUserView(user)
 	if aerr, _ := a.checkGatewayAccess(c, uv, token, modelID); aerr != nil {
 		a.fail(c, aerr.Status, aerr.Msg)
 		return
@@ -438,14 +446,25 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 	stream, _ := body["stream"].(bool)
 	start := time.Now()
 	sessionID := c.GetHeader(constants.SessionHeader)
-	sessionKey := services.SessionKey(token.ID, sessionID, body)
-	clientType := c.GetHeader(constants.ClientHintHeader)
+	var tokenID *int
+	var logTokenID int
+	var debug bool
+	clientType := dashboardChat
+	sessionScope := -user.ID
+	if token != nil {
+		tokenID, logTokenID, sessionScope, debug = &token.ID, token.ID, token.ID, token.DebugEnabled
+		clientType = c.GetHeader(constants.ClientHintHeader)
+		if clientType == dashboardChat {
+			clientType = ""
+		}
+	}
+	sessionKey := services.SessionKey(sessionScope, sessionID, body)
 
 	subPtr := user.Sub
 	req := &services.DispatchRequest{
 		Ctx: c.Request.Context(), DB: a.GDB, Cfg: a.Cfg, Pool: services.GetPool(),
 		ExposedModel: modelID, InboundStyle: inbound, Stream: stream, Body: body,
-		Kind: kind, TokenID: &token.ID, UserSub: &subPtr, Debug: token.DebugEnabled,
+		Kind: kind, TokenID: tokenID, UserSub: &subPtr, Debug: debug,
 		Capture:       services.CapturePolicyFromSettings(),
 		AnthropicBeta: c.GetHeader("anthropic-beta"),
 	}
@@ -465,10 +484,10 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 			status = constants.UpstreamUnavailable
 		}
 		a.logRequest(c, requestLogInfo{
-			TokenID: token.ID, UserSub: user.Sub, Model: modelID,
+			TokenID: logTokenID, UserSub: user.Sub, Model: modelID,
 			Inbound: string(inbound), Stream: stream, Start: start, StatusCode: status,
 			Success: false, Attempts: disp.Attempts(), Err: &msg, SessionKey: sessionKey,
-			ClientType: clientType, Debug: token.DebugEnabled,
+			ClientType: clientType, Debug: debug,
 		})
 		a.fail(c, status, msg)
 		return
@@ -562,22 +581,22 @@ func (a *App) relay(c *gin.Context, inbound constants.ApiStyle, kind services.Re
 			}
 		}
 		a.logRequest(c, requestLogInfo{
-			TokenID: token.ID, UserSub: user.Sub, Model: modelID, Upstream: upstream(res),
+			TokenID: logTokenID, UserSub: user.Sub, Model: modelID, Upstream: upstream(res),
 			Inbound: string(inbound), UpstreamStyle: res.UpstreamStyle, Stream: true, Start: start,
 			FirstToken: res.Usage.FirstTokenMs, Provider: providerName(res), KeyID: keyID(res),
 			StatusCode: res.StatusCode, Success: true, Attempts: disp.Attempts(), Usage: res.Usage,
-			SessionKey: sessionKey, ClientType: clientType, Debug: token.DebugEnabled,
+			SessionKey: sessionKey, ClientType: clientType, Debug: debug,
 		})
 		return
 	}
 
 	c.Data(res.StatusCode, "application/json", res.Body)
 	a.logRequest(c, requestLogInfo{
-		TokenID: token.ID, UserSub: user.Sub, Model: modelID, Upstream: upstream(res),
+		TokenID: logTokenID, UserSub: user.Sub, Model: modelID, Upstream: upstream(res),
 		Inbound: string(inbound), UpstreamStyle: res.UpstreamStyle, Stream: false, Start: start,
 		Provider: providerName(res), KeyID: keyID(res),
 		StatusCode: res.StatusCode, Success: true, Attempts: disp.Attempts(), Usage: res.Usage,
-		SessionKey: sessionKey, ClientType: clientType, Debug: token.DebugEnabled,
+		SessionKey: sessionKey, ClientType: clientType, Debug: debug,
 	})
 }
 

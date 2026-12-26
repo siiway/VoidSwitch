@@ -23,14 +23,14 @@ Each key carries a set of **scopes**, written `category.action` (e.g. `model.edi
 
 | Scope form | Meaning |
 | --- | --- |
-| `read` | Every read-only action |
-| `model.*` | A whole category |
+| `read` | Read-only actions except explicit-only ones |
+| `model.*` | A whole category, except explicit-only actions |
 | `model.edit` | A single action |
 | `provider-key:acme.*` | Upstream key management for provider slug `acme` (owner-granted only) |
 
 Actions are named `category.verb` and cover models (`model.*`), model categories
 (`category.*`), providers (`provider.list/get/edit/update/delete`), provider keys
-(`provider-key.*`), nodes (`node.*`), node groups (`node-group.*`), users
+(`provider-key.*`), provider catalog (`provider-catalog.*`), nodes (`node.*`), node groups (`node-group.*`), users
 (`user.*`), role groups (`role-group.*`), the platform API keys themselves
 (`api-key.*`), request logs (`request-log.*`), audit records (`audit-log.*`),
 announcements (`announcement.*`), stats (`stats.get`) and settings (`setting.*`).
@@ -38,6 +38,42 @@ announcements (`announcement.*`), stats (`stats.get`) and settings (`setting.*`)
 `*.edit` **creates**, `*.update` **modifies an existing object** — they are
 separate scopes. Nothing but `provider.edit` can only create providers; it cannot
 change one that already exists.
+
+### Explicit-only actions
+
+Some actions must be granted **explicitly**: the key must name the action itself. `*`, `read` and category wildcards (`model.*`, `provider-catalog.*`, …) do not cover them, and wildcard expansion / the scope picker leave them out unless the exact scope is selected.
+
+REST and MCP expose each action once: paths in the table are relative to `/api/v1`, and the MCP tool is `vs_` plus the scope with dots turned into underscores (e.g. `model.create` → `vs_model_create`).
+
+| Scope | REST | Purpose |
+| --- | --- | --- |
+| `model.create` | `POST /models` | Create an exposed model, with an optional initial route |
+| `model.batch-delete` | `POST /models/batch-delete` | Delete several exposed models at once |
+| `model.clean` | `POST /models/clean` | Delete exposed models that no longer have a usable route |
+| `model.passthrough.delete` | `DELETE /models/passthrough/:slug/*exposed` | Remove a model id from one provider's passthrough whitelist |
+| `model.provider-group.delete` | `DELETE /model-provider-groups/:slug` | Disable a provider's passthrough namespace and remove its model rows |
+| `model.models-dev.search` | `GET /models-dev/search` | Search the synced models.dev catalogue |
+| `model.models-dev.sync` | `POST /models-dev/sync` | Sync the models.dev catalogue |
+| `category.update` | `PATCH /model-categories/:id` | Update a model category |
+| `category.delete` | `DELETE /model-categories/:id` | Delete a model category |
+| `provider-catalog.types` | `GET /providers/catalog/types` | List built-in provider adapter types |
+| `provider-catalog.get` | `GET /providers/:id/catalog` | Read a provider's merged catalog, sync settings and status |
+| `provider-catalog.changes` | `GET /providers/:id/catalog/changes` | Read recent changes recorded for a provider's catalog |
+| `provider-catalog.preview` | `GET /providers/:id/catalog/preview` | Preview the URL a provider catalog sync would request |
+| `provider-catalog.update` | `PATCH /providers/:id/catalog/settings` | Update a provider's catalog sync settings |
+| `provider-catalog.sync` | `POST /providers/:id/catalog/sync` | Trigger an immediate catalog sync for a provider |
+| `provider-catalog.extra.create` | `POST /providers/:id/catalog/extra` | Add an extra model to a provider's catalog |
+| `provider-catalog.extra.update` | `PATCH /providers/:id/catalog/extra/*model_id` | Update an extra model in a provider's catalog |
+| `provider-catalog.extra.delete` | `DELETE /providers/:id/catalog/extra/*model_id` | Delete an extra model from a provider's catalog |
+| `provider-catalog.convert` | `POST /providers/:id/catalog/convert` | Convert discovered catalog models into extra models |
+| `provider-catalog.accept-empty` | `POST /providers/:id/catalog/accept-empty` | Accept an empty upstream catalog for a provider |
+| `provider-catalog.follow-upstream` | `POST /providers/:id/catalog/follow-upstream` | Remove overlapping extra models so a provider follows its upstream catalog |
+| `provider-catalog.batch-enable` | `POST /providers/catalog/batch-enable` | Enable or disable catalog sync for several providers |
+| `role-group.update` | `PATCH /role-groups/:id` | Update a role group (owner-only as well) |
+| `role-group.stats` | `GET /role-groups/stats` | Read traffic statistics for role groups |
+| `announcement.update` | `PATCH /announcements/:id` | Update an announcement |
+| `node-group.list` | `GET /node-groups` | List node groups |
+| `node-group.members.update` | `PUT /node-groups/:id/members` | Update a node group's members |
 
 **A key's permission is its scopes intersected with what its owner's current role
 may grant.** In practice:
@@ -71,7 +107,7 @@ can neither write them into a key nor reach them through a `*` wildcard.
 | `setting.edit` | Changes global settings |
 | `provider.delete` | Deletes a provider |
 | `node.delete` | Deletes an egress node |
-| `role-group.edit` / `.delete` / `.member.remove` | Role group writes |
+| `role-group.edit` / `.update` / `.delete` / `.member.remove` | Role group writes |
 | `model.route.clear-cooldown` | Clears an upstream cooldown |
 | `provider-key:<slug>.*` | Manages one provider's upstream keys |
 
@@ -81,6 +117,8 @@ entry above; `*` also does not collapse to nothing after a demotion.
 
 `api-key.*` reaches **only the caller's own keys** — another staff member's
 credential can neither be read nor modified.
+
+**Not offered:** cross-user key management (the dashboard's owner-only **Show everyone's API keys** controls have no Platform API actions), plaintext secret reveal, sign-in / login and session management, and the browser-only built-in chat (`/api/me/chat/models`, `/api/me/chat/completions`), which runs on the dashboard session and is not a Platform API scope.
 
 ## Managing other users' keys (owners only)
 

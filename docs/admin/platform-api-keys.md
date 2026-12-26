@@ -22,19 +22,55 @@ Owner 和 Co-owner 可点击创建按钮旁的眼睛图标，在「Reveal 密钥
 
 | scope 写法 | 含义 |
 | --- | --- |
-| `read` | 所有只读动作 |
-| `model.*` | 整个分类 |
+| `read` | 除显式授权外的所有只读动作 |
+| `model.*` | 整个分类（显式授权动作除外） |
 | `model.edit` | 单个动作 |
 | `provider-key:acme.*` | 该提供商（slug 为 `acme`）的上游密钥管理（仅所有者可授予） |
 
 动作按 `分类.动词` 命名，覆盖模型（`model.*`）、模型分类（`category.*`）、提供商
-（`provider.list/get/edit/update/delete`）、提供商密钥（`provider-key.*`）、节点
-（`node.*`）、节点组（`node-group.*`）、用户（`user.*`）、身份组（`role-group.*`）、
+（`provider.list/get/edit/update/delete`）、提供商密钥（`provider-key.*`）、提供商目录
+（`provider-catalog.*`）、节点（`node.*`）、节点组（`node-group.*`）、用户（`user.*`）、身份组（`role-group.*`）、
 平台 API Key 自身（`api-key.*`）、请求日志（`request-log.*`）、审计日志
 （`audit-log.*`）、公告（`announcement.*`）、统计（`stats.get`）与设置（`setting.*`）。
 
 `*.edit` 是**创建**，`*.update` 是**修改既有对象**，两者是不同的 scope：只授予
 `provider.edit` 只能新建提供商，改不了已有的。
+
+### 显式授权动作
+
+部分动作必须**显式授权**：Key 必须直接写出该动作名。`*`、`read` 与分类通配符（`model.*`、`provider-catalog.*` 等）都不会覆盖它们，通配符展开和 scope 选择器也只有在选中确切 scope 时才会带上它们。
+
+REST 与 MCP 一一对应：表中路径相对于 `/api/v1`，MCP 工具名为 `vs_` 加把点换成下划线的 scope（例如 `model.create` → `vs_model_create`）。
+
+| scope | REST | 用途 |
+| --- | --- | --- |
+| `model.create` | `POST /models` | 创建暴露模型（可带初始路由） |
+| `model.batch-delete` | `POST /models/batch-delete` | 一次删除多个暴露模型 |
+| `model.clean` | `POST /models/clean` | 删除已无可用路由的暴露模型 |
+| `model.passthrough.delete` | `DELETE /models/passthrough/:slug/*exposed` | 从某提供商的直通白名单移除一个模型 id |
+| `model.provider-group.delete` | `DELETE /model-provider-groups/:slug` | 停用提供商的直通命名空间并移除其模型行 |
+| `model.models-dev.search` | `GET /models-dev/search` | 搜索已同步的 models.dev 目录 |
+| `model.models-dev.sync` | `POST /models-dev/sync` | 同步 models.dev 目录 |
+| `category.update` | `PATCH /model-categories/:id` | 更新模型分类 |
+| `category.delete` | `DELETE /model-categories/:id` | 删除模型分类 |
+| `provider-catalog.types` | `GET /providers/catalog/types` | 列出内置提供商适配器类型 |
+| `provider-catalog.get` | `GET /providers/:id/catalog` | 读取提供商合并目录、同步设置与状态 |
+| `provider-catalog.changes` | `GET /providers/:id/catalog/changes` | 读取提供商目录的近期变更记录 |
+| `provider-catalog.preview` | `GET /providers/:id/catalog/preview` | 预览提供商目录同步将要请求的 URL |
+| `provider-catalog.update` | `PATCH /providers/:id/catalog/settings` | 更新提供商目录同步设置 |
+| `provider-catalog.sync` | `POST /providers/:id/catalog/sync` | 立即触发提供商目录同步 |
+| `provider-catalog.extra.create` | `POST /providers/:id/catalog/extra` | 向提供商目录添加额外模型 |
+| `provider-catalog.extra.update` | `PATCH /providers/:id/catalog/extra/*model_id` | 更新提供商目录中的额外模型 |
+| `provider-catalog.extra.delete` | `DELETE /providers/:id/catalog/extra/*model_id` | 删除提供商目录中的额外模型 |
+| `provider-catalog.convert` | `POST /providers/:id/catalog/convert` | 将发现的目录模型转为额外模型 |
+| `provider-catalog.accept-empty` | `POST /providers/:id/catalog/accept-empty` | 接受提供商的上游空目录 |
+| `provider-catalog.follow-upstream` | `POST /providers/:id/catalog/follow-upstream` | 移除重叠的额外模型，使提供商跟随上游目录 |
+| `provider-catalog.batch-enable` | `POST /providers/catalog/batch-enable` | 批量启用或禁用多个提供商的目录同步 |
+| `role-group.update` | `PATCH /role-groups/:id` | 更新身份组（同时也是仅所有者动作） |
+| `role-group.stats` | `GET /role-groups/stats` | 读取身份组流量统计 |
+| `announcement.update` | `PATCH /announcements/:id` | 更新公告 |
+| `node-group.list` | `GET /node-groups` | 列出节点组 |
+| `node-group.members.update` | `PUT /node-groups/:id/members` | 更新节点组成员 |
 
 **Key 的权限 = 自己的 scope ∩ 拥有者当前角色的可授予范围。** 因此：
 
@@ -61,7 +97,7 @@ Void-Token 明文都无法通过平台 API Key 获取。上游密钥列表也不
 | `setting.edit` | 修改全局设置 |
 | `provider.delete` | 删除提供商 |
 | `node.delete` | 删除节点 |
-| `role-group.edit` / `.delete` / `.member.remove` | 身份组写操作 |
+| `role-group.edit` / `.update` / `.delete` / `.member.remove` | 身份组写操作 |
 | `model.route.clear-cooldown` | 清除上游冷却 |
 | `provider-key:<slug>.*` | 管理某个提供商的上游密钥 |
 
@@ -69,6 +105,8 @@ Void-Token 明文都无法通过平台 API Key 获取。上游密钥列表也不
 因此不会带出上表里的 owner-only 项；`*` 也不会因为降级而直接失效。
 
 `api-key.*` 只能管理**自己名下**的 Key，无法读取或改写其他管理人员的凭据。
+
+**不提供：** 跨用户密钥管理（控制台中仅所有者可用的「显示所有人的 API Key」操作没有对应的平台 API 动作）、明文读取、登录与会话管理，以及仅限浏览器的内置聊天（`/api/me/chat/models`、`/api/me/chat/completions`，它使用控制台会话，不是平台 API 的 scope）。
 
 ## 跨用户管理（仅所有者）
 

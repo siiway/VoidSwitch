@@ -2,11 +2,14 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/siiway/voidswitch/internal/constants"
 	"github.com/siiway/voidswitch/internal/core"
 	"github.com/siiway/voidswitch/internal/database"
 	"github.com/siiway/voidswitch/internal/services"
@@ -85,9 +88,36 @@ func (a *App) meUsage(c *gin.Context) {
 	})
 }
 
+func (a *App) dashboardBrowser(c *gin.Context) {
+	origin := c.GetHeader("Origin")
+	site := c.GetHeader("Sec-Fetch-Site")
+	trusted := site == "same-origin" && origin == ""
+	if origin != "" && origin != "null" {
+		for _, raw := range append([]string{a.Cfg.Server.FrontendURL, a.Cfg.Server.BaseURL}, a.Cfg.Server.CorsOrigins...) {
+			if u, err := url.Parse(raw); err == nil && u.Host != "" && origin == u.Scheme+"://"+u.Host {
+				trusted = true
+				break
+			}
+		}
+		if site == "same-origin" && (origin == "https://"+c.Request.Host || origin == "http://"+c.Request.Host) {
+			trusted = true
+		}
+	}
+	if !trusted || c.GetHeader("Sec-Fetch-Mode") != "cors" || c.GetHeader("Sec-Fetch-Dest") != "empty" || !strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "bearer ") || strings.TrimSpace(c.GetHeader("Authorization")[7:]) == "" {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"detail": "Dashboard browser session required."})
+		return
+	}
+	c.Next()
+}
+
 // RegisterMeRoutes wires /api/me/*.
 func RegisterMeRoutes(r *gin.RouterGroup, a *App) {
 	m := r.Group("/me", core.RequireUser())
+	chat := m.Group("/chat", a.dashboardBrowser)
+	chat.GET("/models", func(c *gin.Context) { a.serveModels(c, nil, core.GetUser(c)) })
+	chat.POST("/completions", func(c *gin.Context) {
+		a.relayFor(c, constants.ApiStyleOpenAI, services.KindChat, nil, core.GetUser(c))
+	})
 	m.GET("", a.authMe)
 	m.GET("/tokens", a.meTokens)
 	m.GET("/usage", a.meUsage)

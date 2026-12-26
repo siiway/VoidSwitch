@@ -44,7 +44,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { queryEnum, useQueryState } from "../lib/queryState";
+import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 
 const TEAM_ROLES: TeamRole[] = ["owner", "co-owner", "admin", "member"];
@@ -354,7 +354,8 @@ export function RoleGroups() {
 
   const items = groups.data ?? [];
 
-  const [search, setSearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const search = searchState.search;
   const [grantsFilter, setGrantsFilter] = useQueryState(
     "grants",
     "",
@@ -428,8 +429,7 @@ export function RoleGroups() {
             <Input
               placeholder={t("roleGroups.filterSearch" as TK)}
               style={{ flex: "1 1 240px", minWidth: 200 }}
-              value={search}
-              onChange={(_, d) => setSearch(d.value)}
+              {...searchState.inputProps}
             />
             <Dropdown
               aria-label={t("roleGroups.filterGrants" as TK)}

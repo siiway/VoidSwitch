@@ -679,16 +679,31 @@ func (a *App) nodeGroupsDelete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (a *App) platformNodeGroupMembers(c *gin.Context) {
+	var body struct {
+		Members []nodeGroupMemberInput `json:"members"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Members == nil {
+		a.fail(c, http.StatusUnprocessableEntity, "Expected a members array.")
+		return
+	}
+	a.replaceNodeGroupMembers(c, body.Members)
+}
+
 func (a *App) nodeGroupsMembers(c *gin.Context) {
+	var in []nodeGroupMemberInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
+		return
+	}
+	a.replaceNodeGroupMembers(c, in)
+}
+
+func (a *App) replaceNodeGroupMembers(c *gin.Context, in []nodeGroupMemberInput) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	var g database.NodeGroup
 	if err := a.GDB.First(&g, id).Error; err != nil {
 		a.fail(c, http.StatusNotFound, "Node group not found.")
-		return
-	}
-	var in []nodeGroupMemberInput
-	if err := c.ShouldBindJSON(&in); err != nil {
-		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
 	rows, msg := a.buildMemberRows(g.ID, in)

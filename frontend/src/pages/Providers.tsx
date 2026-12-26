@@ -70,7 +70,7 @@ import {
   useNotify,
   useRowClasses,
 } from "../components/ui";
-import { queryNumber, useQueryState } from "../lib/queryState";
+import { queryNumber, useQuerySearch, useQueryState } from "../lib/queryState";
 import { usePageSize, useOverlayMode, usePreference } from "../lib/prefs";
 import { FilterBuilder, FormOverlay, validFilter, ColumnOptions, ColumnResizeHandle, columnTableStyle, visibleColumns, nextSort, useColumnReorder, matchesWildcard, type FilterCondition, type FilterField, type ColumnLayout, type LayoutColumn, type ListSort } from "../components/ui";
 import { ProviderCatalogPanel } from "../components/ProviderCatalogPanel";
@@ -490,7 +490,8 @@ export function Providers() {
   const [catalogId,setCatalogId]=useQueryState("catalog",null,queryNumber);
   const catalogFor=providers.data?.find(p=>p.id===catalogId);
   const [encoded,setEncoded]=useQueryState("filters", "");
-  const [search, setSearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const search = searchState.search;
   const [sortKey,setSortKey]=useQueryState("sort", "");
   const [layout,setLayout]=usePreference<ColumnLayout>("providers.table.layout",{});
   const columns: LayoutColumn[] = [
@@ -1054,8 +1055,11 @@ export function Providers() {
                 aria-label={t("providers.providerFilterSearch" as TK)}
                 placeholder={t("providers.providerFilterSearch" as TK)}
                 style={{ flex: "1 1 320px", minWidth: 180, maxWidth: "100%" }}
-                value={search}
-                onChange={(_, d) => { setSearch(d.value); setOffset(0); }}
+                {...searchState.inputProps}
+                onChange={(event, data) => {
+                  searchState.inputProps.onChange(event, data);
+                  setOffset(0);
+                }}
               />
               <FilterBuilder fields={filterFields} value={conditions} onChange={next=>{setEncoded(next.length?JSON.stringify(next):"");setOffset(0)}}/>
               <ColumnOptions columns={columns} value={layout} onChange={setLayout}/>

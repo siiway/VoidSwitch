@@ -53,7 +53,7 @@ import {
   useRowClasses,
 } from "../components/ui";
 import { EmptyState } from "../components/ui";
-import { queryEnum, useQueryState } from "../lib/queryState";
+import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 
 type TK = keyof Translations;
@@ -171,7 +171,8 @@ export function Nodes() {
 
   // Table filters, kept in the URL so a narrowed node list can be shared. The
   // group list is filtered by the same search text (group name / probe URL).
-  const [nodeSearch, setNodeSearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const nodeSearch = searchState.search;
   const [nodeStatus, setNodeStatus] = useQueryState(
     "status",
     "",
@@ -572,8 +573,7 @@ export function Nodes() {
         <Input
           placeholder={t("nodes.filterSearch" as TK)}
           style={{ flex: "1 1 240px", minWidth: 200 }}
-          value={nodeSearch}
-          onChange={(_, d) => setNodeSearch(d.value)}
+          {...searchState.inputProps}
         />
         <Dropdown
           aria-label={t("nodes.statusFilter" as TK)}
@@ -1085,7 +1085,15 @@ export function Nodes() {
           </>
         )}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+            width: "100%",
+            minWidth: 0,
+          }}
+        >
           <Field label={t("nodes.groupName" as TK)} required>
             <Input
               value={groupForm?.name ?? ""}
@@ -1153,23 +1161,25 @@ export function Nodes() {
           </>
         )}
       >
-        <Text
-          block
-          style={{
-            color: tokens.colorNeutralForeground3,
-            fontFamily: tokens.fontFamilyMonospace,
-            marginBottom: 8,
-          }}
-        >
-          {editing?.url || "(direct)"}
-        </Text>
-        <Field label={t("nodes.nameLabel" as TK)}>
-          <Input
-            value={editNote}
-            placeholder={t("nodes.notePlaceholder" as TK)}
-            onChange={(_, d) => setEditNote(d.value)}
-          />
-        </Field>
+        <div style={{ width: "100%", minWidth: 0 }}>
+          <Text
+            block
+            style={{
+              color: tokens.colorNeutralForeground3,
+              fontFamily: tokens.fontFamilyMonospace,
+              marginBottom: 8,
+            }}
+          >
+            {editing?.url || "(direct)"}
+          </Text>
+          <Field label={t("nodes.nameLabel" as TK)}>
+            <Input
+              value={editNote}
+              placeholder={t("nodes.notePlaceholder" as TK)}
+              onChange={(_, d) => setEditNote(d.value)}
+            />
+          </Field>
+        </div>
       </FormOverlay>
     </div>
   );

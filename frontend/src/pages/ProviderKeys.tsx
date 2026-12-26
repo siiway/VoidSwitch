@@ -4,7 +4,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Dropdown,
   Field,
@@ -55,6 +54,7 @@ import {
   EmptyState,
   ErrorText,
   FormOverlay,
+  PreferenceSurface as DialogSurface,
   Loading,
   PageHeader,
   SearchSelect,
@@ -65,7 +65,7 @@ import {
   useNotify,
   useRowClasses,
 } from "../components/ui";
-import { queryEnum, useQueryState } from "../lib/queryState";
+import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 
 
@@ -117,7 +117,8 @@ export function ProviderKeys() {
 
   // Table filters, kept in the URL so a narrowed key list can be shared. The
   // drag order still applies to the full list: dropping finds rows by id.
-  const [keySearch, setKeySearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const keySearch = searchState.search;
   const [keyStatus, setKeyStatus] = useQueryState(
     "status",
     "",
@@ -1341,8 +1342,7 @@ export function ProviderKeys() {
             <Input
               placeholder={t("providerKeys.filterSearch" as TK)}
               style={{ flex: "1 1 220px", minWidth: 180 }}
-              value={keySearch}
-              onChange={(_, d) => setKeySearch(d.value)}
+              {...searchState.inputProps}
             />
             <Dropdown
               aria-label={t("providerKeys.filterStatus" as TK)}
@@ -1386,7 +1386,7 @@ export function ProviderKeys() {
                 size="small"
                 appearance="subtle"
                 onClick={() => {
-                  setKeySearch("");
+                  searchState.clear();
                   setKeyStatus("");
                   setKeyPool("");
                 }}

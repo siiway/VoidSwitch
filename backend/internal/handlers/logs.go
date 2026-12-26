@@ -229,6 +229,9 @@ func applyLogLabels(v *requestLogView, r *database.RequestLog, labels requestLog
 			v.UserNickname = strPtr(n)
 		}
 	}
+	if r.TokenID == nil && r.ClientType != nil && *r.ClientType == dashboardChat {
+		v.TokenName = strPtr(dashboardChat)
+	}
 	if r.TokenID != nil {
 		if n, ok := labels.TokenName[*r.TokenID]; ok {
 			v.TokenName = strPtr(n)

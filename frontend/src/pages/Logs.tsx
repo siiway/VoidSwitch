@@ -1310,10 +1310,8 @@ function RequestLogs({
                 </button>
               </Text>
             ) : (
-              // An operator-side row (OAuth, provider catalog fetch) runs on the
-              // gateway's own behalf, so it has no Void-Token.
               <Text size={100} block style={{ color: tokens.colorNeutralForeground3 }}>
-                —
+                {r.token_name ?? "—"}
               </Text>
             )}
           </div>
@@ -2317,10 +2315,10 @@ function AuditLogs({
         <div style={{ flex: "1 1 480px", minWidth: 280 }}>
           <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
         </div>
-        <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
-        {/* Flexible gap pushes the jump-to-id tool cluster to the far right. */}
+        {/* Flexible gap pushes the display-options and jump-to-id tools to the far right. */}
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "nowrap" }}>
+          <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
           <Input
             aria-label={ta("logs.goToId" as TK)}
             placeholder={ta("logs.goToId" as TK)}

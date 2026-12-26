@@ -10,8 +10,16 @@
 // writes only its own key, and writes with `history.replaceState`, so typing
 // in a filter doesn't fill the history with every keystroke.
 
-import { useCallback, useMemo } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CompositionEvent,
+  type KeyboardEvent,
+} from "react";
+import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 
 /**
  * Reads one key's values from the query; writes them back. `null` removes
@@ -126,6 +134,164 @@ export function useQueryState<T, W = T>(
   );
 
   return [value, set];
+}
+
+export interface QuerySearchState {
+  value: string;
+  search: string;
+  setValue: (next: string) => void;
+  clear: () => void;
+  inputProps: {
+    value: string;
+    onChange: (_event: unknown, data: { value: string }) => void;
+    onCompositionStart: () => void;
+    onCompositionEnd: (event: CompositionEvent<HTMLInputElement>) => void;
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  };
+}
+
+export function useQuerySearch(key = "q", delay = 300): QuerySearchState {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [urlValue, setUrlValue] = useQueryState(key, "");
+  const [value, setValueState] = useState(urlValue);
+  const [search, setSearch] = useState(urlValue);
+  const valueRef = useRef(urlValue);
+  const setUrlRef = useRef(setUrlValue);
+  const writtenRef = useRef(new Set<string>());
+  const lastSeenRef = useRef(urlValue);
+  const lastPathRef = useRef(location.pathname);
+  const lastKeyRef = useRef(location.key);
+  const timerRef = useRef<number | null>(null);
+  const composingRef = useRef(false);
+  setUrlRef.current = setUrlValue;
+
+  const cancelTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const pushUrl = useCallback(
+    (next: string) => {
+      cancelTimer();
+      if (next === lastSeenRef.current) return;
+      writtenRef.current.add(next);
+      setUrlRef.current(next);
+    },
+    [cancelTimer],
+  );
+
+  const commit = useCallback(
+    (next: string) => {
+      setSearch(next);
+      pushUrl(next);
+    },
+    [pushUrl],
+  );
+
+  const scheduleCommit = useCallback(() => {
+    cancelTimer();
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      commit(valueRef.current);
+    }, delay);
+  }, [cancelTimer, commit, delay]);
+
+  const setValue = useCallback(
+    (next: string) => {
+      valueRef.current = next;
+      setValueState(next);
+      if (next === "") {
+        commit("");
+        return;
+      }
+      if (composingRef.current) {
+        cancelTimer();
+        return;
+      }
+      scheduleCommit();
+    },
+    [cancelTimer, commit, scheduleCommit],
+  );
+
+  const clear = useCallback(() => setValue(""), [setValue]);
+
+  const onCompositionStart = useCallback(() => {
+    composingRef.current = true;
+    cancelTimer();
+  }, [cancelTimer]);
+
+  const onCompositionEnd = useCallback(
+    (event: CompositionEvent<HTMLInputElement>) => {
+      composingRef.current = false;
+      const next = event.currentTarget.value;
+      valueRef.current = next;
+      setValueState(next);
+      if (next === "") {
+        commit("");
+        return;
+      }
+      scheduleCommit();
+    },
+    [commit, scheduleCommit],
+  );
+
+  const onKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Enter") return;
+      if (event.nativeEvent.isComposing || composingRef.current) return;
+      commit(valueRef.current);
+    },
+    [commit],
+  );
+
+  useEffect(() => {
+    if (lastKeyRef.current === location.key) return;
+    lastKeyRef.current = location.key;
+    const pathChanged = lastPathRef.current !== location.pathname;
+    lastPathRef.current = location.pathname;
+    if (
+      pathChanged ||
+      navigationType === "POP" ||
+      navigationType === "PUSH"
+    ) {
+      lastSeenRef.current = urlValue;
+      writtenRef.current.clear();
+      cancelTimer();
+      composingRef.current = false;
+      valueRef.current = urlValue;
+      setValueState(urlValue);
+      setSearch(urlValue);
+      return;
+    }
+    if (urlValue === lastSeenRef.current) return;
+    lastSeenRef.current = urlValue;
+    if (writtenRef.current.delete(urlValue)) return;
+    writtenRef.current.clear();
+    cancelTimer();
+    composingRef.current = false;
+    valueRef.current = urlValue;
+    setValueState(urlValue);
+    setSearch(urlValue);
+  }, [location.key, location.pathname, urlValue, navigationType, cancelTimer]);
+
+  useEffect(() => cancelTimer, [cancelTimer]);
+
+  return {
+    value,
+    search,
+    setValue,
+    clear,
+    inputProps: {
+      value,
+      onChange: (_event, data) => setValue(data.value),
+      onCompositionStart,
+      onCompositionEnd,
+      onKeyDown,
+    },
+  };
 }
 
 /**

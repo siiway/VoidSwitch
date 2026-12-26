@@ -121,7 +121,6 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 		FirstTokenMs:     firstTokenMs,
 		ReqStatus:        strPtr(statusWord(success)),
 		ClientIP:         strPtr(ip),
-		TokenID:          &tokenID,
 		UserSub:          &userSub,
 		ProviderName:     strPtr(providerName),
 		KeyID:            &keyID,
@@ -147,6 +146,9 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 		LogLevel:         int16(level),
 		ReqMethod:        strPtr("POST"),
 	}
+	if tokenID > 0 {
+		row.TokenID = &tokenID
+	}
 	if len(chain) > 0 {
 		row.AttemptsSummary = jsonRaw(chain)
 		if debugData {
@@ -169,7 +171,9 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 	if err := a.GDB.Create(&row).Error; err != nil {
 		return
 	}
-	a.bumpTokenUsage(tokenID, usage.TotalTokens)
+	if tokenID > 0 {
+		a.bumpTokenUsage(tokenID, usage.TotalTokens)
+	}
 	if success {
 		a.rollupUsage(userSub, usage.TotalTokens)
 		a.rollupSession(userSub, info.SessionKey, start)

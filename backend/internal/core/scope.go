@@ -51,7 +51,8 @@ type Action struct {
 	// OwnerOnly marks an action the dashboard gates behind RequireOwner. A
 	// platform key may not perform it unless its owner is an owner, and no admin
 	// may grant it — a staff member must not be able to escalate through a key.
-	OwnerOnly bool
+	OwnerOnly    bool
+	ExplicitOnly bool
 }
 
 // actionTable is the single source of truth for every exposed operation.
@@ -62,19 +63,42 @@ func actionTable() []Action {
 		{Name: "model.list", Tier: TierRead, Category: "model", Summary: "List exposed models the caller can see."},
 		{Name: "model.get", Tier: TierRead, Category: "model", Summary: "Read one exposed model's metadata and route."},
 		{Name: "model.edit", Tier: TierAdmin, Category: "model", Summary: "Create or update an exposed model's metadata."},
+		{Name: "model.create", Tier: TierAdmin, Category: "model", Summary: "Create an exposed model with an optional initial route.", ExplicitOnly: true},
 		{Name: "model.batch", Tier: TierAdmin, Category: "model", Summary: "Apply one metadata change to several models."},
+		{Name: "model.batch-delete", Tier: TierAdmin, Category: "model", Summary: "Delete several exposed models at once.", ExplicitOnly: true},
+		{Name: "model.clean", Tier: TierAdmin, Category: "model", Summary: "Delete exposed models that no longer have a usable route.", ExplicitOnly: true},
 		{Name: "model.delete", Tier: TierAdmin, Category: "model", Summary: "Delete an exposed model's metadata, and its passthrough whitelist entry when it has one."},
+		{Name: "model.passthrough.delete", Tier: TierAdmin, Category: "model", Summary: "Remove a model id from one provider's passthrough whitelist.", ExplicitOnly: true},
+		{Name: "model.provider-group.delete", Tier: TierAdmin, Category: "model", Summary: "Disable a provider's passthrough namespace and remove its model rows.", ExplicitOnly: true},
+		{Name: "model.models-dev.search", Tier: TierRead, Category: "model", Summary: "Search the synced models.dev catalogue.", ExplicitOnly: true},
+		{Name: "model.models-dev.sync", Tier: TierAdmin, Category: "model", Summary: "Sync the models.dev catalogue.", ExplicitOnly: true},
 		{Name: "model.route.get", Tier: TierRead, Category: "model", Summary: "Read a model's routing plan."},
 		{Name: "model.route.edit", Tier: TierAdmin, Category: "model", Summary: "Replace a model's routing plan."},
 		{Name: "model.route.clear-cooldown", Tier: TierAdmin, Category: "model", Summary: "Clear an upstream cooldown.", OwnerOnly: true},
 		{Name: "category.list", Tier: TierRead, Category: "model", Summary: "List model categories."},
 		{Name: "category.edit", Tier: TierAdmin, Category: "model", Summary: "Create a model category."},
+		{Name: "category.update", Tier: TierAdmin, Category: "model", Summary: "Update a model category.", ExplicitOnly: true},
+		{Name: "category.delete", Tier: TierAdmin, Category: "model", Summary: "Delete a model category.", ExplicitOnly: true},
 
 		{Name: "provider.list", Tier: TierRead, Category: "provider", Summary: "List providers (secrets redacted)."},
 		{Name: "provider.get", Tier: TierRead, Category: "provider", Summary: "Read one provider (secrets redacted)."},
 		{Name: "provider.edit", Tier: TierAdmin, Category: "provider", Summary: "Create a provider (it may start without keys)."},
 		{Name: "provider.update", Tier: TierAdmin, Category: "provider", Summary: "Update a provider's settings."},
 		{Name: "provider.delete", Tier: TierAdmin, Category: "provider", Summary: "Delete a provider and its keys.", OwnerOnly: true},
+
+		{Name: "provider-catalog.types", Tier: TierRead, Category: "provider-catalog", Summary: "List built-in provider adapter types.", ExplicitOnly: true},
+		{Name: "provider-catalog.get", Tier: TierRead, Category: "provider-catalog", Summary: "Read a provider's merged model catalog, sync settings and status.", ExplicitOnly: true},
+		{Name: "provider-catalog.changes", Tier: TierRead, Category: "provider-catalog", Summary: "Read recent changes recorded for a provider's catalog.", ExplicitOnly: true},
+		{Name: "provider-catalog.preview", Tier: TierRead, Category: "provider-catalog", Summary: "Preview the URL a provider catalog sync would request.", ExplicitOnly: true},
+		{Name: "provider-catalog.update", Tier: TierAdmin, Category: "provider-catalog", Summary: "Update a provider's catalog sync settings.", ExplicitOnly: true},
+		{Name: "provider-catalog.sync", Tier: TierAdmin, Category: "provider-catalog", Summary: "Trigger an immediate catalog sync for a provider.", ExplicitOnly: true},
+		{Name: "provider-catalog.extra.create", Tier: TierAdmin, Category: "provider-catalog", Summary: "Add an extra model to a provider's catalog.", ExplicitOnly: true},
+		{Name: "provider-catalog.extra.update", Tier: TierAdmin, Category: "provider-catalog", Summary: "Update an extra model in a provider's catalog.", ExplicitOnly: true},
+		{Name: "provider-catalog.extra.delete", Tier: TierAdmin, Category: "provider-catalog", Summary: "Delete an extra model from a provider's catalog.", ExplicitOnly: true},
+		{Name: "provider-catalog.convert", Tier: TierAdmin, Category: "provider-catalog", Summary: "Convert discovered catalog models into extra models.", ExplicitOnly: true},
+		{Name: "provider-catalog.accept-empty", Tier: TierAdmin, Category: "provider-catalog", Summary: "Accept an empty upstream catalog for a provider.", ExplicitOnly: true},
+		{Name: "provider-catalog.follow-upstream", Tier: TierAdmin, Category: "provider-catalog", Summary: "Remove overlapping extra models so a provider follows its upstream catalog.", ExplicitOnly: true},
+		{Name: "provider-catalog.batch-enable", Tier: TierAdmin, Category: "provider-catalog", Summary: "Enable or disable catalog sync for several providers.", ExplicitOnly: true},
 
 		{Name: "provider-key.list", Tier: TierProviderKey, Category: "provider-key", Summary: "List one provider's upstream keys."},
 		{Name: "provider-key.add", Tier: TierProviderKey, Category: "provider-key", Summary: "Add upstream keys to a provider."},
@@ -90,6 +114,8 @@ func actionTable() []Action {
 		{Name: "node.update", Tier: TierAdmin, Category: "node", Summary: "Update an egress node."},
 		{Name: "node.delete", Tier: TierAdmin, Category: "node", Summary: "Delete an egress node.", OwnerOnly: true},
 		{Name: "node.probe", Tier: TierAdmin, Category: "node", Summary: "Probe an egress node's health now."},
+		{Name: "node-group.list", Tier: TierRead, Category: "node", Summary: "List node groups and members.", ExplicitOnly: true},
+		{Name: "node-group.members.update", Tier: TierAdmin, Category: "node", Summary: "Replace node group members.", ExplicitOnly: true},
 		{Name: "node-group.edit", Tier: TierAdmin, Category: "node", Summary: "Create a node group."},
 		{Name: "node-group.update", Tier: TierAdmin, Category: "node", Summary: "Update a node group."},
 		{Name: "node-group.delete", Tier: TierAdmin, Category: "node", Summary: "Delete a node group.", OwnerOnly: true},
@@ -102,7 +128,9 @@ func actionTable() []Action {
 		{Name: "role-group.list", Tier: TierRead, Category: "role-group", Summary: "List role groups."},
 		{Name: "role-group.get", Tier: TierRead, Category: "role-group", Summary: "Read one role group."},
 		{Name: "role-group.edit", Tier: TierAdmin, Category: "role-group", Summary: "Create a role group.", OwnerOnly: true},
+		{Name: "role-group.update", Tier: TierAdmin, Category: "role-group", Summary: "Update a role group.", OwnerOnly: true, ExplicitOnly: true},
 		{Name: "role-group.delete", Tier: TierAdmin, Category: "role-group", Summary: "Delete a role group.", OwnerOnly: true},
+		{Name: "role-group.stats", Tier: TierRead, Category: "role-group", Summary: "Read traffic statistics for role groups.", ExplicitOnly: true},
 		{Name: "role-group.member.list", Tier: TierRead, Category: "role-group", Summary: "List a role group's members."},
 		{Name: "role-group.member.remove", Tier: TierAdmin, Category: "role-group", Summary: "Remove a member from a role group.", OwnerOnly: true},
 
@@ -121,6 +149,7 @@ func actionTable() []Action {
 
 		{Name: "announcement.list", Tier: TierRead, Category: "announcement", Summary: "List announcements."},
 		{Name: "announcement.edit", Tier: TierAdmin, Category: "announcement", Summary: "Create an announcement."},
+		{Name: "announcement.update", Tier: TierAdmin, Category: "announcement", Summary: "Update an announcement.", ExplicitOnly: true},
 		{Name: "announcement.delete", Tier: TierAdmin, Category: "announcement", Summary: "Delete an announcement."},
 
 		{Name: "setting.get", Tier: TierRead, Category: "setting", Summary: "Read runtime settings."},
@@ -164,15 +193,20 @@ func ScopeAllows(scopes []string, action string) bool {
 	if !ok {
 		return false
 	}
+	act, declared := ActionByName(action)
+	explicitOnly := declared && act.ExplicitOnly
 	for _, s := range scopes {
 		s = strings.TrimSpace(s)
 		if s == "" {
 			continue
 		}
-		if s == ScopeAll {
+		if s == action {
 			return true
 		}
-		if s == action || s == category+".*" {
+		if explicitOnly {
+			continue
+		}
+		if s == ScopeAll || s == category+".*" {
 			return true
 		}
 	}
@@ -226,7 +260,7 @@ func ReadScopeSatisfied(scopes []string, action string) bool {
 		return true
 	}
 	a, ok := ActionByName(action)
-	return ok && a.Tier == TierRead && containsScope(scopes, ScopeRead)
+	return ok && !a.ExplicitOnly && a.Tier == TierRead && containsScope(scopes, ScopeRead)
 }
 
 func containsScope(scopes []string, want string) bool {
@@ -247,18 +281,25 @@ func adminGrantableScopes() []string {
 	return []string{
 		ScopeRead,
 		"stats.get",
-		"model.list", "model.get", "model.edit", "model.batch", "model.delete",
+		"model.list", "model.get", "model.edit", "model.create", "model.batch", "model.batch-delete",
+		"model.clean", "model.delete", "model.passthrough.delete", "model.provider-group.delete",
+		"model.models-dev.search", "model.models-dev.sync",
 		"model.route.get", "model.route.edit",
-		"category.list", "category.edit",
+		"category.list", "category.edit", "category.update", "category.delete",
 		"provider.list", "provider.get", "provider.edit", "provider.update",
+		"provider-catalog.types", "provider-catalog.get", "provider-catalog.changes", "provider-catalog.preview",
+		"provider-catalog.update", "provider-catalog.sync",
+		"provider-catalog.extra.create", "provider-catalog.extra.update", "provider-catalog.extra.delete",
+		"provider-catalog.convert", "provider-catalog.accept-empty", "provider-catalog.follow-upstream",
+		"provider-catalog.batch-enable",
 		"node.list", "node.get", "node.edit", "node.update", "node.probe",
-		"node-group.edit", "node-group.update",
+		"node-group.edit", "node-group.update", "node-group.list", "node-group.members.update",
 		"user.list", "user.get", "user.force-logout",
-		"role-group.list", "role-group.get", "role-group.member.list",
+		"role-group.list", "role-group.get", "role-group.stats", "role-group.member.list",
 		"api-key.*",
 		"request-log.list", "request-log.get", "request-log.get-debug", "request-log.filters",
 		"audit-log.*",
-		"announcement.list", "announcement.edit", "announcement.delete",
+		"announcement.list", "announcement.edit", "announcement.update", "announcement.delete",
 		"setting.get",
 	}
 }
@@ -269,7 +310,7 @@ func ownerGrantableScopes() []string {
 		ScopeAll,
 		"user.edit", "setting.edit", "provider.delete",
 		"node.delete", "node-group.delete",
-		"role-group.edit", "role-group.delete", "role-group.member.remove",
+		"role-group.edit", "role-group.update", "role-group.delete", "role-group.member.remove",
 		"model.route.clear-cooldown",
 		ProviderScope+":*.*",
 	)
@@ -361,7 +402,7 @@ func ScopeGrantableBy(role, scope string) bool {
 	// action: those are filtered out at use time.
 	if category, wildcard, ok := splitCategoryWildcard(scope); ok && wildcard {
 		for _, act := range Actions() {
-			if act.Category != category {
+			if act.Category != category || act.ExplicitOnly {
 				continue
 			}
 			if ScopeGrantableBy(role, act.Name) {
@@ -376,6 +417,9 @@ func ScopeGrantableBy(role, scope string) bool {
 	}
 	if action.OwnerOnly && !IsOwner(role) {
 		return false
+	}
+	if action.ExplicitOnly {
+		return allow[ScopeAll] || allow[scope]
 	}
 	return allow[ScopeAll] || allow[scope] || allow[action.Category+".*"] ||
 		(allow[ScopeRead] && action.Tier == TierRead)
@@ -414,7 +458,12 @@ func EffectiveScopes(scopes []string, role string) []string {
 		}
 		// "*" expands to the role's whole grantable set.
 		if s == ScopeAll {
-			out = append(out, grantable...)
+			for _, g := range grantable {
+				if act, ok := ActionByName(g); ok && act.ExplicitOnly {
+					continue
+				}
+				out = append(out, g)
+			}
 			continue
 		}
 		// Per-provider scopes never survive without an owner grant.
@@ -429,9 +478,15 @@ func EffectiveScopes(scopes []string, role string) []string {
 		// such as clearing a cooldown.
 		if category, wildcard, ok := splitCategoryWildcard(s); ok && wildcard {
 			for _, act := range Actions() {
-				if act.Category == category && ScopeGrantableBy(role, act.Name) {
+				if act.Category == category && !act.ExplicitOnly && ScopeGrantableBy(role, act.Name) {
 					out = append(out, act.Name)
 				}
+			}
+			continue
+		}
+		if _, declared := ActionByName(s); declared {
+			if ScopeGrantableBy(role, s) {
+				out = append(out, s)
 			}
 			continue
 		}

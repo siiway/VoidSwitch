@@ -5,9 +5,9 @@ The **Settings** page contains operational thresholds and intervals that take ef
 
 Settings are rendered generically by type: booleans appear as toggles, numbers as spinners, and strings as input boxes. They are arranged in groups.
 
-The **Personal settings** card at the top holds only what belongs to you and is kept in this browser: the
-emergency login token, the **create / edit form style** (centred popup or right-hand drawer) and **reset view
-preferences**. The statistics over-time mode and the live-log row cap live on the pages they change (the
+The **Personal settings** card at the top holds only what belongs to you, kept per account in this browser
+and retained after signing out: the emergency login token, the **create / edit form style** (centred popup or
+right-hand drawer) and **reset view preferences**. The statistics over-time mode and the live-log row cap live on the pages they change (the
 statistics "Over time" section and under the log table) instead of here.
 
 ## Groups
@@ -69,6 +69,8 @@ Under **Appearance → Documentation URL**, enter the HTTP or HTTPS root of the 
   by id answers 404. They are excluded from the dashboard and Statistics request counts, success rates,
   tokens and latency. Past the **debug log retention window** they are stripped of their headers, bodies and
   egress address like any other row, leaving the chain summary.
+
+  Requests from the built-in dashboard chat keep their actual model name and show `<dashboard-chat>` in `client_type` and the token column (`token_id` is `null`). Unlike the operator-side rows they are ordinary user requests: they count toward personal usage and follow role-group access and rate limits.
 - **Logs & Retention** — page size, the auto-cleanup toggle and interval, and the retention windows for request / audit / debug logs
   (`0` = keep forever). Owners can also **clean up now**. The **body capture cap**
   (`log_body_capture_max_bytes`, bytes, default 262144, `0` = uncapped) bounds the request body, response
@@ -90,7 +92,8 @@ Under **Appearance → Documentation URL**, enter the HTTP or HTTPS root of the 
   shown in the chat page's empty state.
 - **Rate Limiting** — mutating dashboard actions are throttled at a fixed rate: at most 30 requests
   within 20 seconds per user (hard-coded, not configurable). OpenAI / Anthropic gateway calls
-  (`/v1/chat/completions`, `/v1/messages`) are limited **per role group** — see
+  (`/v1/chat/completions`, `/v1/messages`) and the built-in dashboard chat (`/api/me/chat/completions`)
+  are limited **per role group** — see
   [Role Groups](/en/admin/role-groups): default 30 requests per 30s, and the built-in moderator group
   defaults to 50 requests per 30s. Limits are still counted per user; a member of several groups passes
   while any of them still has budget.

@@ -18,7 +18,6 @@ import {
   CheckmarkRegular,
   CopyRegular,
   DismissRegular,
-  KeyRegular,
   PersonRegular,
   SendRegular,
   SettingsRegular,
@@ -27,18 +26,12 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useTranslation, Trans } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { writeClipboard } from "../lib/clipboard";
 import type { Translations } from "../i18n/locales/en";
-import { api, API_BASE } from "../api/client";
+import { api } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
-import type { VoidTokenWithSecret } from "../api/types";
 import { useNotify, SearchSelect } from "../components/ui";
-
-// The composer talks to the *gateway* (`/v1/chat/completions`), authenticated
-// with a `vs-…` Void-Token — not the dashboard session — so we keep that token
-// in its own localStorage slot.
-const CHAT_TOKEN_KEY = "voidswitch.chat_token";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -63,10 +56,6 @@ export function Chat() {
   const { t } = useTranslation();
   type TK = keyof Translations;
 
-  const [chatToken, setChatToken] = useState<string>(
-    () => localStorage.getItem(CHAT_TOKEN_KEY) ?? "",
-  );
-  const [tokenDraft, setTokenDraft] = useState("");
   const [models, setModels] = useState<ModelOption[]>([]);
   const [model, setModel] = useState<string>("");
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -74,7 +63,6 @@ export function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [minting, setMinting] = useState(false);
   const [usage, setUsage] = useState<Usage | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -85,11 +73,6 @@ export function Chat() {
   const examples = (config.chat_preset_questions ?? []).filter((s) =>
     s.trim(),
   );
-
-  useEffect(() => {
-    if (chatToken) localStorage.setItem(CHAT_TOKEN_KEY, chatToken);
-    else localStorage.removeItem(CHAT_TOKEN_KEY);
-  }, [chatToken]);
 
   // Pin to the newest message as it streams.
   useEffect(() => {
@@ -102,25 +85,14 @@ export function Chat() {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const loadModels = useCallback(async () => {
-    if (!chatToken) {
-      setModels([]);
-      return;
-    }
     setModelsError(null);
     try {
-      const res = await fetch(`${API_BASE}/v1/models`, {
-        headers: { Authorization: `Bearer ${chatToken}` },
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        throw new Error(
-          res.status === 401
-            ? t("chat.tokenRejected" as TK)
-            : `Could not load models (HTTP ${res.status}).`,
-        );
-      }
-      const body = (await res.json()) as { data?: ModelOption[] };
-      const list = body.data ?? [];
+      const body = await api.get<
+        { data?: ModelOption[]; models?: ModelOption[] } | ModelOption[]
+      >("/api/me/chat/models");
+      const list = Array.isArray(body)
+        ? body
+        : (body.data ?? body.models ?? []);
       setModels(list);
       setModel((cur) =>
         cur && list.some((m) => m.id === cur) ? cur : (list[0]?.id ?? ""),
@@ -129,42 +101,11 @@ export function Chat() {
       setModels([]);
       setModelsError(e instanceof Error ? e.message : String(e));
     }
-  }, [chatToken, t]);
+  }, []);
 
   useEffect(() => {
     void loadModels();
   }, [loadModels]);
-
-  async function mintToken() {
-    setMinting(true);
-    try {
-      const created = await api.post<VoidTokenWithSecret>("/api/me/tokens", {
-        name: "dashboard-chat",
-      });
-      setChatToken(created.token);
-      setTokenDraft("");
-      notify(
-        t("chat.tokenMinted" as TK),
-        t("chat.tokenMintedDesc" as TK),
-        "success",
-      );
-    } catch (e) {
-      notify(
-        t("chat.mintFailed" as TK),
-        e instanceof Error ? e.message : String(e),
-        "error",
-      );
-    } finally {
-      setMinting(false);
-    }
-  }
-
-  function applyToken() {
-    const trimmed = tokenDraft.trim();
-    if (!trimmed) return;
-    setChatToken(trimmed);
-    setTokenDraft("");
-  }
 
   function stop() {
     abortRef.current?.abort();
@@ -186,10 +127,6 @@ export function Chat() {
   async function send(prompt?: string) {
     const text = (prompt ?? input).trim();
     if (!text || busy) return;
-    if (!chatToken) {
-      notify(t("chat.noToken" as TK), t("chat.noTokenDesc" as TK), "warning");
-      return;
-    }
     if (!model) {
       notify(t("chat.noModel" as TK), t("chat.noModelDesc" as TK), "warning");
       return;
@@ -209,24 +146,19 @@ export function Chat() {
       : history;
 
     try {
-      const res = await fetch(`${API_BASE}/v1/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${chatToken}`,
-        },
-        body: JSON.stringify({
+      const res = await api.stream(
+        "/api/me/chat/completions",
+        {
           model,
           messages: outbound,
           stream: true,
           stream_options: { include_usage: true },
-        }),
-        signal: controller.signal,
-        cache: "no-store",
-      });
+        },
+        controller.signal,
+      );
 
-      if (!res.ok || !res.body) {
-        throw new Error(await readError(res));
+      if (!res.body) {
+        throw new Error("Empty response stream.");
       }
 
       await consumeStream(res.body, controller.signal, {
@@ -269,70 +201,6 @@ export function Chat() {
       e.preventDefault();
       void send();
     }
-  }
-
-  const hasToken = Boolean(chatToken);
-
-  // -- token onboarding (no token yet) ------------------------------------- //
-  if (!hasToken) {
-    return (
-      <div className={styles.gateWrap}>
-        <div className={styles.gateCard}>
-          <span className={styles.gateMark}>
-            <SparkleRegular />
-          </span>
-          <Text
-            size={500}
-            weight="semibold"
-            block
-            style={{ textAlign: "center" }}
-          >
-            {t("chat.onboardingTitle" as TK)}
-          </Text>
-          <Text
-            size={200}
-            align="center"
-            style={{ color: tokens.colorNeutralForeground3 }}
-          >
-            <Trans
-              i18nKey="chat.onboardingDesc"
-              components={{ code: <code /> }}
-            />
-          </Text>
-          <Button
-            appearance="primary"
-            size="large"
-            icon={minting ? <Spinner size="tiny" /> : <SparkleRegular />}
-            onClick={() => void mintToken()}
-            disabled={minting}
-            style={{ width: "100%" }}
-          >
-            {t("chat.mintToken" as TK)}
-          </Button>
-          <div className={styles.gateDivider}>
-            <span>{t("chat.orPaste" as TK)}</span>
-          </div>
-          <div style={{ display: "flex", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
-            <Textarea
-              value={tokenDraft}
-              onChange={(_, d) => setTokenDraft(d.value)}
-              placeholder={t("chat.tokenPlaceholder" as TK)}
-              resize="none"
-              style={{ flex: "1 1 160px", minWidth: 0 }}
-              textarea={{ style: { minHeight: 32 } }}
-            />
-            <Button
-              icon={<KeyRegular />}
-              onClick={applyToken}
-              disabled={!tokenDraft.trim()}
-              style={{ flexShrink: 0 }}
-            >
-              {t("chat.use" as TK)}
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
   }
 
   return (
@@ -390,18 +258,6 @@ export function Chat() {
               >
                 {t("chat.systemApplied" as TK)}
               </Text>
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={<DismissRegular />}
-                onClick={() => {
-                  setChatToken("");
-                  setModelsError(null);
-                }}
-                style={{ alignSelf: "flex-start", marginTop: 4 }}
-              >
-                {t("chat.switchToken" as TK)}
-              </Button>
             </PopoverSurface>
           </Popover>
 
@@ -419,16 +275,6 @@ export function Chat() {
       {modelsError ? (
         <div className={styles.banner}>
           <Text size={200}>{modelsError}</Text>
-          <Button
-            size="small"
-            appearance="subtle"
-            onClick={() => {
-              setChatToken("");
-              setModelsError(null);
-            }}
-          >
-            Switch token
-          </Button>
         </div>
       ) : null}
 
@@ -639,19 +485,6 @@ async function copyText(
     notify(tFn("chat.copied"), undefined, "success");
   } catch {
     notify(tFn("chat.copyFailed"), "Clipboard unavailable", "error");
-  }
-}
-
-async function readError(res: Response): Promise<string> {
-  try {
-    const data = await res.json();
-    return (
-      data?.error?.message ||
-      data?.detail ||
-      `Request failed (HTTP ${res.status}).`
-    );
-  } catch {
-    return `Request failed (HTTP ${res.status}).`;
   }
 }
 
@@ -1003,50 +836,5 @@ const useStyles = makeStyles({
     width: "340px",
     maxWidth: "calc(100vw - 32px)",
     boxSizing: "border-box",
-  },
-
-  // token gate
-  gateWrap: {
-    height: "100%",
-    display: "grid",
-    placeItems: "center",
-    minWidth: 0,
-  },
-  gateCard: {
-    display: "flex",
-    flexDirection: "column",
-    rowGap: "14px",
-    width: "min(420px, 100%)",
-    minWidth: 0,
-    boxSizing: "border-box",
-    overflowWrap: "anywhere",
-    ...shorthands.padding("28px"),
-    border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: "10px",
-    background: tokens.colorNeutralBackground1,
-  },
-  gateMark: {
-    alignSelf: "center",
-    display: "grid",
-    placeItems: "center",
-    width: "52px",
-    height: "52px",
-    fontSize: "26px",
-    borderRadius: tokens.borderRadiusCircular,
-    color: tokens.colorNeutralForegroundOnBrand,
-    background: `linear-gradient(135deg, ${tokens.colorBrandBackground}, ${tokens.colorBrandBackground2})`,
-  },
-  gateDivider: {
-    display: "flex",
-    alignItems: "center",
-    columnGap: "10px",
-    color: tokens.colorNeutralForeground4,
-    fontSize: tokens.fontSizeBase100,
-    "::before, ::after": {
-      content: '""',
-      flex: 1,
-      height: "1px",
-      backgroundColor: tokens.colorNeutralStroke2,
-    },
   },
 });

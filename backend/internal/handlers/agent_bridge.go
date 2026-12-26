@@ -72,10 +72,11 @@ func (b *bridge) split(specPath string, in map[string]any) (string, []gin.Param,
 	}
 	ginParams := make([]gin.Param, 0, 4)
 	for _, seg := range strings.Split(specPath, "/") {
-		if !strings.HasPrefix(seg, ":") {
+		wildcard := strings.HasPrefix(seg, "*")
+		if !strings.HasPrefix(seg, ":") && !wildcard {
 			continue
 		}
-		name := strings.TrimPrefix(seg, ":")
+		name := strings.TrimPrefix(strings.TrimPrefix(seg, ":"), "*")
 		v, ok := rest[name]
 		if !ok {
 			// A read-only path parameter may instead be supplied under the
@@ -95,13 +96,17 @@ func (b *bridge) split(specPath string, in map[string]any) (string, []gin.Param,
 			continue
 		}
 		val := scalarString(v)
+		paramVal := val
+		if wildcard && !strings.HasPrefix(paramVal, "/") {
+			paramVal = "/" + paramVal
+		}
 		specPath = strings.Replace(specPath, seg, val, 1)
-		ginParams = append(ginParams, gin.Param{Key: name, Value: val})
+		ginParams = append(ginParams, gin.Param{Key: name, Value: paramVal})
 		// The handler may read the parameter under a different name
 		// ("model_id" in the public API, "id" in the dashboard handler), so the
 		// value is registered twice.
 		if handlerName, ok := b.alias[name]; ok && handlerName != name {
-			ginParams = append(ginParams, gin.Param{Key: handlerName, Value: val})
+			ginParams = append(ginParams, gin.Param{Key: handlerName, Value: paramVal})
 		}
 		delete(rest, name)
 	}

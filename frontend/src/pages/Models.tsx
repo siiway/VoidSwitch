@@ -6,7 +6,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Dropdown,
   Field,
@@ -56,6 +55,7 @@ import {
   EmptyState,
   ErrorText,
   FormOverlay,
+  PreferenceSurface as DialogSurface,
   Loading,
   MultiSelectFilter,
   PageHeader,
@@ -64,7 +64,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { queryEnum, queryStrings, useQueryState } from "../lib/queryState";
+import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 
 const useStyles = makeStyles({
@@ -409,7 +409,8 @@ export function Models() {
 
   // The search and filters are kept in the URL, so a filtered view can be
   // reloaded and shared.
-  const [search, setSearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const search = searchState.search;
   const [searchField, setSearchField] = useQueryState(
     "field",
     "all",
@@ -1402,8 +1403,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
           className={styles.search}
           contentBefore={<SearchRegular />}
           placeholder={t("models.search" as TK)}
-          value={search}
-          onChange={(_, d) => setSearch(d.value)}
+          {...searchState.inputProps}
         />
         <Text size={200} className={styles.dim}>
           {t("models.count" as TK)

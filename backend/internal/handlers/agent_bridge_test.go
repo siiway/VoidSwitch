@@ -11,9 +11,9 @@ import (
 )
 
 // TestEveryToolDeclaresItsPathParams guards the bridge's contract: every ":name"
-// placeholder in a tool's REST path must have a matching entry in Params, so the
-// generated tool schema documents the argument the handler needs. A placeholder
-// without a parameter is how a tool silently addresses id=0.
+// or "*name" placeholder in a tool's REST path must have a matching entry in
+// Params, so the generated tool schema documents the argument the handler needs.
+// A placeholder without a parameter is how a tool silently addresses id=0.
 func TestEveryToolDeclaresItsPathParams(t *testing.T) {
 	app, _ := platformTestApp(t, "owner", []string{"*"})
 	for _, tool := range app.platformTools() {
@@ -23,16 +23,17 @@ func TestEveryToolDeclaresItsPathParams(t *testing.T) {
 			if !p.InPath {
 				continue
 			}
-			if !strings.Contains(tool.Path, ":"+p.Name) {
+			if !strings.Contains(tool.Path, ":"+p.Name) && !strings.Contains(tool.Path, "*"+p.Name) {
 				t.Fatalf("%s: param %q is marked InPath but %q has no placeholder",
 					tool.Action, p.Name, tool.Path)
 			}
 		}
 		for _, seg := range strings.Split(tool.Path, "/") {
-			if !strings.HasPrefix(seg, ":") {
+			wildcard := strings.HasPrefix(seg, "*")
+			if !strings.HasPrefix(seg, ":") && !wildcard {
 				continue
 			}
-			name := strings.TrimPrefix(seg, ":")
+			name := strings.TrimPrefix(strings.TrimPrefix(seg, ":"), "*")
 			if !declared[name] {
 				t.Fatalf("%s: path placeholder %q is not declared in Params", tool.Action, name)
 			}
@@ -91,6 +92,25 @@ func TestBridgePopulatesGinParams(t *testing.T) {
 				t.Fatalf("%s: param %q = %q, want %q (all: %v)", tc.specPath, k, got[k], v, got)
 			}
 		}
+	}
+}
+
+func TestBridgePopulatesWildcardParam(t *testing.T) {
+	b := &bridge{alias: map[string]string{"model_id": "modelId"}}
+	path, params, rest := b.split("/providers/:id/catalog/extra/*model_id",
+		map[string]any{"id": float64(3), "model_id": "acme/model", "display_name": "Acme"})
+	if path != "/providers/3/catalog/extra/acme/model" {
+		t.Fatalf("path = %q", path)
+	}
+	got := map[string]string{}
+	for _, p := range params {
+		got[p.Key] = p.Value
+	}
+	if got["id"] != "3" || got["model_id"] != "/acme/model" || got["modelId"] != "/acme/model" {
+		t.Fatalf("params = %v", got)
+	}
+	if len(rest) != 1 || rest["display_name"] != "Acme" {
+		t.Fatalf("rest = %v", rest)
 	}
 }
 

@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Dropdown,
   Input,
@@ -42,6 +41,7 @@ import {
   Loading,
   PageHeader,
   FormOverlay,
+  PreferenceSurface as DialogSurface,
   UserHandle,
   formatDate,
   useAsync,
@@ -50,7 +50,7 @@ import {
   useRowClasses,
   CopyButton,
 } from "../components/ui";
-import { queryEnum, useQueryState } from "../lib/queryState";
+import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { EmptyState } from "../components/ui";
 import { TokenForm, liftsRestriction } from "../components/TokenForm";
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
@@ -74,7 +74,8 @@ export function Tokens() {
   const [editAllowed, setEditAllowed] = useState<string[]>([]);
   const [revealOpen, setRevealOpen] = useState(false);
   // Search and status filter are kept in the URL, so the view can be shared.
-  const [tokenSearch, setTokenSearch] = useQueryState("q", "");
+  const searchState = useQuerySearch("q");
+  const tokenSearch = searchState.search;
   const [tokenFilterStatus, setTokenFilterStatus] = useQueryState(
     "status",
     "",
@@ -257,8 +258,7 @@ export function Tokens() {
             <Input
               placeholder={tr("tokens.tokenFilterSearch" as TK)}
               style={{ flex: "1 1 240px", minWidth: 200 }}
-              value={tokenSearch}
-              onChange={(_, d) => setTokenSearch(d.value)}
+              {...searchState.inputProps}
             />
             <Dropdown
               style={{ minWidth: 150 }}
