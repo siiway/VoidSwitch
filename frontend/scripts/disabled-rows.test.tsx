@@ -18,6 +18,7 @@ Object.assign(globalThis, {
   window,
   document: window.document,
   navigator: window.navigator,
+  HTMLElement: window.HTMLElement,
   localStorage: window.localStorage,
   sessionStorage: window.sessionStorage,
   location: window.location,
