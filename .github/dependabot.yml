@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: bun
+    directory: /frontend
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: bun
+    directory: /opencode-plugin
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: bun
+    directory: /docs
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: go
+    directory: /backend
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: go
+    directory: /agent
+    schedule:
+      interval: weekly
