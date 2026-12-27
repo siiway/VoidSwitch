@@ -23,6 +23,6 @@
     "@opencode/plugin": "^2.5.1",
     "@types/node": "^25.9.13",
     "prettier": "^3.10.2",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }
