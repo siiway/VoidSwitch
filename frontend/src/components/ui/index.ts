@@ -19,11 +19,6 @@ export {
   // Lists
   FilterBuilder,
   matchesWildcard,
-  useColumnReorder,
-  ColumnOptions,
-  ColumnResizeHandle,
-  columnTableStyle,
-  visibleColumns,
   nextSort,
   isRowAction,
   type LayoutColumn,
@@ -82,6 +77,14 @@ export {
   withCondition,
 } from "./filters";
 export { DataTable, TableEmptyRow, useCellClasses, useRowClasses } from "./DataTable";
+export {
+  ColumnOptions,
+  ColumnResizeHandle,
+  columnTableStyle,
+  visibleColumns,
+  useColumnReorder,
+  MIN_COLUMN_WIDTH,
+} from "./columns";
 export {
   Loading,
   ErrorText,

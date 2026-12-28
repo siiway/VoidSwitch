@@ -40,8 +40,15 @@ import {
   useAsync,
   useNotify,
   useRowClasses,
+  ColumnOptions,
+  columnTableStyle,
+  visibleColumns,
+  useColumnReorder,
+  type ColumnLayout,
+  type LayoutColumn,
 } from "../components/ui";
 import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
+import { usePreference } from "../lib/prefs";
 
 const ASSIGNABLE_ROLES: Role[] = ["admin", "member"];
 // Owner tier reused from the shared role constants (see src/auth/constants.ts).
@@ -175,6 +182,27 @@ export function Users() {
   const showRoleColumn = !isRoleGroupAdmin || isStaff;
   const showEnableAction = isOwner || isStaff;
 
+  // Columns are the viewer's own choice (order, visibility, widths), kept for
+  // this browser: an operator watching one field can hide the rest, and a
+  // role-group admin never sees the platform role column at all.
+  const [layout, setLayout] = usePreference<ColumnLayout>("users.table.layout", {});
+  const columns = useMemo<LayoutColumn[]>(() => {
+    const all: LayoutColumn[] = [
+      { id: "user", label: t("users.user" as TK), width: 240, required: true },
+      { id: "email", label: t("users.email" as TK), width: 220 },
+      ...(showRoleColumn
+        ? [{ id: "role", label: t("users.role" as TK), width: 140 }]
+        : []),
+      { id: "prism_role", label: t("users.prismRole" as TK), width: 180 },
+      { id: "status", label: t("users.status" as TK), width: 110 },
+      { id: "last_login", label: t("users.lastLogin" as TK), width: 170 },
+      { id: "actions", label: t("users.actions" as TK), width: 96, required: true },
+    ];
+    return all;
+  }, [t, showRoleColumn]);
+  const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const reorderColumn = useColumnReorder(columns, layout, setLayout);
+
   return (
     <div>
       <PageHeader
@@ -294,63 +322,68 @@ export function Users() {
                 {t("common.clearFilters" as TK)}
               </Button>
             )}
+            <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
           </div>
           {filteredUsers.length === 0 ? (
             <EmptyState icon={<PeopleListRegular />} title={t(((users.data ?? []).length ? "common.emptyResults" : "users.emptyTitle") as TK)} description={t(((users.data ?? []).length ? "common.emptyResultsDesc" : "users.emptyDesc") as TK)} />
-          ) : <DataTable ariaLabel={t("users.title" as TK)}>
+          ) : <DataTable ariaLabel={t("users.title" as TK)} style={columnTableStyle(shownColumns)}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>{t("users.user" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("users.email" as TK)}</TableHeaderCell>
-              {showRoleColumn && (
-                <TableHeaderCell>{t("users.role" as TK)}</TableHeaderCell>
-              )}
-              <TableHeaderCell>{t("users.prismRole" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("users.status" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("users.lastLogin" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("users.actions" as TK)}</TableHeaderCell>
+              {shownColumns.map((column) => (
+                <TableHeaderCell
+                  key={column.id}
+                  {...reorderColumn(column.id)}
+                  data-column-id={column.id}
+                  title={column.label}
+                  style={{
+                    width: column.width,
+                    position: "relative",
+                    paddingInlineEnd: 18,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: column.id === "actions" ? "end" : undefined,
+                  }}
+                >
+                  {column.label}
+                </TableHeaderCell>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredUsers.map((u) => (
-              <TableRow key={u.id} className={!u.enabled ? rowClasses.disabled : undefined}>
-                <TableCell>
-                  <UserHandle
-                    handle={`${u.username || u.sub || u.name}#${u.id}`}
-                    nickname={u.name}
-                  />
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+            {filteredUsers.map((u) => {
+              const cells: Record<string, React.ReactNode> = {
+                user: <UserHandle
+                  handle={`${u.username || u.sub || u.name}#${u.id}`}
+                  nickname={u.name}
+                />,
+                email: <span style={{ color: tokens.colorNeutralForeground3 }}>
                   {u.email ?? "—"}
-                </TableCell>
-                {showRoleColumn && (
-                  <TableCell>
-                    {isOwner && !OWNER_TIER.has(u.role) && u.id !== me?.id ? (
-                      <Dropdown
-                        value={u.role}
-                        selectedOptions={[u.role]}
-                        onOptionSelect={(_, d) =>
-                          d.optionValue && setRole(u, d.optionValue as Role)
-                        }
-                        style={{ minWidth: 120 }}
-                      >
-                        {ASSIGNABLE_ROLES.map((r) => (
-                          <Option key={r} value={r}>
-                            {r}
-                          </Option>
-                        ))}
-                      </Dropdown>
-                    ) : (
-                      <Badge
-                        appearance="tint"
-                        color={OWNER_TIER.has(u.role) ? "brand" : undefined}
-                      >
-                        {u.role}
-                      </Badge>
-                    )}
-                  </TableCell>
-                )}
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+                </span>,
+                role: isOwner && !OWNER_TIER.has(u.role) && u.id !== me?.id ? (
+                  <Dropdown
+                    value={u.role}
+                    selectedOptions={[u.role]}
+                    onOptionSelect={(_, d) =>
+                      d.optionValue && setRole(u, d.optionValue as Role)
+                    }
+                    style={{ minWidth: 120 }}
+                  >
+                    {ASSIGNABLE_ROLES.map((r) => (
+                      <Option key={r} value={r}>
+                        {r}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                ) : (
+                  <Badge
+                    appearance="tint"
+                    color={OWNER_TIER.has(u.role) ? "brand" : undefined}
+                  >
+                    {u.role}
+                  </Badge>
+                ),
+                prism_role: <span style={{ color: tokens.colorNeutralForeground3 }}>
                   {u.prism_role ? (
                     <>
                       {u.prism_role}
@@ -398,19 +431,17 @@ export function Users() {
                   ) : (
                     "—"
                   )}
-                </TableCell>
-                <TableCell>
-                  <Badge
-                    color={u.enabled ? "success" : "danger"}
-                    appearance="filled"
-                  >
-                    {u.enabled ? t("common.active" as TK) : t("common.disabled" as TK)}
-                  </Badge>
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+                </span>,
+                status: <Badge
+                  color={u.enabled ? "success" : "danger"}
+                  appearance="filled"
+                >
+                  {u.enabled ? t("common.active" as TK) : t("common.disabled" as TK)}
+                </Badge>,
+                last_login: <span style={{ color: tokens.colorNeutralForeground3 }}>
                   {formatDate(u.last_login_at)}
-                </TableCell>
-                <TableCell>
+                </span>,
+                actions: <>
                   <Tooltip content={t("users.forceLogout" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -462,9 +493,22 @@ export function Users() {
                       />
                     </Tooltip>
                   )}
-                </TableCell>
-              </TableRow>
-            ))}
+                </>,
+              };
+              return (
+                <TableRow key={u.id} className={!u.enabled ? rowClasses.disabled : undefined}>
+                  {shownColumns.map((column) => (
+                    <TableCell
+                      key={column.id}
+                      data-column-id={column.id}
+                      style={{ width: column.width, maxWidth: column.width }}
+                    >
+                      {cells[column.id]}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              );
+            })}
           </TableBody>
           </DataTable>}
         </>

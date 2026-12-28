@@ -1,4 +1,4 @@
-import { Button, Field, Input, Text, tokens } from "@fluentui/react-components";
+import { Badge, Button, Field, Input, Text, tokens } from "@fluentui/react-components";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
@@ -67,10 +67,19 @@ export function UpstreamPicker({ value, onChange, source }: {
       const fields = [provider.name, provider.slug, String(provider.id), id, item.name ?? "", deriveBrand(id) ?? "", resolveBrandKey(provider.slug) ?? ""];
       return { item, score: upstreamScore(query, fields) };
     });
-    return scored.filter(({score}) => Number.isFinite(score)).sort((a,b) => a.score-b.score).map(({item}) => item);
+    const matched = scored.filter(({score}) => Number.isFinite(score)).sort((a,b) => a.score-b.score).map(({item}) => item);
+    // Enabled providers first; disabled providers sit at the bottom.
+    return [
+      ...matched.filter((item) => item.provider.enabled),
+      ...matched.filter((item) => !item.provider.enabled),
+    ];
   }, [data, query]);
   const byKey = new Map(results.map((item) => [key(item),item]));
-  const options = results.map((item) => ({ value:key(item), label:`${item.provider.name} / ${item.upstream_model}${item.provider.enabled ? "" : ` · ${t("upstream.disabled")}`}${item.stale ? ` · ${item.stale}` : ""}` }));
+  const options: { value: string; label: string; group?: string }[] = results.map((item) => ({
+    value: key(item),
+    label: `${item.provider.name} / ${item.upstream_model}${item.provider.enabled ? "" : ` · ${t("upstream.disabled")}`}${item.stale ? ` · ${item.stale}` : ""}`,
+    group: item.provider.enabled ? undefined : t("upstream.disabledGroup"),
+  }));
   if (!query && value && !byKey.has(key(value))) {
     const provider = data?.providers.find((p) => p.id === value.provider_id);
     options.unshift({value:key(value),label:`${provider?.name ?? value.provider_id} / ${value.upstream_model}`});
@@ -87,7 +96,43 @@ export function UpstreamPicker({ value, onChange, source }: {
         const item = byKey.get(option.value);
         if (!item) return option.label;
         const icon = getBrandIcon(item.provider.slug,item.upstream_model);
-        return <div style={{overflowWrap:"anywhere"}}>{icon ? <svg width={16} height={16} viewBox="0 0 24 24" aria-hidden><path fill="currentColor" d={icon.path}/></svg> : item.provider.name.slice(0,1)} {item.provider.name} <span style={{color:tokens.colorNeutralForeground3}}>/</span> {item.upstream_model} {item.provider.enabled ? "" : t("upstream.disabled")} {item.stale}<Text block style={{color:tokens.colorNeutralForeground3}}>{item.name}</Text></div>;
+        return (
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 6, overflowWrap: "anywhere" }}>
+            {icon ? (
+              <svg
+                width={16}
+                height={16}
+                viewBox="0 0 24 24"
+                aria-hidden
+                style={{ flexShrink: 0, marginTop: 2 }}
+              >
+                <path fill="currentColor" d={icon.path} />
+              </svg>
+            ) : null}
+            <div style={{ minWidth: 0 }}>
+              <div>
+                {item.provider.name}{" "}
+                <span style={{ color: tokens.colorNeutralForeground3 }}>/</span>{" "}
+                {item.upstream_model}{" "}
+                {item.provider.enabled ? null : (
+                  <Badge size="small" appearance="tint" color="subtle">
+                    {t("upstream.disabled")}
+                  </Badge>
+                )}{" "}
+                {item.stale ? (
+                  <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                    {item.stale}
+                  </Text>
+                ) : null}
+              </div>
+              {item.name ? (
+                <Text block style={{ color: tokens.colorNeutralForeground3 }}>
+                  {item.name}
+                </Text>
+              ) : null}
+            </div>
+          </div>
+        );
       }}/>
     <Button type="button" appearance="subtle" disabled={!data?.providers.length} onMouseDown={e=>e.preventDefault()} onClick={()=>setDraft({provider:value?.provider_id??null,id:query.trim()})}>{t("upstream.add")}</Button>
     <div style={{display:draft?"grid":"none",gap:tokens.spacingVerticalS}}>

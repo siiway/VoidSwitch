@@ -72,6 +72,16 @@ const useStyles = makeStyles({
       overflowWrap: "anywhere",
     },
     "& td > *, & th > *": { minWidth: 0 },
+    // The resize handle sits on the cell's inline-end edge, 16px wide; the
+    // same gutter on the header and body cells keeps the label above the
+    // values under it.
+    "& th, & td": { paddingInlineEnd: "16px" },
+    "& td[data-column-id='actions'], & th[data-column-id='actions']": {
+      textAlign: "end",
+    },
+    "& td[data-column-id='actions'] > div": {
+      justifyContent: "flex-end",
+    },
   },
   // A hairline frame around the whole table, as the other surfaces have.
   framed: {
@@ -113,8 +123,15 @@ const useStyles = makeStyles({
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
   muted: { color: tokens.colorNeutralForeground3 },
   disabled: { opacity: 0.55, fontStyle: "italic" },
+  dimmed: { opacity: 0.55 },
   // A timestamp, a model name, a status: stays on one line so the row does.
   nowrap: { whiteSpace: "nowrap" },
+  ellipsis: {
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
 });
 
 export interface DataTableProps extends Omit<TableProps, "size"> {
@@ -187,12 +204,12 @@ export function DataTable({
  *  one line. */
 export function useCellClasses() {
   const styles = useStyles();
-  return { numeric: styles.numeric, mono: styles.mono, muted: styles.muted, nowrap: styles.nowrap };
+  return { numeric: styles.numeric, mono: styles.mono, muted: styles.muted, nowrap: styles.nowrap, ellipsis: styles.ellipsis };
 }
 
 export function useRowClasses() {
   const styles = useStyles();
-  return { disabled: styles.disabled };
+  return { disabled: styles.disabled, dimmed: styles.dimmed };
 }
 
 /** A row spanning every column with one message, e.g. "No requests match these filters." */

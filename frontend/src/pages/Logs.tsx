@@ -28,7 +28,6 @@ import {
   ChevronDownRegular,
   ChevronRightRegular,
   CopyRegular,
-  DismissRegular,
   EyeRegular,
   HistoryRegular,
   DocumentRegular,
@@ -398,18 +397,18 @@ export function Audit() {
 // this browser. `sortField` names the server-side order the heading cycles.
 const REQUEST_COLUMNS: LayoutColumn[] = [
   { id: "id", label: "logs.id", width: 80, required: true },
-  { id: "time", label: "logs.time", width: 170, required: true },
-  { id: "user_model", label: "logs.user", width: 240, required: true },
-  { id: "model", label: "logs.model", width: 160, required: true },
+  { id: "time", label: "logs.time", width: 170 },
+  { id: "user_model", label: "logs.user", width: 240 },
+  { id: "model", label: "logs.model", width: 160 },
   { id: "client_ip", label: "logs.colClientIp", width: 130 },
   { id: "req_status", label: "logs.colReqStatus", width: 120 },
   { id: "status_code", label: "logs.status", width: 110 },
   { id: "ttft", label: "logs.colTtft", width: 100 },
   { id: "duration", label: "logs.colDuration", width: 100 },
   { id: "tokens", label: "logs.colTokensTotal", width: 100 },
-  { id: "tokens_per_sec", label: "logs.tokensPerSec", width: 90, required: true },
+  { id: "tokens_per_sec", label: "logs.tokensPerSec", width: 90 },
   { id: "attempts", label: "logs.tries", width: 70 },
-  { id: "actions", label: "", width: 96, required: true },
+  { id: "actions", label: "common.actions", width: 96, required: true },
 ];
 
 // Columns whose heading orders the list, by the column id the server knows.
@@ -1112,6 +1111,36 @@ function RequestLogs({
 
   const hasFilters = conditions.length > 0;
 
+  // Links into this page (statistics, the reveal dialog, a shared bookmark)
+  // carry the legacy single-value query parameters (`token_id`, `user_sub`,
+  // `model`, `provider`). Turn them into committed conditions so the table
+  // filters on arrival instead of only changing the URL, then drop the
+  // one-off parameters so a later "clear filters" stays cleared on reload.
+  useEffect(() => {
+    const incoming: FilterCondition[] = [];
+    const add = (param: string, field: RequestLogField["id"], operator: FilterOperator = "eq") => {
+      const value = searchParams.get(param);
+      if (value) incoming.push({ field, operator, values: [value] });
+    };
+    add("user_sub", "user");
+    add("token_id", "token");
+    add("model", "model");
+    add("provider", "provider");
+    add("req_status", "req_status");
+    add("status_code", "status_code");
+    add("client_ip", "client_ip", "contains");
+    if (incoming.length === 0) return;
+    let merged = conditions;
+    for (const condition of incoming) merged = withCondition(merged, condition);
+    const next = new URLSearchParams(searchParams);
+    for (const param of ["user_sub", "token_id", "model", "provider", "req_status", "status_code", "client_ip"]) {
+      next.delete(param);
+    }
+    next.delete("f");
+    for (const value of queryFilters.serialize(merged) ?? []) next.append("f", value);
+    setSearchParams(next, { replace: true, preventScrollReset: true });
+  }, [searchParams, conditions, setSearchParams]);
+
   async function jumpToId() {
     const id = Number(goToId.trim());
     if (Number.isNaN(id) || id <= 0) return;
@@ -1501,16 +1530,6 @@ function RequestLogs({
         <div style={{ flex: "1 1 480px", minWidth: 280 }}>
           <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
         </div>
-        {hasFilters ? (
-          <Button
-            appearance="subtle"
-            icon={<DismissRegular />}
-            onClick={() => setConditions([])}
-          >
-            {tr("logs.clearFilters" as TK)}
-          </Button>
-        ) : null}
-        {/* Flexible gap pushes the jump-to-id tool cluster to the far right. */}
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "nowrap" }}>
           {columnChooser}
@@ -1595,7 +1614,15 @@ function RequestLogs({
                 <TableHeaderCell
                   key={column.id}
                   {...reorderColumn(column.id)}
-                  style={{ width: column.width, position: "relative" }}
+                  data-column-id={column.id}
+                  style={{
+                    width: column.width,
+                    position: "relative",
+                    paddingInlineEnd: 18,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
                   aria-sort={
                     target && sort.column === target
                       ? sort.direction === "asc"
@@ -1642,7 +1669,9 @@ function RequestLogs({
               className={r.id === highlightId ? hl.row : undefined}
             >
               {shownColumns.map((column) => (
-                <TableCell key={column.id}>{renderRequestCell(r, column.id)}</TableCell>
+                <TableCell key={column.id} data-column-id={column.id}>
+                  {renderRequestCell(r, column.id)}
+                </TableCell>
               ))}
             </TableRow>
           ))}
@@ -2252,6 +2281,27 @@ function AuditLogs({
     setConditions((current) => withCondition(current, { field, operator, values: [value] }));
   }
 
+  // Links into this page (statistics, the reveal dialog, a shared bookmark)
+  // carry the legacy single-value query parameters (`target_type`, `target_id`).
+  // Turn them into committed conditions so the table filters on arrival.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    const incoming: FilterCondition[] = [];
+    const targetType = searchParams.get("target_type");
+    if (targetType) incoming.push({ field: "target_type", operator: "eq", values: [targetType] });
+    const targetId = searchParams.get("target_id");
+    if (targetId) incoming.push({ field: "target_id", operator: "eq", values: [targetId] });
+    if (incoming.length === 0) return;
+    let merged = conditions;
+    for (const condition of incoming) merged = withCondition(merged, condition);
+    const next = new URLSearchParams(searchParams);
+    next.delete("target_type");
+    next.delete("target_id");
+    next.delete("f");
+    for (const value of queryFilters.serialize(merged) ?? []) next.append("f", value);
+    setSearchParams(next, { replace: true, preventScrollReset: true });
+  }, [searchParams, conditions, setSearchParams]);
+
   const hasFilters = conditions.length > 0;
   const scopeLabel = (s: string) =>
     s === "admin"
@@ -2357,7 +2407,7 @@ function AuditLogs({
             <TableHeader>
               <TableRow>
                 {shownColumns.map((column) => (
-                  <TableHeaderCell key={column.id} {...reorderColumn(column.id)} title={column.label} style={{ width: column.width, position: "relative" }}>
+                  <TableHeaderCell key={column.id} {...reorderColumn(column.id)} data-column-id={column.id} title={column.label} style={{ width: column.width, position: "relative", paddingInlineEnd: 18, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {column.label}
                     <ColumnResizeHandle label={column.label} width={column.width}
                       onChange={(width) => setLayout(columnWidthLayout(layout, column.id, width))} />
@@ -2430,7 +2480,9 @@ function AuditLogs({
                               color={meta.color}
                               icon={meta.icon}
                               aria-label={scopeLabel(a.scope)}
-                            />
+                            >
+                              {scopeLabel(a.scope)}
+                            </Badge>
                           ) : (
                             <Badge appearance="tint">{scopeLabel(a.scope)}</Badge>
                           );

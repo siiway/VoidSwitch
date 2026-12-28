@@ -25,7 +25,7 @@ import {
   KeyRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import type { Translations } from "../i18n/locales/en";
 import { api, API_BASE } from "../api/client";
@@ -46,7 +46,14 @@ import {
   useConfirm,
   useNotify,
   useRowClasses,
+  ColumnOptions,
+  columnTableStyle,
+  visibleColumns,
+  useColumnReorder,
+  type ColumnLayout,
+  type LayoutColumn,
 } from "../components/ui";
+import { usePreference } from "../lib/prefs";
 import { buildOpencodeConfig, type ModelInfo } from "../lib/opencodeConfig";
 import { TokenForm, liftsRestriction } from "../components/TokenForm";
 import { SecretDialog } from "./Tokens";
@@ -135,6 +142,21 @@ export function MyToken() {
   const { t, i18n } = useTranslation();
   const fmt = useFormatNumber();
   type TK = keyof Translations;
+  // Column order, visibility and widths are this browser's own choice.
+  const [layout, setLayout] = usePreference<ColumnLayout>("myToken.table.layout", {});
+  const columns = useMemo<LayoutColumn[]>(() => [
+    { id: "id", label: t("tokens.id" as TK), width: 80, required: true },
+    { id: "name", label: t("myToken.name" as TK), width: 200 },
+    { id: "fingerprint", label: t("myToken.fingerprint" as TK), width: 180 },
+    { id: "requests", label: t("myToken.requests" as TK), width: 110 },
+    { id: "tokens", label: t("myToken.tokens" as TK), width: 130 },
+    { id: "status", label: t("tokens.status" as TK), width: 110 },
+    { id: "last_used", label: t("myToken.lastUsed" as TK), width: 170 },
+    { id: "created", label: t("tokens.created" as TK), width: 170 },
+    { id: "actions", label: t("myToken.actions" as TK), width: 96, required: true },
+  ], [t]);
+  const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const reorderColumn = useColumnReorder(columns, layout, setLayout);
   const tokensList = useAsync<VoidToken[]>(() => api.get("/api/me/tokens"));
   const usage = useAsync<Usage>(() => api.get("/api/me/usage"));
   const [creating, setCreating] = useState(false);
@@ -567,8 +589,20 @@ export function MyToken() {
       </div>
 
       {usage.data ? (
-        <div style={{ display: "flex", gap: 12, marginBottom: 20 }}>
-          <div style={{ padding: 14, flex: 1, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px" }}>
+        <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
+          <div style={{ padding: 14, flex: "1 1 150px", minWidth: 0, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px", overflowWrap: "anywhere" }}>
+            <Text
+              size={200}
+              style={{ color: tokens.colorNeutralForeground3 }}
+              block
+            >
+              {t("myToken.tokenCount" as TK)}
+            </Text>
+            <Text size={700} weight="bold" block style={{ overflowWrap: "anywhere" }}>
+              {fmt(usage.data.token_count ?? (tokensList.data ?? []).length)}
+            </Text>
+          </div>
+          <div style={{ padding: 14, flex: "1 1 150px", minWidth: 0, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px", overflowWrap: "anywhere" }}>
             <Text
               size={200}
               style={{ color: tokens.colorNeutralForeground3 }}
@@ -576,11 +610,11 @@ export function MyToken() {
             >
               {t("stats.totalRequests" as TK)}
             </Text>
-            <Text size={700} weight="bold">
+            <Text size={700} weight="bold" block style={{ overflowWrap: "anywhere" }}>
               {fmt(usage.data.requests)}
             </Text>
           </div>
-          <div style={{ padding: 14, flex: 1, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px" }}>
+          <div style={{ padding: 14, flex: "1 1 150px", minWidth: 0, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px", overflowWrap: "anywhere" }}>
             <Text
               size={200}
               style={{ color: tokens.colorNeutralForeground3 }}
@@ -588,14 +622,14 @@ export function MyToken() {
             >
               {t("myToken.totalTokens" as TK)}
             </Text>
-            <Text size={700} weight="bold">
+            <Text size={700} weight="bold" block style={{ overflowWrap: "anywhere" }}>
               {fmt(usage.data.tokens)}
             </Text>
           </div>
         </div>
       ) : null}
 
-      <div style={{ marginBottom: 20 }}>
+      <div style={{ marginBottom: 20, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <Button
           appearance="primary"
           icon={<AddRegular />}
@@ -608,6 +642,7 @@ export function MyToken() {
         >
           {t("myToken.createToken" as TK)}
         </Button>
+        <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
       </div>
 
       <FormOverlay
@@ -642,45 +677,49 @@ export function MyToken() {
       ) : !tokensList.data?.length ? (
         <EmptyState icon={<KeyRegular />} title={t("tokens.emptyTitle" as TK)} description={t("tokens.emptyDesc" as TK)} />
       ) : (
-        <DataTable ariaLabel={t("myToken.title" as TK)}>
+        <DataTable ariaLabel={t("myToken.title" as TK)} style={columnTableStyle(shownColumns)}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>{t("myToken.name" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("myToken.fingerprint" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("myToken.requests" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("myToken.tokens" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("tokens.status" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("myToken.lastUsed" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("tokens.created" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("myToken.actions" as TK)}</TableHeaderCell>
+              {shownColumns.map((column) => (
+                <TableHeaderCell
+                  key={column.id}
+                  {...reorderColumn(column.id)}
+                  data-column-id={column.id}
+                  title={column.label}
+                  style={{
+                    width: column.width,
+                    position: "relative",
+                    paddingInlineEnd: 18,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: column.id === "actions" ? "end" : undefined,
+                  }}
+                >
+                  {column.label}
+                </TableHeaderCell>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(tokensList.data ?? []).map((token) => (
-              <TableRow key={token.id} className={!token.enabled ? rowClasses.disabled : undefined}>
-                <TableCell>{token.name}</TableCell>
-                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                  {token.token_prefix}
-                </TableCell>
-                <TableCell>{fmt(token.total_requests)}</TableCell>
-                <TableCell>{fmt(token.total_tokens)}</TableCell>
-                <TableCell>
-                  <Badge
-                    color={token.enabled ? "success" : "subtle"}
-                    appearance="filled"
-                  >
-                    {token.enabled
-                      ? t("common.enabled" as TK)
-                      : t("common.disabled" as TK)}
-                  </Badge>
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(token.last_used_at)}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(token.created_at)}
-                </TableCell>
-                <TableCell>
+            {(tokensList.data ?? []).map((token) => {
+              const cells: Record<string, React.ReactNode> = {
+                id: <span style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace }}>{token.id}</span>,
+                name: <Tooltip content={token.name} relationship="description"><span>{token.name}</span></Tooltip>,
+                fingerprint: <span style={{ fontFamily: tokens.fontFamilyMonospace }}>{token.token_prefix}</span>,
+                requests: fmt(token.total_requests),
+                tokens: fmt(token.total_tokens),
+                status: <Badge
+                  color={token.enabled ? "success" : "subtle"}
+                  appearance="filled"
+                >
+                  {token.enabled
+                    ? t("common.enabled" as TK)
+                    : t("common.disabled" as TK)}
+                </Badge>,
+                last_used: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(token.last_used_at)}</span>,
+                created: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(token.created_at)}</span>,
+                actions: <>
                   <Tooltip content={t("common.edit" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -729,9 +768,22 @@ export function MyToken() {
                       aria-label={t("common.delete" as TK)}
                     />
                   </Tooltip>
-                </TableCell>
-              </TableRow>
-            ))}
+                </>,
+              };
+              return (
+                <TableRow key={token.id} className={!token.enabled ? rowClasses.disabled : undefined}>
+                  {shownColumns.map((column) => (
+                    <TableCell
+                      key={column.id}
+                      data-column-id={column.id}
+                      style={{ width: column.width, maxWidth: column.width }}
+                    >
+                      {cells[column.id]}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </DataTable>
       )}

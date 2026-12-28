@@ -99,6 +99,7 @@ OpenCode 配置都归在手动区，数字输入等宽对齐。
 - 在**模型**页面搜索 **models.dev**，把某个模型**映射**到暴露模型（创建/编辑表单会在顶部自动搜索一次）；
 - 它的数据会作为**占位元数据**使用（你填写的内容会覆盖它）；
 - 同步间隔由设置 `models_dev_sync_interval_minutes` 控制（默认 `1440` = 每天）；
+- 每次同步的这次上游请求也会记入[请求日志](/guide/logs-usage)，模型列为合成名 `<models-dev-sync>`；
 - 端点：`/api/models/models-dev/search?q=`、`/api/models/models-dev/sync`。
 
 ### 下游配置优先级（OpenCode 插件）

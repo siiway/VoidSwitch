@@ -69,6 +69,7 @@ import {
   useConfirm,
   useNotify,
   useRowClasses,
+  useCellClasses,
 } from "../components/ui";
 import { queryNumber, useQuerySearch, useQueryState } from "../lib/queryState";
 import { usePageSize, useOverlayMode, usePreference } from "../lib/prefs";
@@ -444,6 +445,7 @@ function SelectiveIgnoreRuleEditor({
 
 export function Providers() {
   const rowClasses = useRowClasses();
+  const cell = useCellClasses();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const notify = useNotify();
@@ -1124,8 +1126,8 @@ export function Providers() {
                     aria-label={t("providers.selectPage" as TK).replace("{count}", String(pageProviders.length))}
                   />
                 </TableHeaderCell>
-                {visible.map(c=><TableHeaderCell key={c.id} {...reorderColumn(c.id)} style={{position:"relative",width:c.width,minWidth:c.width}}>
-                  {c.id==="actions" ? c.label : <Button appearance="subtle" onClick={()=>{const next=nextSort(sort,c.id);setSortKey(next?`${next.id}:${next.direction}`:"")}}>{c.label}{sort?.id===c.id?(sort.direction==="asc"?" ↑":" ↓"):null}</Button>}
+                {visible.map(c=><TableHeaderCell key={c.id} {...reorderColumn(c.id)} style={{position:"relative",width:c.width,minWidth:c.width,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",paddingInlineEnd:18}}>
+                  {c.id==="actions" ? c.label : <Button appearance="subtle" style={{maxWidth:"100%",minWidth:0}} onClick={()=>{const next=nextSort(sort,c.id);setSortKey(next?`${next.id}:${next.direction}`:"")}}>{c.label}{sort?.id===c.id?(sort.direction==="asc"?" ↑":" ↓"):null}</Button>}
                   <ColumnResizeHandle label={c.label} width={c.width} onChange={w=>{const widths={...layout.widths};if(w===undefined)delete widths[c.id];else widths[c.id]=w;setLayout({...layout,widths})}}/>
                 </TableHeaderCell>)}
               </TableRow>
@@ -1135,7 +1137,7 @@ export function Providers() {
                   const state: CatalogState = p.catalog_anomaly ? "anomaly" : p.catalog_state ?? "idle";
                   const isPinned = pinnedSet.has(p.id);
                   return (
-                    <TableRow key={p.id} className={!p.enabled ? rowClasses.disabled : undefined}>
+                    <TableRow key={p.id} className={!p.enabled ? rowClasses.dimmed : undefined}>
                       <TableCell>
                         <Checkbox
                           checked={checked.has(p.id)}
@@ -1152,14 +1154,18 @@ export function Providers() {
                       {(()=>{
                         const cells: Record<string,React.ReactNode>={
                           name: <>
-                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
                           {isPinned ? <PinRegular /> : null}
-                          {p.name}
+                          <Tooltip content={p.name} relationship="description">
+                            <span className={cell.ellipsis}>{p.name}</span>
+                          </Tooltip>
                         </div>
                       </>,
                           type: <>{p.type}</>,
                           base_url: <>
-                        {p.base_url}
+                        <Tooltip content={p.base_url} relationship="description">
+                          <span className={cell.ellipsis}>{p.base_url}</span>
+                        </Tooltip>
                       </>,
                           key_count: <>
                         {p.active_key_count}/{p.key_count}
@@ -1270,7 +1276,7 @@ export function Providers() {
                           </Tooltip>
                         )}
                       </>};
-                        return visible.map(c=><TableCell key={c.id} style={{width:c.width,maxWidth:c.width}}>{cells[c.id]}</TableCell>);
+                        return visible.map(c=><TableCell key={c.id} data-column-id={c.id} style={{width:c.width,maxWidth:c.width}}>{cells[c.id]}</TableCell>);
                       })()}
                     </TableRow>
                   );

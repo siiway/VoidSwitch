@@ -265,11 +265,26 @@ function Stat({
   accent?: string;
 }) {
   return (
-    <div style={{ padding: 16, minWidth: 150, flex: "1 1 150px", border: "1px solid var(--colorNeutralStroke1)", borderRadius: "10px" }}>
+    <div
+      style={{
+        padding: 16,
+        minWidth: 0,
+        border: "1px solid var(--colorNeutralStroke1)",
+        borderRadius: "10px",
+        // A long number (or a phone-width card) wraps inside its tile instead
+        // of spilling into the one beside it.
+        overflowWrap: "anywhere",
+      }}
+    >
       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} block>
         {label}
       </Text>
-      <Text size={800} weight="bold" style={{ color: accent }}>
+      <Text
+        size={800}
+        weight="bold"
+        block
+        style={{ color: accent, minWidth: 0, overflowWrap: "anywhere" }}
+      >
         {value}
       </Text>
     </div>

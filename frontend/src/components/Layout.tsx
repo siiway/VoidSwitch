@@ -544,7 +544,7 @@ function LayoutContent() {
             </div>
           }
         >
-          <div className="vs-page">
+          <div className={location.pathname === "/chat" ? "vs-page vs-page-fill" : "vs-page"}>
             <Outlet />
           </div>
         </AppShell>{" "}

@@ -95,9 +95,11 @@ When connected, newly written request-log rows appear automatically at the top o
   default); a large one makes the table lag. Without the live stream the table pages normally and the
   value does not apply.
 
-Token exchanges for An OAuth provider's login/refresh and "fetch models from API" are counted in the **Requests** log too. They
+Token exchanges for An OAuth provider's login/refresh, "fetch models from API" and the **models.dev catalog
+sync** are counted in the **Requests** log too. They
 are not model inference requests, so the model column shows a synthetic value: `<oauth-login>`,
-`<oauth-refresh>`, `<oauth-device-login>`, `<oauth-device-token>`, `<fetch-provider-models>`. These records
+`<oauth-refresh>`, `<oauth-device-login>`, `<oauth-device-token>`, `<fetch-provider-models>`,
+`<models-dev-sync>`. These records
 usually have no Void-Token, so the token column reads `-`; an OAuth call that tried several egress routes
 leaves one row per route.
 
@@ -137,8 +139,10 @@ How much a row keeps, and who may read it, is decided by **Log granularity** in
   + response body (SSE included), `4` response body only (no SSE) plus the error message. Defaults `1 / 3 / 4`.
 - **Level → viewer**: each level maps to the least privileged viewer that may read it (`A` the user themself,
   `B` role-group admin, `C` admin, `D` owner / co-owner), default `A / C / D / C`.
-- **Operator-side requests**: an OAuth provider's login/refresh and "fetch models from API" land in the same
-  table under synthetic model names (`<oauth-login>`, `<oauth-refresh>`, `<fetch-provider-models>`), with `-`
+- **Operator-side requests**: an OAuth provider's login/refresh, "fetch models from API" and the models.dev
+  catalog sync land in the same
+  table under synthetic model names (`<oauth-login>`, `<oauth-refresh>`, `<fetch-provider-models>`,
+  `<models-dev-sync>`), with `-`
   in the token column. They always keep redacted headers and response bodies (tokens, the authorization code
   and the PKCE verifier are replaced), and are read at their own tiers: by default an **admin** sees the rows
   and only an **owner / co-owner** sees their detail.

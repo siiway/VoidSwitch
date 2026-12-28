@@ -177,20 +177,22 @@ export function KeyRevealDialog({
                         · {m.total_requests} / {m.total_tokens} ·{" "}
                         {m.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
                       </Text>
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        onClick={() => navigate(`/logs?tab=requests&token_id=${m.token_id}`)}
-                      >
-                        {t("reveal.openRequestLogs" as TK)}
-                      </Button>
-                      <Button
-                        size="small"
-                        appearance="subtle"
-                        onClick={() => navigate(`/logs?tab=audit&target_type=token`)}
-                      >
-                        {t("reveal.openAuditLogs" as TK)}
-                      </Button>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                        <Button
+                          size="small"
+                          appearance="outline"
+                          onClick={() => navigate(`/logs?token_id=${m.token_id}`)}
+                        >
+                          {t("reveal.openRequestLogs" as TK)}
+                        </Button>
+                        <Button
+                          size="small"
+                          appearance="outline"
+                          onClick={() => navigate(`/audit?target_type=void_token&target_id=${m.token_id}`)}
+                        >
+                          {t("reveal.openAuditLogs" as TK)}
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>

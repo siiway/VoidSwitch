@@ -223,6 +223,19 @@ function parseConfig(text: string): Record<string, unknown> | "INVALID" {
   }
 }
 
+function modalityList(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).filter(Boolean).join(", ");
+  if (typeof value === "string") return value;
+  return "";
+}
+
+function parseModalities(value: string): string[] {
+  return value
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 function intOrEmpty(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -333,6 +346,8 @@ function applyModelsDev<T extends EditState | CreateState>(
     limit_context: f.limit_context || (limit.context != null ? String(limit.context) : ""),
     limit_input: f.limit_input || (limit.input != null ? String(limit.input) : ""),
     limit_output: f.limit_output || (limit.output != null ? String(limit.output) : ""),
+    modalities_input: f.modalities_input || inList.join(", "),
+    modalities_output: f.modalities_output || outList.join(", "),
     reasoning: f.reasoning || entry.reasoning === true,
     capabilities: {
       text: f.capabilities.text || outList.includes("text") || inList.includes("text"),
@@ -1006,8 +1021,8 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         audio: !!caps.audio,
         tool: !!caps.tool,
       },
-      modalities_input: Number(mods?.input) > 0 ? String(mods.input) : "",
-      modalities_output: Number(mods?.output) > 0 ? String(mods.output) : "",
+      modalities_input: modalityList(mods?.input),
+      modalities_output: modalityList(mods?.output),
       models_dev_id: m.models_dev_id ?? "",
       category_id: m.category_id != null ? String(m.category_id) : "",
       brand: m.brand ?? "",
@@ -1048,10 +1063,10 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     for (const w of CAP_WORDS) {
       if (edit.capabilities[w]) (payload.capabilities as Record<string, unknown>)[w] = true;
     }
-    const mi = intOrEmpty(edit.modalities_input);
-    const mo = intOrEmpty(edit.modalities_output);
-    if (mi != null) (payload.modalities as Record<string, unknown>).input = mi;
-    if (mo != null) (payload.modalities as Record<string, unknown>).output = mo;
+    const mi = parseModalities(edit.modalities_input);
+    const mo = parseModalities(edit.modalities_output);
+    if (mi.length) (payload.modalities as Record<string, unknown>).input = mi;
+    if (mo.length) (payload.modalities as Record<string, unknown>).output = mo;
     const lc = intOrEmpty(edit.limit_context);
     const li = intOrEmpty(edit.limit_input);
     const lo = intOrEmpty(edit.limit_output);
@@ -1114,10 +1129,10 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     for (const w of CAP_WORDS) {
       if (create.capabilities[w]) (payload.capabilities as Record<string, unknown>)[w] = true;
     }
-    const mi = intOrEmpty(create.modalities_input);
-    const mo = intOrEmpty(create.modalities_output);
-    if (mi != null) (payload.modalities as Record<string, unknown>).input = mi;
-    if (mo != null) (payload.modalities as Record<string, unknown>).output = mo;
+    const mi = parseModalities(create.modalities_input);
+    const mo = parseModalities(create.modalities_output);
+    if (mi.length) (payload.modalities as Record<string, unknown>).input = mi;
+    if (mo.length) (payload.modalities as Record<string, unknown>).output = mo;
     const lc = intOrEmpty(create.limit_context);
     const li = intOrEmpty(create.limit_input);
     const lo = intOrEmpty(create.limit_output);
@@ -1891,17 +1906,19 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
           <div className={styles.limits}>
             <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
               <Input
-                type="number"
+                type="text"
                 value={edit?.modalities_input ?? ""}
+                placeholder="text, image"
                 onChange={(_, d) =>
                   setEdit((f) => (f ? { ...f, modalities_input: d.value } : f))
                 }
               />
             </Field>
-            <Field label={t("models.modalitiesOutput" as TK)}>
+            <Field label={t("models.modalitiesOutput" as TK)} hint={t("models.modalitiesHint" as TK)}>
               <Input
-                type="number"
+                type="text"
                 value={edit?.modalities_output ?? ""}
+                placeholder="text"
                 onChange={(_, d) =>
                   setEdit((f) => (f ? { ...f, modalities_output: d.value } : f))
                 }
@@ -1941,13 +1958,23 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         </div>
       </FormOverlay>
 
-      <Dialog open={batchOpen} onOpenChange={(_, d) => !d.open && setBatchOpen(false)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("models.batchTitle" as TK).replace("{count}", String(selected.size))}</DialogTitle>
-            <DialogContent
-              style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 8 }}
-            >
+      <FormOverlay
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        title={t("models.batchTitle" as TK).replace("{count}", String(selected.size))}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" disabled={saving} onClick={saveBatch} data-shortcut="apply">
+              {t("common.apply" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <Checkbox
                 checked={batchDescOn}
                 onChange={(_, d) => setBatchDescOn(!!d.checked)}
@@ -2224,18 +2251,8 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                   ))}
                 </Dropdown>
               </div>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setBatchOpen(false)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" disabled={saving} onClick={saveBatch} data-shortcut="apply">
-                {t("common.apply" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        </div>
+      </FormOverlay>
 
       <FormOverlay
         open={create !== null}
@@ -2433,17 +2450,19 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
             <div className={styles.limits}>
               <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
                 <Input
-                  type="number"
+                  type="text"
                   value={create?.modalities_input ?? ""}
+                  placeholder="text, image"
                   onChange={(_, d) =>
                     setCreate((f) => (f ? { ...f, modalities_input: d.value } : f))
                   }
                 />
               </Field>
-              <Field label={t("models.modalitiesOutput" as TK)}>
+              <Field label={t("models.modalitiesOutput" as TK)} hint={t("models.modalitiesHint" as TK)}>
                 <Input
-                  type="number"
+                  type="text"
                   value={create?.modalities_output ?? ""}
+                  placeholder="text"
                   onChange={(_, d) =>
                     setCreate((f) => (f ? { ...f, modalities_output: d.value } : f))
                   }
@@ -2483,16 +2502,33 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         </div>
       </FormOverlay>
 
-      <Dialog
+      <FormOverlay
         open={groupEdit !== null}
-        onOpenChange={(_, d) => !d.open && setGroupEdit(null)}
+        onClose={() => setGroupEdit(null)}
+        title={t("models.accessTitle" as TK)}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <>
+            {isOwner ? (
+              <Button
+                appearance="subtle"
+                icon={<AddRegular />}
+                onClick={openNewGroup}
+                style={{ whiteSpace: "nowrap", flexShrink: 0, marginInlineEnd: "auto" }}
+              >
+                {t("models.createGroup" as TK)}
+              </Button>
+            ) : null}
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" disabled={saving} onClick={saveGroups} data-shortcut="save">
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
       >
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("models.accessTitle" as TK)}</DialogTitle>
-            <DialogContent
-              style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 8 }}
-            >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
               <Text size={200} className={styles.dim}>
                 {t("models.accessHelp" as TK).replace(
                   "{id}",
@@ -2553,34 +2589,26 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                     ))
                 )}
               </div>
-            </DialogContent>
-            <DialogActions>
-              {isOwner ? (
-                <Button
-                  appearance="subtle"
-                  icon={<AddRegular />}
-                  onClick={openNewGroup}
-                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                >
-                  {t("models.createGroup" as TK)}
-                </Button>
-              ) : null}
-              <Button appearance="secondary" onClick={() => setGroupEdit(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" disabled={saving} onClick={saveGroups} data-shortcut="save">
-                {t("common.save" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        </div>
+      </FormOverlay>
 
-      <Dialog open={newGroup !== null} onOpenChange={(_, d) => !d.open && setNewGroup(null)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("models.createGroup" as TK)}</DialogTitle>
-            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <FormOverlay
+        open={newGroup !== null}
+        onClose={() => setNewGroup(null)}
+        title={t("models.createGroup" as TK)}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={() => void saveNewGroup()}>
+              {t("common.create" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
               <Field label={t("roleGroups.name" as TK)}>
                 <Input
                   value={newGroup?.name ?? ""}
@@ -2604,24 +2632,30 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
               <Text size={200} className={styles.dim}>
                 {t("models.createGroupNote" as TK)}
               </Text>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setNewGroup(null)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button appearance="primary" onClick={() => void saveNewGroup()}>
-                {t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        </div>
+      </FormOverlay>
 
-      <Dialog open={categoryOpen} onOpenChange={(_, d) => !d.open && setCategoryOpen(false)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("models.createCategory" as TK)}</DialogTitle>
-            <DialogContent>
+      <FormOverlay
+        open={categoryOpen}
+        onClose={() => setCategoryOpen(false)}
+        title={t("models.createCategory" as TK)}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={categorySaving || !categoryName.trim()}
+              onClick={() => void saveCategory()}
+            >
+              {t("common.create" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
               <Field label={t("models.categoryName" as TK)}>
                 <Input
                   value={categoryName}
@@ -2632,70 +2666,62 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                   }}
                 />
               </Field>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setCategoryOpen(false)}>
-                {t("common.cancel" as TK)}
-              </Button>
-              <Button
-                appearance="primary"
-                disabled={categorySaving || !categoryName.trim()}
-                onClick={() => void saveCategory()}
-              >
-                {t("common.create" as TK)}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
-      <Dialog open={manageCategoriesOpen} onOpenChange={(_, d) => !d.open && setManageCategoriesOpen(false)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{t("models.manageCategories" as TK)}</DialogTitle>
-            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <Button icon={<FolderAddRegular />} onClick={() => setCategoryOpen(true)}>
-                {t("models.createCategory" as TK)}
-              </Button>
-              {(categories.data ?? []).map((category) => (
-                <div key={category.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-                    <Text truncate>{category.name}</Text>
-                    <Badge appearance="outline" color="informative" size="small">
-                      {t("models.modelCount" as TK).replace(
-                        "{count}",
-                        String(categoryCounts.byCategory.get(category.id) ?? 0),
-                      )}
-                    </Badge>
-                  </div>
-                  <Tooltip content={t("common.delete" as TK)} relationship="label">
-                    <Button appearance="subtle" icon={<DeleteRegular />} aria-label={t("common.delete" as TK)} onClick={() => void deleteCategory(category)} />
-                  </Tooltip>
-                </div>
-              ))}
-              {providerPassthrough.map(({ slug, name }) => (
-                <div key={slug} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-                    <Text truncate>{name}</Text>
-                    <Badge appearance="tint" color="informative" shape="rounded">{`${slug}/`}</Badge>
-                    <Badge appearance="outline" color="informative" size="small">
-                      {t("models.modelCount" as TK).replace(
-                        "{count}",
-                        String(categoryCounts.byProvider.get(slug) ?? 0),
-                      )}
-                    </Badge>
-                  </div>
-                  <Tooltip content={t("common.delete" as TK)} relationship="label">
-                    <Button appearance="subtle" icon={<DeleteRegular />} aria-label={t("common.delete" as TK)} onClick={() => void deleteProviderGroup(slug, name)} />
-                  </Tooltip>
-                </div>
-              ))}
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setManageCategoriesOpen(false)}>{t("common.close" as TK)}</Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        </div>
+      </FormOverlay>
+      <FormOverlay
+        open={manageCategoriesOpen}
+        onClose={() => setManageCategoriesOpen(false)}
+        title={t("models.manageCategories" as TK)}
+        mode={overlayMode}
+        actions={(cancel) => (
+          <Button appearance="secondary" onClick={cancel}>
+            {t("common.close" as TK)}
+          </Button>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+          <Button
+            icon={<FolderAddRegular />}
+            style={{ alignSelf: "flex-start", minHeight: 32 }}
+            onClick={() => setCategoryOpen(true)}
+          >
+            {t("models.createCategory" as TK)}
+          </Button>
+          {(categories.data ?? []).map((category) => (
+            <div key={category.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+                <Text truncate>{category.name}</Text>
+                <Badge appearance="outline" color="informative" size="small">
+                  {t("models.modelCount" as TK).replace(
+                    "{count}",
+                    String(categoryCounts.byCategory.get(category.id) ?? 0),
+                  )}
+                </Badge>
+              </div>
+              <Tooltip content={t("common.delete" as TK)} relationship="label">
+                <Button appearance="subtle" icon={<DeleteRegular />} aria-label={t("common.delete" as TK)} onClick={() => void deleteCategory(category)} />
+              </Tooltip>
+            </div>
+          ))}
+          {providerPassthrough.map(({ slug, name }) => (
+            <div key={slug} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+                <Text truncate>{name}</Text>
+                <Badge appearance="tint" color="informative" shape="rounded">{`${slug}/`}</Badge>
+                <Badge appearance="outline" color="informative" size="small">
+                  {t("models.modelCount" as TK).replace(
+                    "{count}",
+                    String(categoryCounts.byProvider.get(slug) ?? 0),
+                  )}
+                </Badge>
+              </div>
+              <Tooltip content={t("common.delete" as TK)} relationship="label">
+                <Button appearance="subtle" icon={<DeleteRegular />} aria-label={t("common.delete" as TK)} onClick={() => void deleteProviderGroup(slug, name)} />
+              </Tooltip>
+            </div>
+          ))}
+        </div>
+      </FormOverlay>
 
       <ModelDetailDialog
         model={detail}
@@ -2838,11 +2864,11 @@ function ModelDetailDialog({
               />
               <DetailRow
                 label={t("models.modalitiesInput" as TK)}
-                value={mods.input != null ? String(mods.input) : "—"}
+                value={modalityList(mods.input) || "—"}
               />
               <DetailRow
                 label={t("models.modalitiesOutput" as TK)}
-                value={mods.output != null ? String(mods.output) : "—"}
+                value={modalityList(mods.output) || "—"}
               />
             </div>
 

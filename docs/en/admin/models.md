@@ -113,6 +113,8 @@ The **context window** (`limit_context`) is the shared input + output budget, so
   form also searches it automatically once at the top);
 - its data is used as **placeholder metadata** (anything you fill in overrides it);
 - the sync interval is the `models_dev_sync_interval_minutes` setting (default `1440` = daily);
+- each sync's upstream request is recorded in the [request log](/en/guide/logs-usage) under the synthetic
+  model name `<models-dev-sync>`;
 - endpoints: `/api/models/models-dev/search?q=`, `/api/models/models-dev/sync`.
 
 ### Downstream config precedence (OpenCode plugin)

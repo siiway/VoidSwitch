@@ -13,6 +13,7 @@ const (
 	InternalModelOAuthDeviceLogin = "<oauth-device-login>"
 	InternalModelOAuthDeviceToken = "<oauth-device-token>"
 	InternalModelFetchModels      = "<fetch-provider-models>"
+	InternalModelModelsDevSync    = "<models-dev-sync>"
 )
 
 // InternalCall is one upstream call the gateway makes on its own behalf rather

@@ -64,6 +64,7 @@ import {
   useConfirm,
   useNotify,
   useRowClasses,
+  useCellClasses,
 } from "../components/ui";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
@@ -95,6 +96,7 @@ function formatBalance(balance: Record<string, unknown> | undefined): string {
 
 export function ProviderKeys() {
   const rowClasses = useRowClasses();
+  const cell = useCellClasses();
   const { id } = useParams();
   const providerId = Number(id);
   const navigate = useNavigate();
@@ -199,6 +201,7 @@ export function ProviderKeys() {
   const [revealed, setRevealed] = useState<{
     preview: string;
     key: string;
+    keyMeta: ApiKey;
   } | null>(null);
   const [revealBusy, setRevealBusy] = useState(false);
 
@@ -786,7 +789,7 @@ export function ProviderKeys() {
       const r = await api.post<{ preview: string; key: string }>(
         `/api/admin/providers/${providerId}/keys/${k.id}/reveal`,
       );
-      setRevealed({ preview: r.preview, key: r.key });
+      setRevealed({ preview: r.preview, key: r.key, keyMeta: k });
     } catch (e) {
       notify(
         t("providerKeys.revealFailed" as TK),
@@ -1510,10 +1513,16 @@ export function ProviderKeys() {
                   </TableCell>
                 )}
                 <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                  {k.key_preview}
+                  <Tooltip content={k.key_preview} relationship="description">
+                    <span className={cell.ellipsis}>{k.key_preview}</span>
+                  </Tooltip>
                 </TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {k.note || "—"}
+                  {k.note ? (
+                    <Tooltip content={k.note} relationship="description">
+                      <span className={cell.ellipsis}>{k.note}</span>
+                    </Tooltip>
+                  ) : "—"}
                 </TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
                   {k.pool || "—"}
@@ -1778,8 +1787,62 @@ export function ProviderKeys() {
                   marginBottom: 8,
                 }}
               >
-                Plaintext secret — handle with care.
+                {t("providerKeys.revealHint" as TK)}
               </Text>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(96px, max-content) 1fr",
+                  gap: "4px 12px",
+                  fontSize: tokens.fontSizeBase200,
+                  marginBottom: 10,
+                }}
+              >
+                {revealed?.keyMeta && (
+                  <>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.keyId" as TK)}
+                    </Text>
+                    <Text size={200} style={{ fontFamily: tokens.fontFamilyMonospace }}>
+                      #{revealed.keyMeta.id}
+                    </Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.status" as TK)}
+                    </Text>
+                    <Text size={200}>
+                      {t(`providerKeys.status_${revealed.keyMeta.status}` as TK)}
+                    </Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.pool" as TK)}
+                    </Text>
+                    <Text size={200}>{revealed.keyMeta.pool || "—"}</Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.comment" as TK)}
+                    </Text>
+                    <Text size={200}>{revealed.keyMeta.note || "—"}</Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.weight" as TK)}
+                    </Text>
+                    <Text size={200}>{revealed.keyMeta.weight}</Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.addedBy" as TK)}
+                    </Text>
+                    <Text size={200}>{revealed.keyMeta.added_by_name ?? "—"}</Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.createdAt" as TK)}
+                    </Text>
+                    <Text size={200}>{formatDate(revealed.keyMeta.created_at)}</Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.requests" as TK)}
+                    </Text>
+                    <Text size={200}>{fmt(revealed.keyMeta.total_requests)}</Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {t("providerKeys.lastUsed" as TK)}
+                    </Text>
+                    <Text size={200}>{formatDate(revealed.keyMeta.last_used_at)}</Text>
+                  </>
+                )}
+              </div>
               <Textarea
                 readOnly
                 value={revealed?.key ?? ""}

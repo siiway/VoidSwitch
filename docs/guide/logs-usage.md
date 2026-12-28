@@ -82,9 +82,9 @@ Token 用量优先采用上游报告的总数，缺少总数时按输入和输�
 - 实时连接时表格下方会出现**实时流保留条数**：流在浏览器里保留多少条最新记录，超出后丢弃最旧的。
   该值只保存在本浏览器（默认 300），过大会让表格明显卡顿；不连接实时流时表格按页显示，不受此值影响。
 
-带 OAuth 的提供商的登录/刷新，以及「从提供商获取模型列表」也会计入**请求**日志。它们不是模型推理
-请求，模型列会显示合成值：`<oauth-login>`、`<oauth-refresh>`、`<oauth-device-login>`、
-`<oauth-device-token>`、`<fetch-provider-models>`。这类记录通常没有 Void-Token，令牌列显示 `-`；
+带 OAuth 的提供商的登录/刷新、「从提供商获取模型列表」以及 **models.dev 目录同步** 也会计入**请求**日志。
+它们不是模型推理请求，模型列会显示合成值：`<oauth-login>`、`<oauth-refresh>`、`<oauth-device-login>`、
+`<oauth-device-token>`、`<fetch-provider-models>`、`<models-dev-sync>`。这类记录通常没有 Void-Token，令牌列显示 `-`；
 一次 OAuth 调用若试了多条出口，每条出口各记一行。
 
 内置**聊天**页面的请求（仅限浏览器的 `/api/me/chat/*` 端点，无需 Void-Token）在日志中保留实际**模型**名；
@@ -120,8 +120,8 @@ Token 用量优先采用上游报告的总数，缺少总数时按输入和输�
   `4` 仅响应体（不含 SSE）+ 错误信息。默认 `1 / 3 / 4`。
 - **级别 → 可读身份**：每一级映射到"最低可读身份"（`A` 用户本人、`B` 身份组管理员、`C` 管理员、
   `D`（联合）所有者），默认 `A / C / D / C`。
-- **运维侧请求**：带 OAuth 的提供商的登录/刷新，以及"从提供商获取模型列表"也记进这张表，模型列显示
-  `<oauth-login>` / `<oauth-refresh>` / `<fetch-provider-models>` 这类合成名，令牌列显示 `-`。它们固定
+- **运维侧请求**：带 OAuth 的提供商的登录/刷新、"从提供商获取模型列表"，以及 models.dev 目录同步也记进这张表，模型列显示
+  `<oauth-login>` / `<oauth-refresh>` / `<fetch-provider-models>` / `<models-dev-sync>` 这类合成名，令牌列显示 `-`。它们固定
   保留脱敏后的头与响应体（令牌、授权码与 PKCE verifier 全部打码），可读身份单独设置：默认**管理员**能
   看到记录、**（联合）所有者**才能看到其中的详情。
 

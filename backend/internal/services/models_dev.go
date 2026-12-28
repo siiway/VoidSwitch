@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,21 +32,40 @@ func SyncModelsDev(ctx context.Context, db *gorm.DB) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	start := time.Now()
+	report := func(status int, headers map[string]string, respBody any, errText string) {
+		recordInternal(ctx, InternalCall{
+			Model:         InternalModelModelsDevSync,
+			UpstreamStyle: "models.dev",
+			Method:        http.MethodGet,
+			URL:           modelsDevRegistryURL,
+			RespHeaders:   headers,
+			RespBody:      respBody,
+			StatusCode:    status,
+			Error:         errText,
+			DurationMs:    float64(time.Since(start).Milliseconds()),
+			Start:         start,
+		})
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		slog.Warn("models_dev fetch failed", "err", err)
+		report(0, nil, nil, err.Error())
 		return 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		report(resp.StatusCode, redactedHeaders(resp.Header), map[string]any{"status": resp.StatusCode}, fmt.Sprintf("models.dev returned HTTP %d", resp.StatusCode))
 		return 0, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
+		report(resp.StatusCode, redactedHeaders(resp.Header), nil, err.Error())
 		return 0, err
 	}
 	var registry map[string]json.RawMessage
 	if err := json.Unmarshal(body, &registry); err != nil {
+		report(resp.StatusCode, redactedHeaders(resp.Header), nil, err.Error())
 		return 0, err
 	}
 	now := time.Now().UTC()
@@ -57,6 +77,7 @@ func SyncModelsDev(ctx context.Context, db *gorm.DB) (int, error) {
 		row := database.ModelsDevCache{ID: id, Data: database.JSON(raw), UpdatedAt: now}
 		db.Where("id = ?", id).Assign(database.ModelsDevCache{Data: row.Data, UpdatedAt: now}).FirstOrCreate(&row)
 	}
+	report(resp.StatusCode, redactedHeaders(resp.Header), map[string]any{"providers": len(registry)}, "")
 	return len(registry), nil
 }
 

@@ -1223,7 +1223,12 @@ func (a *App) modelsDevSearch(c *gin.Context) {
 }
 
 func (a *App) modelsDevSync(c *gin.Context) {
-	n, err := services.SyncModelsDev(c.Request.Context(), a.GDB)
+	uv := core.GetUser(c)
+	ctx := c.Request.Context()
+	if uv != nil && uv.User != nil {
+		ctx = services.WithInternalScope(ctx, 0, "models.dev", 0, uv.User.Sub)
+	}
+	n, err := services.SyncModelsDev(ctx, a.GDB)
 	if err != nil {
 		a.fail(c, http.StatusBadGateway, err.Error())
 		return
