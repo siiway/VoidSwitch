@@ -65,7 +65,7 @@ func TestCatalogUpgrade(t *testing.T) {
 	}
 
 	res, err := db.Migrate(ctx)
-	if err != nil || res.Applied != 1 {
+	if err != nil || res.Version < 11 || int64(res.Applied) != res.Version-10 {
 		t.Fatalf("upgrade %+v: %v", res, err)
 	}
 

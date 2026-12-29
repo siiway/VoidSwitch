@@ -37,6 +37,19 @@ token 进入控制台时，审计记录会明确体现这一点。
 所有者（或 co-owner）可以在二次确认后**显示**一条 — 显示操作本身也会被审计，
 因此始终有谁查看了什么的记录。
 
+## 聊天与审阅的审计
+
+聊天产生的平台操作同样写入审计，并在详情里带有 `via=chat`，同时记录真实用户、会话、消息、模型、工具调用（仅保留调用标识哈希）、scope、授权依据（`summary` / `pregrant` / `once` / `grant`）及结果状态。
+
+- **工具调用** — `chat.tool.requested`、`approved`、`denied`、`success`、`dispatched`、`failed`、`unknown`、`expired`、`cancelled`、`revoked`；不记录原始消息正文、完整工具参数或凭据。
+- **授权变更** — `chat.grants.replace`，记录本对话替换后的 scope 列表。
+- **存储策略** — `chat.policy.update`（用户/身份组覆盖）与 `chat.storage.auto_cleanup`（自动清理删除的会话数与释放字节数）。
+- **MCP 目录** — `chat.mcp.catalog.create` / `update` / `delete`。
+- **跨用户审阅** — `chat.review`（会话/消息审阅）与 `request_log.review`（从请求日志打开聊天）；仅记录查看者、目标用户、关联 ID 与结果，不含正文。
+- **拒绝发送** — `chat.run.denied`，记录被拒绝的模型访问或限流状态。
+
+通过平台 API Key 执行的操作仍按 `rest` / `mcp` 标记来源，但平台 API Key 不能访问聊天会话、审批或授权接口。
+
 ## 保留
 
 审计记录根据[设置](/admin/settings)中的**审计日志保留**窗口进行清理

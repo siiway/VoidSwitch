@@ -114,6 +114,10 @@ func (a *App) dashboardBrowser(c *gin.Context) {
 func RegisterMeRoutes(r *gin.RouterGroup, a *App) {
 	m := r.Group("/me", core.RequireUser())
 	chat := m.Group("/chat", a.dashboardBrowser)
+	a.registerChatStorage(chat)
+	a.registerChatResources(chat)
+	a.registerChatTools(chat)
+	a.registerChatRuns(chat)
 	chat.GET("/models", func(c *gin.Context) { a.serveModels(c, nil, core.GetUser(c)) })
 	chat.POST("/completions", func(c *gin.Context) {
 		a.relayFor(c, constants.ApiStyleOpenAI, services.KindChat, nil, core.GetUser(c))

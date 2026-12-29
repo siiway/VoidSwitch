@@ -68,6 +68,7 @@ func logFilterTestApp(t *testing.T, role string) (*App, *gin.Engine) {
 			error text,
 			user_agent text,
 			client_type varchar(32),
+			conversation_id integer, message_id integer, run_id integer,
 			is_opencode boolean NOT NULL DEFAULT false,
 			opencode_plugin varchar(8),
 			debug boolean NOT NULL DEFAULT false,

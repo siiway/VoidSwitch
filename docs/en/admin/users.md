@@ -13,6 +13,11 @@ The **Users** page lists all users who have logged in, along with their role, st
 - When someone is a VoidSwitch admin but **not** an admin of the primary team, they are marked "local override" —
   meaning the admin role was granted here rather than coming from Prism.
 
+## Chat review and storage policy
+
+- **Review chat** (owner / co-owner only) — click the chat icon on a user row to open the read-only chat review for that user, switch between active and archived conversations and page through messages. The review view disables sending, editing, grants and credential export; cross-user viewing is audited.
+- **Chat storage policy** (staff can view and override) — open the storage policy overlay on a user row to set that user's conversation limit, storage limit and auto-cleanup toggle; blank fields keep inheriting from role groups and site defaults. The overlay also shows used, reserved and available capacity, the over-limit state and cleanup candidates. Changing the policy does not delete data immediately — it applies on the next write that would exceed a limit. Admins cannot change the chat policy of an owner / co-owner.
+
 ## Disabling an account (owner only)
 
 Disabling a user:

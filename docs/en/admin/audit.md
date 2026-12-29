@@ -35,6 +35,19 @@ This information is **stored encrypted at rest** and marked with a "sensitive" i
 An owner (or co-owner) can **reveal** one after a secondary confirmation — the reveal action is itself audited,
 so there is always a record of who viewed what.
 
+## Chat and review auditing
+
+Platform actions taken from chat are audited too, with `via=chat` in the detail, recording the real user, conversation, message, model, tool call (only a hash of the call identifier), scope, authorisation basis (`summary` / `pregrant` / `once` / `grant`) and result status.
+
+- **Tool calls** — `chat.tool.requested`, `approved`, `denied`, `success`, `dispatched`, `failed`, `unknown`, `expired`, `cancelled`, `revoked`; raw message content, full tool arguments and credentials are never recorded.
+- **Grant changes** — `chat.grants.replace`, with the conversation's replacement scope list.
+- **Storage policy** — `chat.policy.update` (user / role group overrides) and `chat.storage.auto_cleanup` (conversations deleted and bytes released by auto-cleanup).
+- **MCP catalog** — `chat.mcp.catalog.create` / `update` / `delete`.
+- **Cross-user review** — `chat.review` (conversation / message review) and `request_log.review` (opening chat from a request log); only the viewer, target user, related IDs and result are recorded, never bodies.
+- **Denied sends** — `chat.run.denied`, with the denied model-access or rate-limit status.
+
+Actions taken through a Platform API Key are still tagged `rest` / `mcp`, but Platform API keys cannot reach chat conversations, approvals or grant endpoints.
+
 ## Retention
 
 Audit records are cleaned up according to the **audit log retention** window in [Settings](/en/admin/settings)

@@ -120,6 +120,8 @@ credential can neither be read nor modified.
 
 **Not offered:** cross-user key management (the dashboard's owner-only **Show everyone's API keys** controls have no Platform API actions), plaintext secret reveal, sign-in / login and session management, and the browser-only built-in chat (`/api/me/chat/models`, `/api/me/chat/completions`), which runs on the dashboard session and is not a Platform API scope.
 
+**Chat endpoints are not exposed to external Platform API clients.** Conversations, messages, personas, skills, the MCP catalog and credentials, grants, approvals, usage and policies (the non-model endpoints under `/api/me/chat/*`) all require the browser session; Platform API keys have no scope for them and calls are refused. Platform actions the chat AI may take are selected from a server-side tool catalog and re-checked against the current role and conversation grants; they never borrow a key's scopes. Request-log chat links (conversation / message / run IDs and **Open in chat**) are returned only to the conversation owner and owner / co-owner — Platform API clients never see these fields or chat bodies.
+
 ## Managing other users' keys (owners only)
 
 The page's **Show everyone's API keys** toggle is off by default. Turned on (owner / co-owner only), it lists

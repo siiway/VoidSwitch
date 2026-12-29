@@ -27,6 +27,7 @@ import {
   BugRegular,
   ChevronDownRegular,
   ChevronRightRegular,
+  ChatRegular,
   CopyRegular,
   EyeRegular,
   HistoryRegular,
@@ -43,7 +44,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   queryEnum,
   queryNumber,
@@ -893,6 +894,19 @@ function truncateIp(ip: string): string {
   return ip.length > MAX_IP_CHARS ? `${ip.slice(0, MAX_IP_CHARS)}…` : ip;
 }
 
+export function chatLinkFor(r: RequestLog, isOwner: boolean, currentUserId?: number): string | null {
+  if (r.conversation_id == null || r.chat_available === false) return null;
+  if (!isOwner && r.chat_user_id !== currentUserId) return null;
+  const params = new URLSearchParams();
+  params.set("conversation", String(r.conversation_id));
+  if (r.message_id != null) params.set("message", String(r.message_id));
+  if (isOwner && r.chat_user_id != null && r.chat_user_id !== currentUserId) {
+    params.set("user_id", String(r.chat_user_id));
+  }
+  params.set("request_log_id", String(r.id));
+  return `/chat?${params.toString()}`;
+}
+
 function RequestLogs({
   refreshKey,
   liveEnabled,
@@ -902,7 +916,8 @@ function RequestLogs({
 }) {
   const { t: tr } = useTranslation();
   type TK = keyof Translations;
-  const { isOwner, isStaff: isStaffView, isRoleGroupAdmin: isRoleGroupAdminView } = useAuth();
+  const { user, isOwner, isStaff: isStaffView, isRoleGroupAdmin: isRoleGroupAdminView } = useAuth();
+  const navigate = useNavigate();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
   const cell = useCellClasses();
@@ -1500,6 +1515,17 @@ function RequestLogs({
                 />
               </Tooltip>
             ) : null}
+            {chatLinkFor(r, isOwner, user?.id) ? (
+              <Tooltip content={tr("chatLink.open" as TK)} relationship="label">
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<ChatRegular />}
+                  aria-label={tr("chatLink.open" as TK)}
+                  onClick={() => navigate(chatLinkFor(r, isOwner, user?.id) ?? "")}
+                />
+              </Tooltip>
+            ) : null}
           </div>
         );
     }
@@ -1753,7 +1779,26 @@ function RequestLogs({
                     <DetailRow label={tr("logs.tries" as TK)} value={String(detailLog.attempts)} />
                     <DetailRow label={tr("logs.userAgent" as TK)} value={detailLog.user_agent ?? "—"} />
                     <DetailRow label={tr("logs.opencodePlugin" as TK)} value={detailLog.opencode_plugin ?? "—"} />
+                    {detailLog.conversation_id != null ? (
+                      <DetailRow
+                        label={tr("chatLink.open" as TK)}
+                        value={
+                          chatLinkFor(detailLog, isOwner, user?.id)
+                            ? chatLinkFor(detailLog, isOwner, user?.id) ?? "—"
+                            : tr("chatLink.unavailable" as TK)
+                        }
+                      />
+                    ) : null}
                   </div>
+                  {detailLog.conversation_id != null && chatLinkFor(detailLog, isOwner, user?.id) ? (
+                    <Button
+                      appearance="secondary"
+                      icon={<ChatRegular />}
+                      onClick={() => navigate(chatLinkFor(detailLog, isOwner, user?.id) ?? "")}
+                    >
+                      {tr("chatLink.open" as TK)}
+                    </Button>
+                  ) : null}
 
                   {detailLog.error && (
                     <div>

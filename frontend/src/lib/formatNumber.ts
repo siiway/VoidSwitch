@@ -31,3 +31,23 @@ export function useFormatNumber(): (n: number | null | undefined) => string {
   const lang = i18n.language || "en";
   return (n) => formatGrouped(n, lang);
 }
+
+export function formatBytes(n: number | null | undefined, lang = "en"): string {
+  const value = n == null || !Number.isFinite(n) ? 0 : Math.max(0, n);
+  if (value < 1024) return `${formatGrouped(value, lang)} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let scaled = value;
+  let index = -1;
+  do {
+    scaled /= 1024;
+    index++;
+  } while (scaled >= 1024 && index < units.length - 1);
+  const text = scaled.toLocaleString(lang, { maximumFractionDigits: scaled < 10 ? 2 : 1 });
+  return `${text} ${units[index]}`;
+}
+
+export function useFormatBytes(): (n: number | null | undefined) => string {
+  const { i18n } = useTranslation();
+  const lang = i18n.language || "en";
+  return (n) => formatBytes(n, lang);
+}

@@ -49,6 +49,10 @@ func (a *App) settingsUpdate(c *gin.Context) {
 		}
 		in.Values["docs_url"] = base
 	}
+	if !validChatSettings(in.Values) {
+		a.fail(c, http.StatusUnprocessableEntity, "Invalid chat storage limits or cleanup setting.")
+		return
+	}
 	merged, err := services.UpdateSettings(a.GDB, in.Values)
 	if err != nil {
 		a.internal(c, err)

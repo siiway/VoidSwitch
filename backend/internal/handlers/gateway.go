@@ -382,6 +382,13 @@ type gatewayDispatcher interface {
 	Attempts() []*services.AttemptRecord
 }
 
+func gatewayDispatch(req *services.DispatchRequest) gatewayDispatcher {
+	if newGatewayDispatcher != nil {
+		return newGatewayDispatcher(req)
+	}
+	return services.NewDispatcher(req)
+}
+
 func (a *App) chatCompletions(c *gin.Context) {
 	a.relay(c, constants.ApiStyleOpenAI, services.KindChat)
 }
@@ -468,10 +475,7 @@ func (a *App) relayFor(c *gin.Context, inbound constants.ApiStyle, kind services
 		Capture:       services.CapturePolicyFromSettings(),
 		AnthropicBeta: c.GetHeader("anthropic-beta"),
 	}
-	var disp gatewayDispatcher = services.NewDispatcher(req)
-	if newGatewayDispatcher != nil {
-		disp = newGatewayDispatcher(req)
-	}
+	disp := gatewayDispatch(req)
 	res, err := disp.Do()
 	if err != nil {
 		msg := err.Error()

@@ -672,6 +672,9 @@ type RequestLog struct {
 	AttemptsSummary JSON    `gorm:"column:attempts_summary;type:json"`
 	UpstreamURL     *string `gorm:"column:upstream_url;type:varchar(1024)"`
 	ProxyURL        *string `gorm:"column:proxy_url;type:varchar(512)"`
+	ConversationID  *int    `gorm:"column:conversation_id"`
+	MessageID       *int    `gorm:"column:message_id"`
+	RunID           *int    `gorm:"column:run_id"`
 }
 
 func (RequestLog) TableName() string { return "request_logs" }

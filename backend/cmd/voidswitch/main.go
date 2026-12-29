@@ -89,8 +89,6 @@ func main() {
 	// Background tasks.
 	taskMgr := tasks.New(db.Gorm)
 	tasks.RegisterDefaults(taskMgr, db.Gorm, cfg.Server.SecretKey)
-	taskMgr.Start()
-	defer taskMgr.Stop()
 
 	handlers.SetClientIPHeader(cfg.Server.ClientIPHeader)
 	app := &handlers.App{DB: db, GDB: db.Gorm, Cfg: cfg, RDB: rdb, Tasks: taskMgr}
@@ -109,6 +107,8 @@ func main() {
 	// are written to request_logs through the same connection.
 	services.RecordInternalCall = app.RecordInternalCall
 	router := buildRouter(app, cfg)
+	taskMgr.Start()
+	defer taskMgr.Stop()
 
 	addr := cfg.Server.Host + ":" + itoa(cfg.Server.Port)
 	srv := &http.Server{

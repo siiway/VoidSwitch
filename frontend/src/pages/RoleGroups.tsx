@@ -15,6 +15,7 @@ import {
 } from "@fluentui/react-components";
 import {
   AddRegular,
+  DataUsageRegular,
   DeleteRegular,
   EditRegular,
   PeopleListRegular,
@@ -44,6 +45,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
+import { ChatPolicyOverlay } from "../components/ChatPolicyOverlay";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 
@@ -153,6 +155,7 @@ export function RoleGroups() {
 
   // Member list / temporary removal (staff-only emergency access revocation).
   const [membersFor, setMembersFor] = useState<RoleGroup | null>(null);
+  const [policyFor, setPolicyFor] = useState<RoleGroup | null>(null);
   const [members, setMembers] = useState<RoleGroupMember[] | null>(null);
   const [membersLoading, setMembersLoading] = useState(false);
 
@@ -533,6 +536,15 @@ export function RoleGroups() {
 
                 {!g.builtin && (
                   <div className={styles.actions}>
+                    <Tooltip content={t("chatPolicy.open" as TK)} relationship="label">
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        icon={<DataUsageRegular />}
+                        onClick={() => setPolicyFor(g)}
+                        aria-label={t("chatPolicy.open" as TK)}
+                      />
+                    </Tooltip>
                     {/* View-members is always available for staff & role-group
                         admins; edit / delete are owner-only. */}
                     <Tooltip
@@ -574,17 +586,28 @@ export function RoleGroups() {
                     )}
                   </div>
                 )}
-                {g.builtin && canWrite && (
+                {g.builtin && (
                   <div className={styles.actions}>
-                    <Tooltip content={t("common.edit" as TK)} relationship="label">
+                    <Tooltip content={t("chatPolicy.open" as TK)} relationship="label">
                       <Button
                         size="small"
                         appearance="subtle"
-                        icon={<EditRegular />}
-                        onClick={() => openEdit(g)}
-                        aria-label={t("common.edit" as TK)}
+                        icon={<DataUsageRegular />}
+                        onClick={() => setPolicyFor(g)}
+                        aria-label={t("chatPolicy.open" as TK)}
                       />
                     </Tooltip>
+                    {canWrite && (
+                      <Tooltip content={t("common.edit" as TK)} relationship="label">
+                        <Button
+                          size="small"
+                          appearance="subtle"
+                          icon={<EditRegular />}
+                          onClick={() => openEdit(g)}
+                          aria-label={t("common.edit" as TK)}
+                        />
+                      </Tooltip>
+                    )}
                   </div>
                 )}
               </div>
@@ -777,6 +800,15 @@ export function RoleGroups() {
         </Field>
       </div>
       </FormOverlay>
+
+      <ChatPolicyOverlay
+        open={policyFor !== null}
+        kind="groups"
+        id={policyFor?.id ?? 0}
+        title={t("chatPolicy.groupTitle" as TK).replace("{name}", policyFor?.name ?? "")}
+        readOnly={!isOwner && policyFor?.builtin === true}
+        onClose={() => setPolicyFor(null)}
+      />
 
       <FormOverlay
         open={membersFor !== null}

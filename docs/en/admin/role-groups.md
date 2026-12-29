@@ -62,6 +62,15 @@ The dashboard's mutating-action limit (add/edit/delete/save) is fixed (30 reques
 and is not configured here.
 :::
 
+## Chat storage policy
+
+Open **Chat storage policy** on a role group row to override the conversation limit, storage limit and auto-cleanup toggle. Blank fields inherit the site settings. The overlay shows effective values and their sources. Staff can view all group policies. Only owners and co-owners can change policies for built-in groups.
+
+- Conversation count and storage take the maximum value set by any of the member's role groups; an explicit personal override wins, then the site default.
+- Auto-cleanup resolves in the same order, but **any role group that explicitly disables it wins**.
+- When auto-cleanup is enabled, archived conversations count toward the limits and are cleaned up too (archive is not a backup); changing the policy does not bulk-delete data immediately — it runs on the next write that would exceed a limit.
+- Site defaults live under **Chat storage** in [Settings](/en/admin/settings); per-user overrides live on the [Users](/en/admin/users) page.
+
 ## The built-in moderator group
 
 The **moderator** group is created on first startup, always grants access to all models, and cannot be renamed or deleted

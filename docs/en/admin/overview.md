@@ -24,6 +24,7 @@ Reserved for owners and co-owners:
 - Revealing audit secrets (plaintext keys, tokens, announcement edit history);
 - **Creating / editing / deleting role groups** (including temporary member removal);
 - **Viewing request / response bodies in request logs** (request headers and per-attempt detail are visible to **admin and above**, not role-group admins; request / response bodies only to owner / co-owner);
+- **Viewing another user's complete chat history** (only the owner themself and owner / co-owner may see it; cross-user review is read-only and audited, and admins / role-group admins cannot read other users' chat through log bodies, exports or direct links);
 - **Editing** system settings and running **"Clean logs now"** (admins can only *view* the read-only settings).
 
 ## Where roles come from

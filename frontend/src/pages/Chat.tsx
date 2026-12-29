@@ -1,48 +1,44 @@
 import {
+  Badge,
   Button,
-  Popover,
-  PopoverSurface,
-  PopoverTrigger,
-  Spinner,
+  Field,
+  Input,
+  MessageBar,
+  MessageBarBody,
   Text,
-  Textarea,
   Tooltip,
   makeStyles,
   shorthands,
   tokens,
 } from "@fluentui/react-components";
-import {
-  AddRegular,
-  ArrowSyncRegular,
-  BotRegular,
-  CheckmarkRegular,
-  CopyRegular,
-  DismissRegular,
-  PersonRegular,
-  SendRegular,
-  SettingsRegular,
-  SparkleRegular,
-} from "@fluentui/react-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { ArrowSyncRegular, ChatRegular, SettingsRegular, SparkleRegular } from "@fluentui/react-icons";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { writeClipboard } from "../lib/clipboard";
+import { api, ApiError } from "../api/client";
+import type { ChatConversation, ChatConversationMessage, ChatStorageUsage } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+import { ChatComposer } from "../components/chat/ChatComposer";
+import { ChatMessages, copyChatText, type ChatMessageItem } from "../components/chat/ChatMessages";
+import { ChatReview } from "../components/chat/ChatReview";
+import { ConversationSidebar } from "../components/chat/ConversationSidebar";
+import {
+  ErrorText,
+  FormOverlay,
+  Loading,
+  Pager,
+  SearchSelect,
+  useAsync,
+  useConfirm,
+  useNotify,
+} from "../components/ui";
 import type { Translations } from "../i18n/locales/en";
-import { api } from "../api/client";
+import { generateClientKey } from "../lib/chatClientKey";
+import { consumeChatStream, type ChatStreamUsage } from "../lib/chatStream";
+import { useOverlayMode } from "../lib/prefs";
+import { queryFlag, queryNumber, useQueryPatch, useQueryState } from "../lib/queryState";
 import { useSiteConfig } from "../site/SiteConfigContext";
-import { useNotify, SearchSelect } from "../components/ui";
-
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
-interface Usage {
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_tokens: number;
-}
+import { ChatGrants } from "./ChatGrants";
+import { ChatResources } from "./ChatResources";
 
 interface ModelOption {
   id: string;
@@ -50,492 +46,9 @@ interface ModelOption {
   owned_by?: string;
 }
 
-export function Chat() {
-  const styles = useStyles();
-  const notify = useNotify();
-  const { t } = useTranslation();
-  type TK = keyof Translations;
-
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [model, setModel] = useState<string>("");
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [system, setSystem] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [usage, setUsage] = useState<Usage | null>(null);
-
-  const abortRef = useRef<AbortController | null>(null);
-  const threadRef = useRef<HTMLDivElement>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
-
-  const { config } = useSiteConfig();
-  const examples = (config.chat_preset_questions ?? []).filter((s) =>
-    s.trim(),
-  );
-
-  // Pin to the newest message as it streams.
-  useEffect(() => {
-    const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
-
-  // Abort any in-flight stream when the component unmounts, so the fetch is torn
-  // down instead of appending to unmounted state / leaking the connection.
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const loadModels = useCallback(async () => {
-    setModelsError(null);
-    try {
-      const body = await api.get<
-        { data?: ModelOption[]; models?: ModelOption[] } | ModelOption[]
-      >("/api/me/chat/models");
-      const list = Array.isArray(body)
-        ? body
-        : (body.data ?? body.models ?? []);
-      setModels(list);
-      setModel((cur) =>
-        cur && list.some((m) => m.id === cur) ? cur : (list[0]?.id ?? ""),
-      );
-    } catch (e) {
-      setModels([]);
-      setModelsError(e instanceof Error ? e.message : String(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadModels();
-  }, [loadModels]);
-
-  function stop() {
-    abortRef.current?.abort();
-  }
-
-  function newChat() {
-    if (busy) stop();
-    setMessages([]);
-    setUsage(null);
-    setInput("");
-    composerRef.current?.focus();
-  }
-
-  function useExample(text: string) {
-    setInput(text);
-    composerRef.current?.focus();
-  }
-
-  async function send(prompt?: string) {
-    const text = (prompt ?? input).trim();
-    if (!text || busy) return;
-    if (!model) {
-      notify(t("chat.noModel" as TK), t("chat.noModelDesc" as TK), "warning");
-      return;
-    }
-
-    const history = [...messages, { role: "user" as const, content: text }];
-    setMessages([...history, { role: "assistant", content: "" }]);
-    setInput("");
-    setUsage(null);
-    setBusy(true);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    const outbound = system.trim()
-      ? [{ role: "system", content: system.trim() }, ...history]
-      : history;
-
-    try {
-      const res = await api.stream(
-        "/api/me/chat/completions",
-        {
-          model,
-          messages: outbound,
-          stream: true,
-          stream_options: { include_usage: true },
-        },
-        controller.signal,
-      );
-
-      if (!res.body) {
-        throw new Error("Empty response stream.");
-      }
-
-      await consumeStream(res.body, controller.signal, {
-        onDelta: (delta) =>
-          setMessages((prev) => {
-            const next = [...prev];
-            const last = next[next.length - 1];
-            if (last && last.role === "assistant") {
-              next[next.length - 1] = {
-                ...last,
-                content: last.content + delta,
-              };
-            }
-            return next;
-          }),
-        onUsage: setUsage,
-      });
-    } catch (e) {
-      if (!controller.signal.aborted) {
-        notify(
-          t("chat.requestFailed" as TK),
-          e instanceof Error ? e.message : String(e),
-          "error",
-        );
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.content === "")
-            return prev.slice(0, -1);
-          return prev;
-        });
-      }
-    } finally {
-      setBusy(false);
-      abortRef.current = null;
-    }
-  }
-
-  function onComposerKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void send();
-    }
-  }
-
-  return (
-    <div className={styles.page}>
-      {/* header */}
-      <div className={styles.header}>
-        <div className={styles.modelPick}>
-          <SearchSelect
-            label={t("chat.selectModel" as TK)}
-            value={model ? [model] : []}
-            onChange={([next]) => setModel(next ?? "")}
-            options={models.map((m) => ({
-              value: m.id,
-              label: m.display_name ? `${m.display_name} · ${m.id}` : m.id,
-              keywords: [m.id, m.display_name ?? "", m.owned_by ?? ""].filter(Boolean),
-            }))}
-            disabled={models.length === 0}
-            empty={t("chat.noModelDesc" as TK)}
-            noMatch={t("upstream.noMatch" as TK)}
-          />
-        </div>
-
-        <div className={styles.headerActions}>
-          <Tooltip content={t("chat.reloadModels" as TK)} relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<ArrowSyncRegular />}
-              onClick={() => void loadModels()}
-            />
-          </Tooltip>
-
-          <Popover positioning="below-end" trapFocus>
-            <PopoverTrigger disableButtonEnhancement>
-              <Tooltip content={t("chat.settingsTooltip" as TK)} relationship="label">
-                <Button
-                  appearance={system.trim() ? "primary" : "subtle"}
-                  icon={<SettingsRegular />}
-                />
-              </Tooltip>
-            </PopoverTrigger>
-            <PopoverSurface className={styles.settings}>
-              <Text weight="semibold" block>
-                {t("chat.systemPromptLabel" as TK)}
-              </Text>
-              <Textarea
-                value={system}
-                onChange={(_, d) => setSystem(d.value)}
-                placeholder={t("chat.systemPromptHint" as TK)}
-                resize="vertical"
-                textarea={{ style: { minHeight: 88 } }}
-              />
-              <Text
-                size={100}
-                style={{ color: tokens.colorNeutralForeground3 }}
-              >
-                {t("chat.systemApplied" as TK)}
-              </Text>
-            </PopoverSurface>
-          </Popover>
-
-          <Tooltip content={t("chat.newChat" as TK)} relationship="label">
-            <Button
-              appearance="subtle"
-              icon={<AddRegular />}
-              onClick={newChat}
-              disabled={messages.length === 0 && !busy}
-            />
-          </Tooltip>
-        </div>
-      </div>
-
-      {modelsError ? (
-        <div className={styles.banner}>
-          <Text size={200}>{modelsError}</Text>
-        </div>
-      ) : null}
-
-      {/* thread */}
-      <div className={styles.threadScroll} ref={threadRef}>
-        {messages.length === 0 ? (
-          <div className={styles.welcome}>
-            <span className={styles.welcomeMark}>
-              <SparkleRegular />
-            </span>
-            <Text
-              size={600}
-              weight="semibold"
-              block
-              style={{ textAlign: "center" }}
-            >
-              {t("chat.greeting" as TK)}
-            </Text>
-            {examples.length > 0 ? (
-              <div className={styles.examples}>
-                {examples.map((ex) => (
-                  <button
-                    key={ex}
-                    className={styles.example}
-                    onClick={() => useExample(ex)}
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <div className={styles.thread}>
-            {messages.map((m, i) => {
-              const streaming =
-                busy && i === messages.length - 1 && m.role === "assistant";
-              return (
-                <MessageRow
-                  key={i}
-                  message={m}
-                  streaming={streaming}
-                  onCopy={() => copyText(m.content, notify, t)}
-                />
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* composer */}
-      <div className={styles.composerWrap}>
-        <div className={styles.composer}>
-          <Textarea
-            appearance="filled-lighter"
-            className={styles.composerInput}
-            value={input}
-            onChange={(_, d) => setInput(d.value)}
-            onKeyDown={onComposerKey}
-            placeholder={t("chat.messagePlaceholder" as TK)}
-            resize="none"
-            textarea={{ ref: composerRef, style: { maxHeight: 200 } }}
-          />
-          {busy ? (
-            <Button
-              className={styles.sendBtn}
-              shape="circular"
-              appearance="secondary"
-              icon={<DismissRegular />}
-              onClick={stop}
-              aria-label={t("chat.stop" as TK)}
-            />
-          ) : (
-            <Button
-              className={styles.sendBtn}
-              shape="circular"
-              appearance="primary"
-              icon={<SendRegular />}
-              onClick={() => void send()}
-              disabled={!input.trim()}
-              aria-label={t("chat.send" as TK)}
-            />
-          )}
-        </div>
-        <div className={styles.composerHint}>
-          <Text size={100}>
-            {model || "no model"} · {t("chat.enterToSend" as TK)}
-          </Text>
-          {usage ? (
-            <Text size={100}>
-              {usage.prompt_tokens} in · {usage.completion_tokens} out ·{" "}
-              {usage.total_tokens} tokens
-            </Text>
-          ) : null}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// --- one message ----------------------------------------------------------- //
-
-function MessageRow({
-  message,
-  streaming,
-  onCopy,
-}: {
-  message: ChatMessage;
-  streaming: boolean;
-  onCopy: () => void;
-}) {
-  const styles = useStyles();
-  const { t } = useTranslation();
-  type TK = keyof Translations;
-  const isUser = message.role === "user";
-  return (
-    <div className={styles.row}>
-      <span
-        className={`${styles.avatar} ${isUser ? styles.avatarUser : styles.avatarBot}`}
-      >
-        {isUser ? <PersonRegular /> : <BotRegular />}
-      </span>
-      <div className={styles.rowMain}>
-        <div className={styles.rowHead}>
-          <Text size={200} weight="semibold">
-            {isUser ? t("chat.you" as TK) : t("chat.assistant" as TK)}
-          </Text>
-          {message.content ? (
-            <Tooltip content={t("chat.copy" as TK)} relationship="label">
-              <Button
-                className={`${styles.copyBtn} vs-copy`}
-                size="small"
-                appearance="subtle"
-                icon={<CopyRegular />}
-                onClick={onCopy}
-                aria-label={t("chat.copyMessage" as TK)}
-              />
-            </Tooltip>
-          ) : null}
-        </div>
-        {isUser ? (
-          <div className={styles.userText}>{message.content}</div>
-        ) : message.content ? (
-          <div className={styles.markdown}>
-            <Markdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>
-              {message.content}
-            </Markdown>
-            {streaming ? <span className={styles.caret} /> : null}
-          </div>
-        ) : (
-          <Spinner size="tiny" />
-        )}
-      </div>
-    </div>
-  );
-}
-
-// react-markdown renderers: wrap fenced code in a copy-able block; everything
-// else is styled via the `.markdown` class.
-const MD_COMPONENTS = {
-  pre: (props: { children?: React.ReactNode }) => (
-    <CodeBlock>{props.children}</CodeBlock>
-  ),
-};
-
-function CodeBlock({ children }: { children?: React.ReactNode }) {
-  const styles = useStyles();
-  const notify = useNotify();
-  const { t } = useTranslation();
-  const ref = useRef<HTMLPreElement>(null);
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    const text = ref.current?.innerText ?? "";
-    try {
-      await writeClipboard(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    } catch {
-      notify(t("chat.copyFailed"), "Clipboard unavailable", "error");
-    }
-  }
-
-  return (
-    <div className={styles.codeWrap}>
-      <Button
-        className={`${styles.codeCopy} vs-codecopy`}
-        size="small"
-        appearance="subtle"
-        icon={copied ? <CheckmarkRegular /> : <CopyRegular />}
-        onClick={copy}
-        aria-label={t("chat.copyCode")}
-      />
-      <pre ref={ref}>{children}</pre>
-    </div>
-  );
-}
-
-// --- helpers ---------------------------------------------------------------- //
-
-async function copyText(
-  text: string,
-  notify: ReturnType<typeof useNotify>,
-  tFn: (key: string) => string,
-) {
-  try {
-    await writeClipboard(text);
-    notify(tFn("chat.copied"), undefined, "success");
-  } catch {
-    notify(tFn("chat.copyFailed"), "Clipboard unavailable", "error");
-  }
-}
-
-/** Read an OpenAI-style SSE stream, surfacing content deltas and final usage. */
-async function consumeStream(
-  body: ReadableStream<Uint8Array>,
-  signal: AbortSignal,
-  handlers: { onDelta: (delta: string) => void; onUsage: (u: Usage) => void },
-): Promise<void> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let sep: number;
-      while ((sep = buffer.indexOf("\n\n")) >= 0) {
-        const block = buffer.slice(0, sep);
-        buffer = buffer.slice(sep + 2);
-        for (const raw of block.split("\n")) {
-          const line = raw.trim();
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (!data || data === "[DONE]") continue;
-          try {
-            const obj = JSON.parse(data);
-            const delta: string | undefined = obj?.choices?.[0]?.delta?.content;
-            if (delta) handlers.onDelta(delta);
-            if (obj?.usage) {
-              handlers.onUsage({
-                prompt_tokens: obj.usage.prompt_tokens ?? 0,
-                completion_tokens: obj.usage.completion_tokens ?? 0,
-                total_tokens: obj.usage.total_tokens ?? 0,
-              });
-            }
-          } catch {
-            /* ignore keep-alives / partial frames */
-          }
-        }
-      }
-    }
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-}
-
-// --- styles ----------------------------------------------------------------- //
+const PAGE_LIMIT = 50;
+const lastPage = (total: number) => Math.floor(Math.max(0, total - 1) / PAGE_LIMIT) * PAGE_LIMIT;
+const DEFAULT_MAX_TOKENS = 4096;
 
 const useStyles = makeStyles({
   page: {
@@ -544,6 +57,21 @@ const useStyles = makeStyles({
     height: "100%",
     minHeight: 0,
     minWidth: 0,
+  },
+  layout: {
+    display: "flex",
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+    gap: "12px",
+    "@media (max-width: 900px)": { flexDirection: "column" },
+  },
+  main: {
+    display: "flex",
+    flexDirection: "column",
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
   },
   header: {
     display: "flex",
@@ -561,9 +89,6 @@ const useStyles = makeStyles({
     width: "auto",
     flex: "1 1 200px",
     "& input": { minWidth: 0, textOverflow: "ellipsis" },
-  },
-  modelButton: {
-    fontWeight: tokens.fontWeightSemibold,
   },
   headerActions: {
     display: "flex",
@@ -588,14 +113,6 @@ const useStyles = makeStyles({
     minHeight: 0,
     overflowY: "auto",
   },
-  thread: {
-    maxWidth: "768px",
-    margin: "0 auto",
-    width: "100%",
-    ...shorthands.padding("12px", "0", "24px"),
-  },
-
-  // welcome / empty state
   welcome: {
     height: "100%",
     display: "flex",
@@ -605,6 +122,7 @@ const useStyles = makeStyles({
     rowGap: "16px",
     maxWidth: "640px",
     margin: "0 auto",
+    padding: "24px 12px",
   },
   welcomeMark: {
     display: "grid",
@@ -642,199 +160,734 @@ const useStyles = makeStyles({
       ...shorthands.borderColor(tokens.colorNeutralStroke1),
     },
   },
-
-  // a message row
-  row: {
-    display: "flex",
-    columnGap: "14px",
-    ...shorthands.padding("18px", "4px"),
-    ":hover .vs-copy": {
-      opacity: 1,
-    },
-  },
-  avatar: {
-    flexShrink: 0,
-    display: "grid",
-    placeItems: "center",
-    width: "30px",
-    height: "30px",
-    borderRadius: tokens.borderRadiusMedium,
-    fontSize: "17px",
-  },
-  avatarUser: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-  },
-  avatarBot: {
-    color: tokens.colorNeutralForegroundOnBrand,
-    background: `linear-gradient(135deg, ${tokens.colorBrandBackground}, ${tokens.colorBrandBackground2})`,
-  },
-  rowMain: {
-    flex: 1,
-    minWidth: 0,
-  },
-  rowHead: {
-    display: "flex",
-    alignItems: "center",
-    columnGap: "6px",
-    height: "24px",
-    marginBottom: "2px",
-  },
-  copyBtn: {
-    opacity: 0,
-    transitionProperty: "opacity",
-    transitionDuration: tokens.durationFaster,
-  },
-  userText: {
-    whiteSpace: "pre-wrap",
-    overflowWrap: "anywhere",
-    fontSize: tokens.fontSizeBase300,
-    lineHeight: tokens.lineHeightBase400,
-    color: tokens.colorNeutralForeground1,
-  },
-  caret: {
-    display: "inline-block",
-    width: "8px",
-    height: "1.05em",
-    marginLeft: "2px",
-    verticalAlign: "text-bottom",
-    backgroundColor: tokens.colorBrandForeground1,
-    borderRadius: "1px",
-    animationName: {
-      "0%, 45%": { opacity: 1 },
-      "50%, 100%": { opacity: 0 },
-    },
-    animationDuration: "1s",
-    animationIterationCount: "infinite",
-  },
-
-  // markdown body
-  markdown: {
-    fontSize: tokens.fontSizeBase300,
-    lineHeight: tokens.lineHeightBase400,
-    color: tokens.colorNeutralForeground1,
-    overflowWrap: "anywhere",
-    "& p": { margin: "0 0 12px" },
-    "& > *:last-child": { marginBottom: 0 },
-    "& h1, & h2, & h3, & h4": {
-      margin: "18px 0 8px",
-      lineHeight: tokens.lineHeightBase500,
-      fontWeight: tokens.fontWeightSemibold,
-    },
-    "& h1": { fontSize: tokens.fontSizeBase600 },
-    "& h2": { fontSize: tokens.fontSizeBase500 },
-    "& h3": { fontSize: tokens.fontSizeBase400 },
-    "& ul, & ol": { margin: "0 0 12px", paddingLeft: "22px" },
-    "& li": { margin: "3px 0" },
-    "& a": { color: tokens.colorBrandForegroundLink, textDecoration: "none" },
-    "& a:hover": { textDecoration: "underline" },
-    "& blockquote": {
-      margin: "0 0 12px",
-      paddingLeft: "12px",
-      color: tokens.colorNeutralForeground2,
-      ...shorthands.borderLeft("3px", "solid", tokens.colorNeutralStroke2),
-    },
-    "& hr": {
-      border: "none",
-      ...shorthands.borderTop("1px", "solid", tokens.colorNeutralStroke2),
-      margin: "16px 0",
-    },
-    "& table": {
-      borderCollapse: "collapse",
-      margin: "0 0 12px",
-      display: "block",
-      overflowX: "auto",
-    },
-    "& th, & td": {
-      ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-      ...shorthands.padding("6px", "10px"),
-      textAlign: "left",
-    },
-    "& th": { backgroundColor: tokens.colorNeutralBackground2 },
-    // inline code (block code is handled by CodeBlock)
-    "& :not(pre) > code": {
-      fontFamily: tokens.fontFamilyMonospace,
-      fontSize: "0.875em",
-      ...shorthands.padding("1px", "5px"),
-      borderRadius: tokens.borderRadiusSmall,
-      backgroundColor: tokens.colorNeutralBackground3,
-    },
-  },
-  codeWrap: {
-    position: "relative",
-    margin: "0 0 12px",
-    "& pre": {
-      margin: 0,
-      ...shorthands.padding("12px", "14px"),
-      paddingRight: "40px",
-      borderRadius: tokens.borderRadiusMedium,
-      backgroundColor: tokens.colorNeutralBackground3,
-      overflowX: "auto",
-      fontFamily: tokens.fontFamilyMonospace,
-      fontSize: tokens.fontSizeBase200,
-      lineHeight: tokens.lineHeightBase300,
-    },
-    "& code": { fontFamily: tokens.fontFamilyMonospace },
-    ":hover .vs-codecopy": { opacity: 1 },
-  },
-  codeCopy: {
-    position: "absolute",
-    top: "6px",
-    right: "6px",
-    opacity: 0,
-    transitionProperty: "opacity",
-    transitionDuration: tokens.durationFaster,
-  },
-
-  // composer
-  composerWrap: {
-    flexShrink: 0,
+  thread: {
     maxWidth: "768px",
-    width: "100%",
     margin: "0 auto",
-    paddingTop: "8px",
+    width: "100%",
   },
-  composer: {
-    position: "relative",
-    display: "flex",
-    alignItems: "flex-end",
-    ...shorthands.padding("8px"),
-    borderRadius: tokens.borderRadiusXLarge,
-    backgroundColor: tokens.colorNeutralBackground3,
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    ":focus-within": {
-      ...shorthands.borderColor(tokens.colorBrandStroke1),
-    },
-  },
-  composerInput: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: "transparent",
-    "&::after": { display: "none" },
-    "&::before": { display: "none" },
-  },
-  sendBtn: {
-    flexShrink: 0,
-    marginLeft: "6px",
-  },
-  composerHint: {
-    display: "flex",
-    justifyContent: "space-between",
-    columnGap: "12px",
-    flexWrap: "wrap",
-    overflowWrap: "anywhere",
-    "& > span": { minWidth: 0 },
-    ...shorthands.padding("6px", "8px", "0"),
-    color: tokens.colorNeutralForeground3,
-  },
-
-  // settings popover
-  settings: {
-    display: "flex",
-    flexDirection: "column",
-    rowGap: "8px",
-    width: "340px",
-    maxWidth: "calc(100vw - 32px)",
-    boxSizing: "border-box",
-  },
+  titleInput: { minWidth: 0 },
 });
+
+export function Chat() {
+  const { user } = useAuth();
+  const [reviewUser] = useQueryState<number | null>("user_id", null, queryNumber);
+  if (reviewUser != null && reviewUser !== user?.id) return <ChatReview userId={reviewUser} />;
+  return <ChatPlayground />;
+}
+
+function ChatPlayground() {
+  const styles = useStyles();
+  const notify = useNotify();
+  const confirm = useConfirm();
+  const overlayMode = useOverlayMode();
+  const { t } = useTranslation();
+  type TK = keyof Translations;
+  const patchQuery = useQueryPatch();
+  const [selectedId] = useQueryState<number | null>("conversation", null, queryNumber);
+  const [archived, setArchived] = useQueryState("archived", false, queryFlag);
+  const [messageOffset, setMessageOffset] = useState<number | null>(0);
+  const [offset, setOffset] = useState(0);
+  const pinnedId = useQueryState<number | null>("message", null, queryNumber)[0];
+  const sourceLogId = useQueryState<number | null>("request_log_id", null, queryNumber)[0];
+
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [draftModel, setModel] = useState("");
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [usage, setUsage] = useState<ChatStreamUsage | null>(null);
+  const [live, setLive] = useState<ChatMessageItem[]>([]);
+  const [liveHistory, setLiveHistory] = useState<ChatMessageItem[]>([]);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [storageUsage, setStorageUsage] = useState<ChatStorageUsage | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [grantsOpen, setGrantsOpen] = useState(false);
+  const [renameFor, setRenameFor] = useState<ChatConversation | null>(null);
+  const [renameTitle, setRenameTitle] = useState("");
+  const [temperature, setTemperature] = useState("");
+  const [maxTokens, setMaxTokens] = useState("");
+  const [draftPersona, setSelectedPersona] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [revision, setRevision] = useState(0);
+  const refreshDetail = () => setRevision((value) => value + 1);
+  const selectionRef = useRef(selectedId);
+  const createdRef = useRef<number | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const runIdRef = useRef<number | null>(null);
+  const busyRef = useRef(false);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const atBottomRef = useRef(true);
+
+  const { config } = useSiteConfig();
+  const examples = (config.chat_preset_questions ?? []).filter((s) => s.trim());
+
+  useLayoutEffect(() => {
+    selectionRef.current = selectedId;
+    if (createdRef.current != null && createdRef.current === selectedId) {
+      createdRef.current = null;
+      return;
+    }
+    createdRef.current = null;
+    if (abortRef.current) stop();
+    setMessageOffset(0);
+    setLive([]);
+    setStreamError(null);
+    setUsage(null);
+    setInput("");
+    setGrantsOpen(false);
+    atBottomRef.current = true;
+  }, [selectedId]);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [archived]);
+
+  const loadModels = useCallback(async () => {
+    setModelsError(null);
+    try {
+      const body = await api.get<{ data?: ModelOption[]; models?: ModelOption[] } | ModelOption[]>(
+        "/api/me/chat/models",
+      );
+      const list = Array.isArray(body) ? body : (body.data ?? body.models ?? []);
+      setModels(list);
+      setModel((cur) => (cur && list.some((m) => m.id === cur) ? cur : (list[0]?.id ?? "")));
+    } catch (e) {
+      setModels([]);
+      setModelsError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadModels();
+  }, [loadModels]);
+
+  const list = useAsync(async () => {
+    const result = await api.get<{ items: ChatConversation[]; total: number }>("/api/me/chat/conversations", {
+      archived,
+      offset,
+      limit: PAGE_LIMIT,
+    });
+    return { ...result, archived, offset };
+  }, [archived, offset]);
+  const sidebar = list.data?.archived === archived && list.data.offset === offset ? list.data : null;
+  useEffect(() => {
+    if (sidebar && offset > lastPage(sidebar.total)) setOffset(lastPage(sidebar.total));
+  }, [sidebar, offset]);
+
+  const detail = useAsync(async () => {
+    if (selectedId == null) return null;
+    const conversation = await api.get<ChatConversation>(`/api/me/chat/conversations/${selectedId}`);
+    return { conversation, revision };
+  }, [selectedId, revision]);
+  const active = detail.data?.conversation.id === selectedId ? detail.data.conversation : null;
+  const model = selectedId == null ? draftModel : (active?.model ?? "");
+  const selectedPersona = selectedId == null ? draftPersona : (active?.persona_revision_id ?? null);
+
+  type MessagePage = {
+    items: ChatConversationMessage[];
+    total: number;
+    offset: number;
+  };
+  const messages = useAsync(async () => {
+    if (selectedId == null) return null;
+    const path = `/api/me/chat/conversations/${selectedId}/messages`;
+    let page = await api.get<MessagePage>(path, {
+      offset: messageOffset ?? 0,
+      limit: PAGE_LIMIT,
+      ...(pinnedId != null ? { message_id: pinnedId } : {}),
+      ...(pinnedId != null && sourceLogId != null ? { request_log_id: sourceLogId } : {}),
+    });
+    if (messageOffset == null && pinnedId == null && page.total > PAGE_LIMIT) {
+      page = await api.get<MessagePage>(path, { offset: lastPage(page.total), limit: PAGE_LIMIT });
+    }
+    return { ...page, selectedId, pinnedId, sourceLogId, messageOffset };
+  }, [selectedId, messageOffset, pinnedId, sourceLogId]);
+  const page =
+    messages.data?.selectedId === selectedId &&
+    messages.data.messageOffset === messageOffset &&
+    messages.data.pinnedId === pinnedId &&
+    messages.data.sourceLogId === sourceLogId
+      ? messages.data
+      : null;
+
+  const usageRefresh = useCallback(() => {
+    api
+      .get<ChatStorageUsage>("/api/me/chat/usage")
+      .then(setStorageUsage)
+      .catch(() => setStorageUsage(null));
+  }, []);
+
+  useEffect(() => {
+    usageRefresh();
+  }, [usageRefresh, selectedId]);
+
+  useEffect(() => {
+    if (pinnedId == null || selectedId == null || messages.loading) return;
+    const node = document.querySelector(`[data-message-id="${pinnedId}"]`);
+    node?.scrollIntoView({ block: "center" });
+  }, [pinnedId, selectedId, messages.loading, messages.data]);
+
+  useEffect(() => {
+    if (!atBottomRef.current) return;
+    if (busy || live.length > 0 || (page && messageOffset == null && pinnedId == null)) {
+      const el = threadRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+  }, [live, busy, page, messageOffset, pinnedId]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const serverItems: ChatMessageItem[] = (page?.items ?? []).map((message) => ({
+    key: message.id,
+    id: message.id,
+    role: message.role as ChatMessageItem["role"],
+    content: message.content,
+    state: message.state,
+  }));
+  const displayItems = live.length ? [...liveHistory, ...live] : serverItems;
+  const isArchived = active?.archived_at != null;
+  const locked =
+    saving ||
+    isArchived ||
+    (selectedId != null &&
+      (!active || detail.data?.revision !== revision || detail.refreshing || !!detail.error));
+  const readOnly = busy || locked;
+  const threadError = detail.error || messages.error;
+
+  function onThreadScroll() {
+    const el = threadRef.current;
+    if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }
+
+  function stop() {
+    abortRef.current?.abort();
+    const runId = runIdRef.current;
+    if (runId != null) {
+      api.post(`/api/me/chat/runs/${runId}/cancel`).catch(() => {});
+    }
+  }
+
+  function newChat() {
+    if (busy) stop();
+    setLive([]);
+    setUsage(null);
+    setInput("");
+    setStreamError(null);
+    setSelectedPersona(null);
+    setMessageOffset(0);
+    patchQuery({ conversation: null, message: null, request_log_id: null, archived: null });
+    composerRef.current?.focus();
+  }
+
+  function selectConversation(id: number) {
+    if (busy && selectedId === id) return;
+    if (busy) stop();
+    setLive([]);
+    setUsage(null);
+    setInput("");
+    setStreamError(null);
+    setMessageOffset(0);
+    patchQuery({ conversation: id, message: null, request_log_id: null });
+  }
+
+  function useExample(text: string) {
+    setInput(text);
+    composerRef.current?.focus();
+  }
+
+  async function send(prompt?: string) {
+    const text = (prompt ?? input).trim();
+    if (!text || locked || busyRef.current || savingRef.current || selectionRef.current !== selectedId)
+      return;
+    if (!model) {
+      notify(t("chat.noModel" as TK), t("chat.noModelDesc" as TK), "warning");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const current = () => abortRef.current === controller && !controller.signal.aborted;
+    busyRef.current = true;
+    setBusy(true);
+    setStreamError(null);
+    atBottomRef.current = true;
+    let conv = active;
+    try {
+      if (selectedId == null) {
+        const response = await api.stream(
+          "/api/me/chat/conversations",
+          {
+            title: t("chat.defaultTitle" as TK),
+            model,
+            ...(selectedPersona != null ? { persona_revision_id: selectedPersona } : {}),
+          },
+          controller.signal,
+        );
+        conv = (await response.json()) as ChatConversation;
+        if (!current()) return;
+        createdRef.current = conv.id;
+        setOffset(0);
+        patchQuery({ conversation: conv.id, message: null, request_log_id: null, archived: null });
+      } else if (pinnedId != null) {
+        patchQuery({ message: null, request_log_id: null });
+      }
+      if (!conv || conv.archived_at) return;
+
+      setInput("");
+      setUsage(null);
+      setLiveHistory(serverItems);
+      setLive([
+        { key: "pending-user", role: "user", content: text },
+        { key: "pending-assistant", role: "assistant", content: "", streaming: true },
+      ]);
+
+      const clientKey = generateClientKey();
+      const temperatureValue = temperature.trim() === "" ? undefined : Number(temperature);
+      const maxTokensValue = maxTokens.trim() === "" ? undefined : Number(maxTokens);
+      const body: Record<string, unknown> = {
+        content: text,
+        version: conv.version,
+        client_key: clientKey,
+        model,
+      };
+      if (temperatureValue != null && Number.isFinite(temperatureValue)) body.temperature = temperatureValue;
+      if (maxTokensValue != null && Number.isFinite(maxTokensValue)) body.max_tokens = maxTokensValue;
+
+      const res = await api.stream(`/api/me/chat/conversations/${conv.id}/runs`, body, controller.signal);
+      if (!res.body) throw new Error("Empty response stream.");
+      let streamState: string | undefined;
+      await consumeChatStream(res.body, controller.signal, {
+        onDelta: (delta) => {
+          if (!current()) return;
+          setLive((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            if (last && last.role === "assistant") {
+              next[next.length - 1] = { ...last, content: last.content + delta };
+            }
+            return next;
+          });
+        },
+        onUsage: (value) => {
+          if (current()) setUsage(value);
+        },
+        onEvent: (event) => {
+          if (!current()) return;
+          if (event.run_id != null) runIdRef.current = event.run_id;
+          if (event.state) streamState = event.state;
+          if (event.error) setStreamError(event.error);
+          if (event.tool || event.approval_id != null) {
+            setGrantsOpen(true);
+          }
+        },
+      });
+      if (current() && streamState && streamState !== "completed" && streamState !== "cancelled") {
+        setStreamError((prev) => prev ?? t("chat.runIncomplete" as TK));
+      }
+    } catch (e) {
+      if (current()) {
+        if (runIdRef.current == null) setInput((value) => value || text);
+        if (e instanceof ApiError && e.status === 409) {
+          notify(t("chat.requestFailed" as TK), e.message, "warning");
+        } else {
+          notify(t("chat.requestFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+        }
+      }
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        runIdRef.current = null;
+        busyRef.current = false;
+        setBusy(false);
+        setLive([]);
+        setLiveHistory([]);
+        if (conv && (selectionRef.current === conv.id || createdRef.current === conv.id)) {
+          setMessageOffset(null);
+          messages.reload();
+          refreshDetail();
+        }
+        list.reload();
+        usageRefresh();
+      }
+    }
+  }
+
+  async function renameConversation() {
+    if (!renameFor) return;
+    const title = renameTitle.trim();
+    if (!title) {
+      notify(t("chat.titleRequired" as TK), undefined, "warning");
+      return;
+    }
+    try {
+      await api.patch(`/api/me/chat/conversations/${renameFor.id}`, {
+        version: renameFor.version,
+        title,
+      });
+      setRenameFor(null);
+      list.reload();
+      refreshDetail();
+      notify(t("chat.renamed" as TK), undefined, "success");
+    } catch (e) {
+      notify(t("common.saveFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    }
+  }
+
+  async function setConversationArchived(conversation: ChatConversation, next: boolean) {
+    if (busy) return;
+    if (next) {
+      const ok = await confirm({
+        title: t("chat.archiveTitle" as TK),
+        message: t("chat.archiveMsg" as TK),
+        confirmLabel: t("chat.archive" as TK),
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.patch(`/api/me/chat/conversations/${conversation.id}`, {
+        version: conversation.version,
+        archived: next,
+      });
+      if (selectionRef.current === conversation.id) {
+        if (next) patchQuery({ conversation: null, message: null, request_log_id: null });
+        else {
+          setOffset(0);
+          setArchived(false);
+        }
+      }
+      list.reload();
+      refreshDetail();
+      usageRefresh();
+      notify(next ? t("chat.archivedDone" as TK) : t("chat.restored" as TK), undefined, "success");
+    } catch (e) {
+      notify(t("common.updateFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    }
+  }
+
+  async function deleteConversation(conversation: ChatConversation) {
+    if (busy) return;
+    const ok = await confirm({
+      title: t("chat.deleteTitle" as TK),
+      message: t("chat.deleteMsg" as TK).replace("{title}", conversation.title),
+      confirmLabel: t("common.delete" as TK),
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await api.del(`/api/me/chat/conversations/${conversation.id}?version=${conversation.version}`);
+      if (selectionRef.current === conversation.id) {
+        setLive([]);
+        patchQuery({ conversation: null, message: null, request_log_id: null });
+      }
+      list.reload();
+      usageRefresh();
+      notify(t("chat.deleted" as TK), undefined, "success");
+    } catch (e) {
+      notify(t("common.deleteFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    }
+  }
+
+  async function changeSettings(change: { model: string } | { persona_revision_id: number | null }) {
+    if (readOnly || busyRef.current || savingRef.current || selectionRef.current !== selectedId) return;
+    if (selectedId == null) {
+      if ("model" in change) setModel(change.model);
+      else setSelectedPersona(change.persona_revision_id);
+      return;
+    }
+    if (!active) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await api.patch(`/api/me/chat/conversations/${selectedId}`, {
+        version: active.version,
+        ...change,
+      });
+    } catch (e) {
+      notify(t("common.saveFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      if (selectionRef.current === selectedId) refreshDetail();
+      list.reload();
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className={styles.page}>
+      <div className={styles.layout}>
+        <ConversationSidebar
+          items={sidebar?.items ?? []}
+          total={sidebar?.total ?? 0}
+          offset={offset}
+          limit={PAGE_LIMIT}
+          loading={!sidebar && !list.error}
+          error={list.error}
+          selectedId={selectedId}
+          archived={archived}
+          busy={busy || saving}
+          usage={storageUsage}
+          onArchivedChange={(next) => {
+            setArchived(next);
+            setOffset(0);
+          }}
+          onSelect={selectConversation}
+          onNew={newChat}
+          onRefresh={() => {
+            list.reload();
+            refreshDetail();
+            messages.reload();
+            usageRefresh();
+          }}
+          onPage={setOffset}
+          onRename={(conversation) => {
+            setRenameFor(conversation);
+            setRenameTitle(conversation.title);
+          }}
+          onArchive={(conversation) =>
+            void setConversationArchived(conversation, conversation.archived_at == null)
+          }
+          onDelete={(conversation) => void deleteConversation(conversation)}
+        />
+        <div className={styles.main}>
+          <div className={styles.header}>
+            <div className={styles.modelPick}>
+              <SearchSelect
+                label={t("chat.selectModel" as TK)}
+                value={model ? [model] : []}
+                onChange={([next]) => next && void changeSettings({ model: next })}
+                options={models.map((m) => ({
+                  value: m.id,
+                  label: m.display_name ? `${m.display_name} · ${m.id}` : m.id,
+                  keywords: [m.id, m.display_name ?? "", m.owned_by ?? ""].filter(Boolean),
+                }))}
+                disabled={models.length === 0 || readOnly}
+                empty={t("chat.noModelDesc" as TK)}
+                noMatch={t("upstream.noMatch" as TK)}
+              />
+            </div>
+            <div className={styles.headerActions}>
+              <Tooltip content={t("chat.reloadModels" as TK)} relationship="label">
+                <Button
+                  appearance="subtle"
+                  icon={<ArrowSyncRegular />}
+                  onClick={() => void loadModels()}
+                  aria-label={t("chat.reloadModels" as TK)}
+                />
+              </Tooltip>
+              <Tooltip content={t("chat.settingsTooltip" as TK)} relationship="label">
+                <Button
+                  appearance={temperature || maxTokens ? "primary" : "subtle"}
+                  icon={<SettingsRegular />}
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label={t("chat.settingsTooltip" as TK)}
+                />
+              </Tooltip>
+              <Tooltip content={t("chat.resources" as TK)} relationship="label">
+                <Button
+                  appearance="subtle"
+                  icon={<SparkleRegular />}
+                  onClick={() => setResourcesOpen(true)}
+                  disabled={isArchived}
+                  aria-label={t("chat.resources" as TK)}
+                />
+              </Tooltip>
+              <Tooltip content={t("chatGrants.title" as TK)} relationship="label">
+                <Button
+                  appearance="subtle"
+                  icon={<ChatRegular />}
+                  onClick={() => setGrantsOpen(true)}
+                  disabled={selectedId == null || isArchived}
+                  aria-label={t("chatGrants.title" as TK)}
+                />
+              </Tooltip>
+            </div>
+          </div>
+          {modelsError ? (
+            <div className={styles.banner}>
+              <Text size={200}>{modelsError}</Text>
+            </div>
+          ) : null}
+          {streamError ? (
+            <MessageBar intent="warning" style={{ marginBottom: 8 }}>
+              <MessageBarBody>{streamError}</MessageBarBody>
+            </MessageBar>
+          ) : null}
+          {selectedId != null && sourceLogId != null ? (
+            <MessageBar intent="info" style={{ marginBottom: 8 }}>
+              <MessageBarBody>
+                {t("chatLink.logSource" as TK).replace("{id}", String(sourceLogId))}
+              </MessageBarBody>
+            </MessageBar>
+          ) : null}
+          {active ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+              <Text weight="semibold" style={{ overflowWrap: "anywhere" }}>
+                {active.title}
+              </Text>
+              {isArchived ? (
+                <Badge appearance="tint" color="informative">
+                  {t("chat.archived" as TK)}
+                </Badge>
+              ) : null}
+            </div>
+          ) : null}
+          {isArchived ? (
+            <MessageBar intent="info" style={{ marginBottom: 8 }}>
+              <MessageBarBody>{t("chat.archivedHint" as TK)}</MessageBarBody>
+            </MessageBar>
+          ) : null}
+          <div className={styles.threadScroll} ref={threadRef} onScroll={onThreadScroll}>
+            {selectedId != null && !live.length && threadError ? (
+              <ErrorText error={threadError} />
+            ) : selectedId != null && !live.length && !page ? (
+              <Loading />
+            ) : displayItems.length === 0 ? (
+              <div className={styles.welcome}>
+                <span className={styles.welcomeMark}>
+                  <SparkleRegular />
+                </span>
+                <Text size={600} weight="semibold" block style={{ textAlign: "center" }}>
+                  {t("chat.greeting" as TK)}
+                </Text>
+                {examples.length > 0 ? (
+                  <div className={styles.examples}>
+                    {examples.map((ex) => (
+                      <button key={ex} className={styles.example} onClick={() => useExample(ex)}>
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className={styles.thread}>
+                <ChatMessages
+                  messages={displayItems}
+                  pinnedId={pinnedId}
+                  onCopy={(text) => copyChatText(text, notify, t)}
+                />
+              </div>
+            )}
+          </div>
+          {!busy && page && page.total > PAGE_LIMIT ? (
+            <Pager
+              total={page.total}
+              offset={page.offset}
+              limit={PAGE_LIMIT}
+              onChange={(next) => {
+                setMessageOffset(next);
+                if (pinnedId != null || sourceLogId != null)
+                  patchQuery({ message: null, request_log_id: null });
+              }}
+            />
+          ) : null}
+          <ChatComposer
+            input={input}
+            onInputChange={setInput}
+            onSend={() => void send()}
+            onStop={stop}
+            busy={busy}
+            disabled={locked && !busy}
+            model={model}
+            usage={usage}
+            inputRef={composerRef}
+          />
+        </div>
+      </div>
+      <FormOverlay
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title={t("chat.settingsTooltip" as TK)}
+        mode={overlayMode}
+        dirty={temperature !== "" || maxTokens !== ""}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={() => setSettingsOpen(false)}>
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, width: "100%", minWidth: 0 }}>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            {t("chat.personaHint" as TK)}
+          </Text>
+          <Field label={t("chat.temperature" as TK)}>
+            <Input
+              value={temperature}
+              type="number"
+              min={0}
+              max={2}
+              step={0.1}
+              onChange={(_, d) => setTemperature(d.value)}
+              placeholder="0 – 2"
+            />
+          </Field>
+          <Field label={t("chat.maxTokens" as TK)}>
+            <Input
+              value={maxTokens}
+              type="number"
+              min={1}
+              max={32768}
+              step={256}
+              onChange={(_, d) => setMaxTokens(d.value)}
+              placeholder={String(DEFAULT_MAX_TOKENS)}
+            />
+          </Field>
+        </div>
+      </FormOverlay>
+      <FormOverlay
+        open={resourcesOpen}
+        onClose={() => setResourcesOpen(false)}
+        title={t("chat.resources" as TK)}
+        mode={overlayMode}
+        width={900}
+        showClose
+      >
+        <ChatResources
+          revisionId={selectedPersona}
+          onChange={(id) => void changeSettings({ persona_revision_id: id })}
+          disabled={readOnly}
+        />
+      </FormOverlay>
+      <FormOverlay
+        open={grantsOpen}
+        onClose={() => setGrantsOpen(false)}
+        title={t("chatGrants.title" as TK)}
+        mode={overlayMode}
+        width={720}
+        showClose
+      >
+        {selectedId != null && !isArchived ? <ChatGrants conversationId={selectedId} running={busy} /> : null}
+      </FormOverlay>
+      <FormOverlay
+        open={renameFor !== null}
+        onClose={() => setRenameFor(null)}
+        title={t("chat.rename" as TK)}
+        mode={overlayMode}
+        dirty={renameFor !== null && renameTitle !== renameFor.title}
+        actions={(cancel) => (
+          <>
+            <Button appearance="secondary" onClick={cancel}>
+              {t("common.cancel" as TK)}
+            </Button>
+            <Button appearance="primary" onClick={() => void renameConversation()}>
+              {t("common.save" as TK)}
+            </Button>
+          </>
+        )}
+      >
+        <Field label={t("chat.title" as TK)}>
+          <Input value={renameTitle} onChange={(_, d) => setRenameTitle(d.value)} maxLength={200} />
+        </Field>
+      </FormOverlay>
+    </div>
+  );
+}

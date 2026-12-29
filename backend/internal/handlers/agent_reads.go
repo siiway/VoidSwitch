@@ -155,13 +155,36 @@ func (a *App) logsRequestSummary(c *gin.Context) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
-	if !a.visibleRequestLog(&r, core.GetUser(c)) {
+	if isPlatformLogClient(c) && isDashboardChatLog(&r) {
+		if err := a.auditCrossUserLogReview(c, &r, "request_log_summary", "denied"); err != nil {
+			a.internal(c, err)
+			return
+		}
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
+	}
+	if !a.visibleRequestLog(&r, core.GetUser(c)) {
+		if isDashboardChatLog(&r) {
+			if err := a.auditCrossUserLogReview(c, &r, "request_log_summary", "denied"); err != nil {
+				a.internal(c, err)
+				return
+			}
+		}
+		a.fail(c, http.StatusNotFound, "Request log not found.")
+		return
+	}
+	if isDashboardChatLog(&r) {
+		if err := a.auditCrossUserLogReview(c, &r, "request_log_summary", "success"); err != nil {
+			a.internal(c, err)
+			return
+		}
 	}
 	labels := a.enrichRequestLogs([]database.RequestLog{r})
 	v := toRequestLogView(&r)
 	applyLogLabels(&v, &r, labels)
+	if uv := core.GetUser(c); !isPlatformLogClient(c) && chatLinkVisibleTo(uv, deref(r.UserSub)) {
+		applyChatLinkLabels(&v, &r, labels)
+	}
 	c.JSON(http.StatusOK, v)
 }
 

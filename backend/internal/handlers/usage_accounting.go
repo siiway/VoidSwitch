@@ -168,6 +168,18 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 	if info.ClientType != "" {
 		row.ClientType = strPtr(info.ClientType)
 	}
+	if c != nil && c.Request != nil {
+		link := services.ChatLinkFromContext(c.Request.Context())
+		if link.ConversationID > 0 {
+			row.ConversationID = &link.ConversationID
+		}
+		if link.MessageID > 0 {
+			row.MessageID = &link.MessageID
+		}
+		if link.RunID > 0 {
+			row.RunID = &link.RunID
+		}
+	}
 	if err := a.GDB.Create(&row).Error; err != nil {
 		return
 	}

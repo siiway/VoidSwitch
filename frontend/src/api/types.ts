@@ -605,6 +605,11 @@ export interface RequestLog {
   is_opencode?: boolean;
   opencode_plugin?: string | null;
   debug?: boolean;
+  conversation_id?: number | null;
+  message_id?: number | null;
+  run_id?: number | null;
+  chat_user_id?: number | null;
+  chat_available?: boolean;
 }
 
 export interface RequestLogAttempt {
@@ -811,6 +816,55 @@ export interface AuthConfig {
   models_card_min_width?: number;
   models_card_max_width?: number;
   announcements_home_count?: number;
+}
+
+export interface ChatConversation {
+  id: number;
+  user_id: number;
+  version: number;
+  title: string;
+  model: string;
+  persona_revision_id?: number | null;
+  archived_at?: string | null;
+  last_activity_at: string;
+  bytes: number;
+}
+
+export interface ChatConversationMessage {
+  id: number;
+  conversation_id: number;
+  seq: number;
+  run_id?: number | null;
+  role: string;
+  content: string;
+  state: string;
+  bytes: number;
+  created_at: string;
+}
+
+export interface ChatStorageLimits {
+  max_conversations: number;
+  max_bytes: number;
+  auto_cleanup: boolean;
+  sources: Record<string, string>;
+}
+
+export interface ChatStorageUsage extends ChatStorageLimits {
+  user_id?: number;
+  conversations?: number;
+  used_bytes?: number;
+  reserved_bytes?: number;
+  available_bytes?: number;
+  over_limit?: string[];
+  cleanup_candidates?: number;
+}
+
+export interface ChatPolicyResponse {
+  max_conversations: number | null;
+  max_bytes: number | null;
+  auto_cleanup: boolean | null;
+  usage: ChatStorageUsage;
+  inherited?: ChatStorageLimits;
 }
 
 export interface LoginTokenStatus {

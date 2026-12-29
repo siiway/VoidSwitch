@@ -3,6 +3,8 @@ import {
   Dropdown,
   Field,
   Input,
+  MessageBar,
+  MessageBarBody,
   Option,
   SpinButton,
   Spinner,
@@ -34,6 +36,7 @@ import {
 import { useOverlayModePreference, useResetPreferences, type OverlayMode } from "../lib/prefs";
 import { shortcutHint } from "../lib/useShortcuts";
 import { routingEnumLabel } from "../lib/routingLabels";
+import { clampChatLimit, type ChatLimitKey } from "../lib/chatPolicy";
 
 type TK = keyof Translations;
 
@@ -173,6 +176,10 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
       "log_body_capture_max_bytes",
       "heatmap_retention_days",
     ],
+  },
+  {
+    titleKey: "settings.sectionChat",
+    keys: ["chat_max_conversations", "chat_max_bytes", "chat_auto_cleanup"],
   },
   {
     titleKey: "settings.sectionModelDisplay",
@@ -415,6 +422,9 @@ export function Settings() {
       opencode_default_model: t("settings.opencodeDefaultModel" as TK),
       opencode_small_model: t("settings.opencodeSmallModel" as TK),
       chat_preset_questions: t("settings.chatPresetQuestions" as TK),
+      chat_max_conversations: t("settings.chatMaxConversations" as TK),
+      chat_max_bytes: t("settings.chatMaxBytes" as TK),
+      chat_auto_cleanup: t("settings.chatAutoCleanup" as TK),
       audit_log_retention_days: t("settings.auditLogRetentionDays" as TK),
       request_log_retention_days: t("settings.requestLogRetentionDays" as TK),
       debug_log_retention_days: t("settings.debugLogRetentionDays" as TK),
@@ -486,6 +496,7 @@ export function Settings() {
       node_rank_ewma_half_life_seconds: t(
         "settings.nodeRankEwmaHalfLifeHint" as TK,
       ),
+      chat_max_bytes: t("settings.chatMaxBytesHint" as TK),
     }),
     [t],
   );
@@ -585,6 +596,24 @@ export function Settings() {
       );
     }
     if (typeof value === "boolean") {
+      if (key === "chat_auto_cleanup") {
+        return (
+          <div key={key} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <Switch
+              label={label}
+              checked={value}
+              disabled={!isOwner}
+              onChange={(_, d) => set(key, d.checked)}
+            />
+            <MessageBar
+              intent="warning"
+              style={{ display: value ? "block" : "none" }}
+            >
+              <MessageBarBody>{t("settings.chatAutoCleanupWarning" as TK)}</MessageBarBody>
+            </MessageBar>
+          </div>
+        );
+      }
       // The auto-cleanup toggle gets an inline "clean now" action (owner-only).
       if (key === "log_cleanup_enabled") {
         return (
@@ -622,16 +651,20 @@ export function Settings() {
       );
     }
     if (typeof value === "number") {
+      const chatLimit = key === "chat_max_conversations" || key === "chat_max_bytes";
+      const limitKey = key as ChatLimitKey;
       return (
         <Field key={key} label={label} hint={hints[key]}>
           <SpinButton
             value={value}
-            min={0}
+            min={chatLimit ? 1 : 0}
             disabled={!isOwner}
             onChange={(_, d) => {
               const next =
                 d.value ?? (d.displayValue ? Number(d.displayValue) : value);
-              if (!Number.isNaN(next)) set(key, next);
+              if (Number.isFinite(next)) {
+                set(key, chatLimit ? clampChatLimit(limitKey, next) : next);
+              }
             }}
           />
         </Field>

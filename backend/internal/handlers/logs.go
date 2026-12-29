@@ -56,6 +56,14 @@ type requestLogView struct {
 	// OpenCodePlugin is "v1", "v2", or null when the plugin was not used.
 	OpenCodePlugin *string `json:"opencode_plugin"`
 	Debug          bool    `json:"debug"`
+	// Chat attribution: present only when the viewer may open the linked chat
+	// (the owner of the conversation, or a (co-)owner reviewing it). Ordinary
+	// admins see the request metadata without the chat target or content.
+	ConversationID *int `json:"conversation_id"`
+	MessageID      *int `json:"message_id"`
+	RunID          *int `json:"run_id"`
+	ChatUserID     *int `json:"chat_user_id"`
+	ChatAvailable  bool `json:"chat_available"`
 }
 
 type requestLogDetailView struct {
@@ -251,6 +259,8 @@ type requestLogLabels struct {
 	UserName map[string]string
 	// UserNickname is the display nickname, which can differ from the login name.
 	UserNickname map[string]string
+	// UserID maps a subject to its user row id (the chat review target).
+	UserID map[string]int
 	// TokenName is "key name#id".
 	TokenName map[int]string
 	// TokenOwnerName/TokenOwnerNickname describe who owns the token.
@@ -258,6 +268,10 @@ type requestLogLabels struct {
 	TokenOwnerNickname map[int]string
 	// KeyPreview is the stored preview of a provider key.
 	KeyPreview map[int]string
+	// ChatAvailable reports, per request-log row id, whether the linked chat
+	// conversation (and message, when set) still exists and belongs to the
+	// row's user.
+	ChatAvailable map[int]bool
 }
 
 func (a *App) enrichRequestLogs(rows []database.RequestLog) requestLogLabels {
@@ -277,8 +291,10 @@ func (a *App) enrichRequestLogs(rows []database.RequestLog) requestLogLabels {
 	}
 	labels := requestLogLabels{
 		UserName: map[string]string{}, UserNickname: map[string]string{},
+		UserID:    map[string]int{},
 		TokenName: map[int]string{}, TokenOwnerName: map[int]string{},
 		TokenOwnerNickname: map[int]string{}, KeyPreview: map[int]string{},
+		ChatAvailable: map[int]bool{},
 	}
 	if len(subs) > 0 {
 		keys := make([]string, 0, len(subs))
@@ -290,11 +306,13 @@ func (a *App) enrichRequestLogs(rows []database.RequestLog) requestLogLabels {
 		for i := range users {
 			u := &users[i]
 			labels.UserName[u.Sub] = fmt.Sprintf("%s#%d", displayUserName(u), u.ID)
+			labels.UserID[u.Sub] = u.ID
 			if u.Name != nil {
 				labels.UserNickname[u.Sub] = *u.Name
 			}
 		}
 	}
+	a.enrichChatAvailability(rows, &labels)
 	if len(tids) > 0 {
 		keys := make([]int, 0, len(tids))
 		for k := range tids {
@@ -340,6 +358,130 @@ func (a *App) enrichRequestLogs(rows []database.RequestLog) requestLogLabels {
 	return labels
 }
 
+// chatLinkVisibleTo reports whether the caller may follow a request-log row's
+// chat link. Chat content is visible only to its owner and to (co-)owners, who
+// view it read-only and audited; staff (admins) and role-group admins keep the
+// request metadata but never the chat target or history.
+func chatLinkVisibleTo(uv *core.UserView, ownerSub string) bool {
+	if uv == nil || uv.User == nil {
+		return false
+	}
+	if ownerSub != "" && uv.User.Sub == ownerSub {
+		return true
+	}
+	return uv.IsOwner()
+}
+
+// isPlatformLogClient reports whether the request authenticated with a platform
+// API key (REST or MCP) rather than a dashboard browser session.
+func isPlatformLogClient(c *gin.Context) bool {
+	return c != nil && core.GetPlatformCredential(c) != nil
+}
+
+func intValue(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+// auditCrossUserLogReview records a read-only review of another user's request
+// log row (with the request-log id, conversation/message/run and outcome). It
+// is a no-op when the caller owns the row.
+func (a *App) auditCrossUserLogReview(c *gin.Context, r *database.RequestLog, source, result string) error {
+	uv := core.GetUser(c)
+	if uv == nil || uv.User == nil || r == nil || r.UserSub == nil || *r.UserSub == uv.User.Sub {
+		return nil
+	}
+	var owner database.User
+	if err := a.GDB.Select("id").Where("sub = ?", *r.UserSub).Take(&owner).Error; err != nil {
+		return nil
+	}
+	if owner.ID == uv.User.ID {
+		return nil
+	}
+	ua := c.GetHeader("User-Agent")
+	review := core.ReviewAuditInput{
+		Action:   "request_log.review",
+		ActorSub: &uv.User.Sub, ActorName: servicesName(uv), TargetUserID: owner.ID,
+		ConversationID: intValue(r.ConversationID), MessageID: intValue(r.MessageID), RunID: intValue(r.RunID),
+		RequestLogID: r.ID, Source: source, Path: c.FullPath(), Result: result,
+		IP: strPtr(clientIP(c)), UserAgent: nullableStr(ua),
+	}
+	audit, err := review.AuditInput()
+	if err != nil {
+		return err
+	}
+	if isPlatformLogClient(c) {
+		audit.Via = ""
+	}
+	return a.audit(c, audit)
+}
+
+// enrichChatAvailability records which linked conversations/messages still
+// exist and belong to the row's user. Deleted conversations leave the link
+// unavailable so the UI can say so without exposing a dangling target.
+func (a *App) enrichChatAvailability(rows []database.RequestLog, labels *requestLogLabels) {
+	if len(rows) == 0 || labels == nil {
+		return
+	}
+	type target struct{ conversation, message, user int }
+	targets := map[int]target{}
+	convIDs := map[int]bool{}
+	for i := range rows {
+		r := &rows[i]
+		if r.ConversationID == nil || r.UserSub == nil {
+			continue
+		}
+		uid := labels.UserID[*r.UserSub]
+		if uid == 0 {
+			continue
+		}
+		t := target{conversation: *r.ConversationID, user: uid}
+		if r.MessageID != nil {
+			t.message = *r.MessageID
+		}
+		targets[r.ID] = t
+		convIDs[t.conversation] = true
+	}
+	if len(convIDs) == 0 {
+		return
+	}
+	ids := make([]int, 0, len(convIDs))
+	for id := range convIDs {
+		ids = append(ids, id)
+	}
+	var convs []database.ChatConversation
+	a.GDB.Select("id", "user_id").Where("id IN ?", ids).Find(&convs)
+	owned := map[int]int{}
+	for i := range convs {
+		owned[convs[i].ID] = convs[i].UserID
+	}
+	msgIDs := []int{}
+	for _, t := range targets {
+		if t.message > 0 {
+			msgIDs = append(msgIDs, t.message)
+		}
+	}
+	validMsgs := map[int]int{}
+	if len(msgIDs) > 0 {
+		var msgs []database.ChatMessage
+		a.GDB.Select("id", "conversation_id").Where("id IN ?", msgIDs).Find(&msgs)
+		for i := range msgs {
+			validMsgs[msgs[i].ID] = msgs[i].ConversationID
+		}
+	}
+	for rowID, t := range targets {
+		if owned[t.conversation] != t.user {
+			continue
+		}
+		if t.message > 0 && validMsgs[t.message] != t.conversation {
+			continue
+		}
+		labels.ChatAvailable[rowID] = true
+	}
+}
+
 func displayUserName(u *database.User) string {
 	if u.Username != nil && *u.Username != "" {
 		return *u.Username
@@ -348,6 +490,24 @@ func displayUserName(u *database.User) string {
 		return *u.Name
 	}
 	return u.Sub
+}
+
+// applyChatLinkLabels attaches chat attribution only when the viewer may follow
+// it (the conversation's owner or a (co-)owner). Everyone else keeps the row
+// metadata and the link stays null.
+func applyChatLinkLabels(v *requestLogView, r *database.RequestLog, labels requestLogLabels) {
+	if r.ConversationID == nil || r.UserSub == nil {
+		return
+	}
+	if labels.UserID[*r.UserSub] == 0 {
+		return
+	}
+	v.ConversationID = r.ConversationID
+	v.MessageID = r.MessageID
+	v.RunID = r.RunID
+	uid := labels.UserID[*r.UserSub]
+	v.ChatUserID = &uid
+	v.ChatAvailable = labels.ChatAvailable[r.ID]
 }
 
 func toRequestLogView(r *database.RequestLog) requestLogView {
@@ -418,6 +578,9 @@ func (a *App) logsRequestsList(c *gin.Context) {
 	for i := range rows {
 		v := toRequestLogView(&rows[i])
 		applyLogLabels(&v, &rows[i], labels)
+		if !isPlatformLogClient(c) && chatLinkVisibleTo(uv, deref(rows[i].UserSub)) {
+			applyChatLinkLabels(&v, &rows[i], labels)
+		}
 		items = append(items, v)
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -483,17 +646,56 @@ func (a *App) logVisibilityFor(r *database.RequestLog, uv *core.UserView) logVis
 	return out
 }
 
+// isDashboardChatLog reports whether a request row belongs to the built-in
+// dashboard chat (old rows have only client_type; linked rows carry the chat
+// columns). Its captured bodies are conversation content and follow the chat
+// visibility rule rather than the generic log policy.
+func isDashboardChatLog(r *database.RequestLog) bool {
+	if r == nil {
+		return false
+	}
+	if r.ConversationID != nil {
+		return true
+	}
+	return r.ClientType != nil && *r.ClientType == dashboardChat
+}
+
+// logVisibilityForCaller applies the generic level policy plus the dashboard
+// chat rules: chat bodies belong only to the conversation owner and (co-)owners,
+// and a platform API client never receives them.
+func (a *App) logVisibilityForCaller(r *database.RequestLog, uv *core.UserView, platform bool) logVisibility {
+	vis := a.logVisibilityFor(r, uv)
+	if isDashboardChatLog(r) {
+		own := uv != nil && uv.User != nil && r.UserSub != nil && uv.User.Sub == *r.UserSub
+		if platform || (!own && !(uv != nil && uv.IsOwner())) {
+			vis.headers = false
+			vis.bodies = false
+		} else {
+			vis.headers = true
+			vis.bodies = true
+		}
+	}
+	return vis
+}
+
 // buildRequestLogDetail assembles the detail/export view for one row, applying
 // the caller's visibility once. The detail endpoint and the download endpoint
 // share it so they cannot drift apart.
 func (a *App) buildRequestLogDetail(r *database.RequestLog, uv *core.UserView) requestLogDetailView {
+	return a.buildRequestLogDetailFor(r, uv, false)
+}
+
+func (a *App) buildRequestLogDetailFor(r *database.RequestLog, uv *core.UserView, platform bool) requestLogDetailView {
 	labels := a.enrichRequestLogs([]database.RequestLog{*r})
 	v := requestLogDetailView{requestLogView: toRequestLogView(r)}
 	applyLogLabels(&v.requestLogView, r, labels)
+	if !platform && chatLinkVisibleTo(uv, deref(r.UserSub)) {
+		applyChatLinkLabels(&v.requestLogView, r, labels)
+	}
 	v.ProxyID = r.ProxyID
 	v.ReqMethod = r.ReqMethod
 
-	vis := a.logVisibilityFor(r, uv)
+	vis := a.logVisibilityForCaller(r, uv, platform)
 	// The egress address (which can carry proxy credentials) travels with the
 	// headers group: it is an operator detail, not a caller detail.
 	if vis.headers {
@@ -542,11 +744,32 @@ func (a *App) logsRequestDetail(c *gin.Context) {
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
-	if !a.visibleRequestLog(&r, uv) {
+	platform := isPlatformLogClient(c)
+	if platform && isDashboardChatLog(&r) {
+		if err := a.auditCrossUserLogReview(c, &r, "request_log", "denied"); err != nil {
+			a.internal(c, err)
+			return
+		}
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
-	c.JSON(http.StatusOK, a.buildRequestLogDetail(&r, uv))
+	if !a.visibleRequestLog(&r, uv) {
+		if isDashboardChatLog(&r) {
+			if err := a.auditCrossUserLogReview(c, &r, "request_log", "denied"); err != nil {
+				a.internal(c, err)
+				return
+			}
+		}
+		a.fail(c, http.StatusNotFound, "Request log not found.")
+		return
+	}
+	if isDashboardChatLog(&r) {
+		if err := a.auditCrossUserLogReview(c, &r, "request_log", "success"); err != nil {
+			a.internal(c, err)
+			return
+		}
+	}
+	c.JSON(http.StatusOK, a.buildRequestLogDetailFor(&r, uv, platform))
 }
 
 // logsRequestDownload serves one request log as a downloadable JSON document.
@@ -560,13 +783,34 @@ func (a *App) logsRequestDownload(c *gin.Context) {
 		return
 	}
 	uv := core.GetUser(c)
-	if !a.visibleRequestLog(&r, uv) {
+	platform := isPlatformLogClient(c)
+	if platform && isDashboardChatLog(&r) {
+		if err := a.auditCrossUserLogReview(c, &r, "request_log_download", "denied"); err != nil {
+			a.internal(c, err)
+			return
+		}
 		a.fail(c, http.StatusNotFound, "Request log not found.")
 		return
 	}
-	v := a.buildRequestLogDetail(&r, uv)
+	if !a.visibleRequestLog(&r, uv) {
+		if isDashboardChatLog(&r) {
+			if err := a.auditCrossUserLogReview(c, &r, "request_log_download", "denied"); err != nil {
+				a.internal(c, err)
+				return
+			}
+		}
+		a.fail(c, http.StatusNotFound, "Request log not found.")
+		return
+	}
+	if isDashboardChatLog(&r) {
+		if err := a.auditCrossUserLogReview(c, &r, "request_log_download", "success"); err != nil {
+			a.internal(c, err)
+			return
+		}
+	}
+	v := a.buildRequestLogDetailFor(&r, uv, platform)
 
-	payload := a.exportPayload(&v, uv, &r)
+	payload := a.exportPayloadFor(&v, uv, &r, platform)
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="voidswitch-request-%d.json"`, r.ID))
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Header("Cache-Control", "no-store")
@@ -579,6 +823,10 @@ func (a *App) logsRequestDownload(c *gin.Context) {
 // caller may see — then scrubs credentials, egress addresses and, for
 // non-owners, bodies.
 func (a *App) exportPayload(v *requestLogDetailView, uv *core.UserView, r *database.RequestLog) any {
+	return a.exportPayloadFor(v, uv, r, false)
+}
+
+func (a *App) exportPayloadFor(v *requestLogDetailView, uv *core.UserView, r *database.RequestLog, platform bool) any {
 	m, _ := toPlainMap(v).(map[string]any)
 	if m == nil {
 		m = map[string]any{}
@@ -593,7 +841,14 @@ func (a *App) exportPayload(v *requestLogDetailView, uv *core.UserView, r *datab
 	delete(m, "attempts_summary")
 	delete(m, "debug_attempts")
 	m["attempts"] = attempts
-	vis := a.logVisibilityFor(r, uv)
+	if platform && isDashboardChatLog(r) {
+		delete(m, "conversation_id")
+		delete(m, "message_id")
+		delete(m, "run_id")
+		delete(m, "chat_user_id")
+		m["chat_available"] = false
+	}
+	vis := a.logVisibilityForCaller(r, uv, platform)
 	return downloadSafe(m, vis.bodies, a.exportSecrets(r))
 }
 
@@ -804,6 +1059,9 @@ func (a *App) logsRequestStream(c *gin.Context) {
 				lastID = rows[i].ID
 				v := toRequestLogView(&rows[i])
 				applyLogLabels(&v, &rows[i], labels)
+				if !isPlatformLogClient(c) && chatLinkVisibleTo(uv, deref(rows[i].UserSub)) {
+					applyChatLinkLabels(&v, &rows[i], labels)
+				}
 				payload, err := json.Marshal(v)
 				if err != nil {
 					continue

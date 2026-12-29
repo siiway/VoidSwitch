@@ -15,12 +15,15 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import {
+  ChatRegular,
   CheckmarkCircleRegular,
+  DataUsageRegular,
   PeopleListRegular,
   SignOutRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -48,6 +51,7 @@ import {
   type LayoutColumn,
 } from "../components/ui";
 import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
+import { ChatPolicyOverlay } from "../components/ChatPolicyOverlay";
 import { usePreference } from "../lib/prefs";
 
 const ASSIGNABLE_ROLES: Role[] = ["admin", "member"];
@@ -60,6 +64,8 @@ export function Users() {
   const { t } = useTranslation();
   type TK = keyof Translations;
   const notify = useNotify();
+  const navigate = useNavigate();
+  const [policyFor, setPolicyFor] = useState<User | null>(null);
   const {
     user: me,
     isOwner,
@@ -442,6 +448,28 @@ export function Users() {
                   {formatDate(u.last_login_at)}
                 </span>,
                 actions: <>
+                  {isOwner && (
+                    <Tooltip content={t("users.reviewChat" as TK)} relationship="label">
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        icon={<ChatRegular />}
+                        onClick={() => navigate(`/chat?user_id=${u.id}`)}
+                        aria-label={t("users.reviewChat" as TK)}
+                      />
+                    </Tooltip>
+                  )}
+                  {isStaff && (
+                    <Tooltip content={t("chatPolicy.open" as TK)} relationship="label">
+                      <Button
+                        size="small"
+                        appearance="subtle"
+                        icon={<DataUsageRegular />}
+                        onClick={() => setPolicyFor(u)}
+                        aria-label={t("chatPolicy.open" as TK)}
+                      />
+                    </Tooltip>
+                  )}
                   <Tooltip content={t("users.forceLogout" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -513,6 +541,18 @@ export function Users() {
           </DataTable>}
         </>
       )}
+      <ChatPolicyOverlay
+        open={policyFor !== null}
+        kind="users"
+        id={policyFor?.id ?? 0}
+        title={t("chatPolicy.userTitle" as TK).replace(
+          "{name}",
+          policyFor?.username || policyFor?.sub || String(policyFor?.id ?? ""),
+        )}
+        readOnly={!isOwner && policyFor !== null && OWNER_TIER.has(policyFor.role)}
+        onClose={() => setPolicyFor(null)}
+        onSaved={() => users.reload()}
+      />
     </div>
   );
 }
