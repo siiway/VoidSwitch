@@ -38,6 +38,8 @@ import {
   ErrorText,
   DataTable,
   EmptyState,
+  InfoCard,
+  InfoGrid,
   Loading,
   PageHeader,
   FormOverlay,
@@ -347,7 +349,7 @@ export function MyToken() {
         }}
       />
 
-      <div style={{ padding: 16, marginBottom: 20, border: "1px solid var(--colorNeutralStroke1)", borderRadius: "10px" }}>
+      <div style={{ padding: 16, marginBottom: 20, border: `1px solid ${tokens.colorNeutralStroke1}`, borderRadius: tokens.borderRadiusLarge, background: tokens.colorNeutralBackground1, minWidth: 0, overflowWrap: "anywhere" }}>
         <Text weight="semibold" block style={{ marginBottom: 2 }}>
           {t("myToken.connect" as TK)}
         </Text>
@@ -589,43 +591,21 @@ export function MyToken() {
       </div>
 
       {usage.data ? (
-        <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
-          <div style={{ padding: 14, flex: "1 1 150px", minWidth: 0, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px", overflowWrap: "anywhere" }}>
-            <Text
-              size={200}
-              style={{ color: tokens.colorNeutralForeground3 }}
-              block
-            >
-              {t("myToken.tokenCount" as TK)}
-            </Text>
-            <Text size={700} weight="bold" block style={{ overflowWrap: "anywhere" }}>
-              {fmt(usage.data.token_count ?? (tokensList.data ?? []).length)}
-            </Text>
-          </div>
-          <div style={{ padding: 14, flex: "1 1 150px", minWidth: 0, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px", overflowWrap: "anywhere" }}>
-            <Text
-              size={200}
-              style={{ color: tokens.colorNeutralForeground3 }}
-              block
-            >
-              {t("stats.totalRequests" as TK)}
-            </Text>
-            <Text size={700} weight="bold" block style={{ overflowWrap: "anywhere" }}>
-              {fmt(usage.data.requests)}
-            </Text>
-          </div>
-          <div style={{ padding: 14, flex: "1 1 150px", minWidth: 0, border: "1px solid var(--colorNeutralStroke2)", borderRadius: "10px", overflowWrap: "anywhere" }}>
-            <Text
-              size={200}
-              style={{ color: tokens.colorNeutralForeground3 }}
-              block
-            >
-              {t("myToken.totalTokens" as TK)}
-            </Text>
-            <Text size={700} weight="bold" block style={{ overflowWrap: "anywhere" }}>
-              {fmt(usage.data.tokens)}
-            </Text>
-          </div>
+        <div style={{ marginBottom: 20 }}>
+          <InfoGrid>
+            <InfoCard
+              label={t("myToken.tokenCount" as TK)}
+              value={fmt(usage.data.token_count ?? (tokensList.data ?? []).length)}
+            />
+            <InfoCard
+              label={t("stats.totalRequests" as TK)}
+              value={fmt(usage.data.requests)}
+            />
+            <InfoCard
+              label={t("myToken.totalTokens" as TK)}
+              value={fmt(usage.data.tokens)}
+            />
+          </InfoGrid>
         </div>
       ) : null}
 

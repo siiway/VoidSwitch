@@ -50,6 +50,8 @@ import {
   DataTable,
   EmptyState,
   ErrorText,
+  InfoCard,
+  InfoGrid,
   Loading,
   PageHeader,
   Pager,
@@ -264,31 +266,7 @@ function Stat({
   value: number | string;
   accent?: string;
 }) {
-  return (
-    <div
-      style={{
-        padding: 16,
-        minWidth: 0,
-        border: "1px solid var(--colorNeutralStroke1)",
-        borderRadius: "10px",
-        // A long number (or a phone-width card) wraps inside its tile instead
-        // of spilling into the one beside it.
-        overflowWrap: "anywhere",
-      }}
-    >
-      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} block>
-        {label}
-      </Text>
-      <Text
-        size={800}
-        weight="bold"
-        block
-        style={{ color: accent, minWidth: 0, overflowWrap: "anywhere" }}
-      >
-        {value}
-      </Text>
-    </div>
-  );
+  return <InfoCard label={label} value={value} accent={accent} />;
 }
 
 function Bar({ value, max }: { value: number; max: number }) {
@@ -501,17 +479,19 @@ function CollapsibleSection({
 }) {
   const [open, setOpen] = useState(true);
   return (
-    <div style={{ marginBottom: 24 }}>
+    <div style={{ marginBottom: 24, minWidth: 0 }}>
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           gap: 8,
           marginBottom: 8,
+          minWidth: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
           <Button
             appearance="subtle"
             size="small"
@@ -523,7 +503,7 @@ function CollapsibleSection({
             {title}
           </Text>
         </div>
-        {open ? right : null}
+        {open && right ? <div style={{ minWidth: 0, maxWidth: "100%" }}>{right}</div> : null}
       </div>
       {open ? children : null}
     </div>
@@ -888,16 +868,18 @@ function OverTimeSection({
   // The choice sits with the chart it changes, in one line of options, and is
   // kept for this browser.
   const modePicker = (
-    <Segmented
-      label={t("stats.overTimeMode" as any)}
-      value={mode}
-      options={[
-        { value: "A" as const, label: t("stats.modeA" as any) },
-        { value: "B" as const, label: t("stats.modeB" as any) },
-        { value: "C" as const, label: t("stats.modeC" as any) },
-      ]}
-      onChange={(value) => onModeChange(value)}
-    />
+    <div style={{ minWidth: 0, maxWidth: "100%", overflowX: "auto" }}>
+      <Segmented
+        label={t("stats.overTimeMode" as any)}
+        value={mode}
+        options={[
+          { value: "A" as const, label: t("stats.modeA" as any) },
+          { value: "B" as const, label: t("stats.modeB" as any) },
+          { value: "C" as const, label: t("stats.modeC" as any) },
+        ]}
+        onChange={(value) => onModeChange(value)}
+      />
+    </div>
   );
   const granularities: { value: Granularity; label: string }[] = [
     { value: "daily", label: t("stats.daily" as any) },
@@ -914,47 +896,45 @@ function OverTimeSection({
     year: t("stats.yearly" as any),
   };
 
-  if (mode === "B") {
-    const g = data.windowed_granularity ?? "day";
-    return (
-      <CollapsibleSection
-        title={t("stats.overTime" as any)}
-        t={t}
-        right={
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              {granName[g] ?? g}
-            </Text>
-            {modePicker}
-          </div>
-        }
-      >
-        <TimeSeries buckets={data.windowed_series ?? []} t={t} />
-      </CollapsibleSection>
-    );
-  }
+  const controls = (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        flexWrap: "wrap",
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
+    >
+      {mode === "B" ? (
+        <Text size={200} style={{ color: tokens.colorNeutralForeground3, whiteSpace: "nowrap" }}>
+          {granName[data.windowed_granularity ?? "day"] ?? data.windowed_granularity ?? "day"}
+        </Text>
+      ) : (
+        <TabList
+          selectedValue={gran}
+          onTabSelect={(_, d) => setGran(d.value as Granularity)}
+          style={{ maxWidth: "100%" }}
+        >
+          {granularities.map((g) => (
+            <Tab key={g.value} value={g.value}>
+              {g.label}
+            </Tab>
+          ))}
+        </TabList>
+      )}
+      {modePicker}
+    </div>
+  );
 
   return (
-    <CollapsibleSection
-      title={t("stats.overTime" as any)}
-      t={t}
-      right={
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <TabList
-            selectedValue={gran}
-            onTabSelect={(_, d) => setGran(d.value as Granularity)}
-          >
-            {granularities.map((g) => (
-              <Tab key={g.value} value={g.value}>
-                {g.label}
-              </Tab>
-            ))}
-          </TabList>
-          {modePicker}
-        </div>
-      }
-    >
-      <TimeSeries buckets={data[gran]} t={t} />
+    <CollapsibleSection title={t("stats.overTime" as any)} t={t} right={controls}>
+      {mode === "B" ? (
+        <TimeSeries buckets={data.windowed_series ?? []} t={t} />
+      ) : (
+        <TimeSeries buckets={data[gran]} t={t} />
+      )}
     </CollapsibleSection>
   );
 }
@@ -1117,13 +1097,7 @@ export function Statistics() {
       ) : stats.data ? (
         <>
           <CollapsibleSection title={t("stats.summary" as TK)} t={t as any}>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
+            <InfoGrid>
               <Stat label={t("stats.totalRequests" as TK)} value={nf(stats.data.totals.requests)} />
               <Stat
                 label={t("stats.succeeded" as TK)}
@@ -1148,17 +1122,11 @@ export function Statistics() {
                 }
                 accent={tokens.colorPaletteGreenForeground1}
               />
-            </div>
+            </InfoGrid>
           </CollapsibleSection>
 
           <CollapsibleSection title={t("stats.performance" as TK)} t={t as any}>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
+            <InfoGrid>
               <Stat
                 label={t("stats.avgTtft" as TK)}
                 value={fmtMs(stats.data.performance.avg_first_token_ms)}
@@ -1171,18 +1139,11 @@ export function Statistics() {
                 label={t("stats.avgTokensPerReq" as TK)}
                 value={stats.data.performance.avg_tokens_per_request}
               />
-            </div>
+            </InfoGrid>
           </CollapsibleSection>
 
           <CollapsibleSection title={t("stats.quality" as TK)} t={t as any}>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 16,
-              }}
-            >
+            <InfoGrid>
               <Stat
                 label={t("stats.streamed" as TK)}
                 value={nf(stats.data.performance.stream_requests)}
@@ -1191,7 +1152,7 @@ export function Statistics() {
                 label={t("stats.nonStreamed" as TK)}
                 value={nf(stats.data.performance.non_stream_requests)}
               />
-            </div>
+            </InfoGrid>
             {stats.data.status_codes.length > 0 ? (
               <DataTable ariaLabel={t("stats.quality" as TK)} minWidth={400}>
                 <TableHeader>

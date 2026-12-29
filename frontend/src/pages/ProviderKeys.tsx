@@ -944,7 +944,7 @@ export function ProviderKeys() {
       />
 
       {supportsOauth ? (
-        <div style={{ marginBottom: 16, padding: 16, gap: 8, border: "1px solid var(--colorNeutralStroke1)", borderRadius: "10px", display: "flex", flexDirection: "column" }}>
+        <div style={{ marginBottom: 16, padding: 16, gap: 8, border: `1px solid ${tokens.colorNeutralStroke1}`, borderRadius: tokens.borderRadiusLarge, background: tokens.colorNeutralBackground1, display: "flex", flexDirection: "column", minWidth: 0, overflowWrap: "anywhere" }}>
           <Text weight="semibold" block>
             {isGrokBuild
               ? t("providerKeys.oauthTitleGrokBuild" as TK)

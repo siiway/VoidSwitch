@@ -1,6 +1,6 @@
 // Smaller building blocks shared by pages: the loading and error states, a
-// status badge, pagination, date formatting, a multi-select filter, and a
-// user's handle.
+// status badge, pagination, date formatting, a multi-select filter, info
+// cards, and a user's handle.
 
 import {
   Badge,
@@ -12,12 +12,14 @@ import {
   MessageBarTitle,
   Option,
   Spinner,
+  Text,
   Tooltip,
   makeStyles,
+  tokens,
 } from "@fluentui/react-components";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Pagination } from "@siiway/ui-react";
+import { Pagination, UiLink } from "@siiway/ui-react";
 
 // ── loading and errors ──────────────────────────────────────────────────────
 
@@ -224,6 +226,113 @@ export function MultiSelectFilter<T extends string>({
       )}
     </Dropdown>
   );
+}
+
+// ── info cards ──────────────────────────────────────────────────────────────
+
+const useInfoStyles = makeStyles({
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(160px, 100%), 1fr))",
+    gap: "12px",
+    minWidth: 0,
+  },
+  card: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    padding: "14px 16px",
+    borderRadius: tokens.borderRadiusLarge,
+    border: `1px solid ${tokens.colorNeutralStroke1}`,
+    background: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1,
+    minWidth: 0,
+    boxSizing: "border-box",
+    overflowWrap: "anywhere",
+  },
+  link: {
+    textDecoration: "none",
+    ":hover": {
+      textDecoration: "none",
+      borderTopColor: tokens.colorNeutralStroke1Pressed,
+      borderRightColor: tokens.colorNeutralStroke1Pressed,
+      borderBottomColor: tokens.colorNeutralStroke1Pressed,
+      borderLeftColor: tokens.colorNeutralStroke1Pressed,
+    },
+    ":focus-visible": {
+      outline: `2px solid ${tokens.colorStrokeFocus2}`,
+      outlineOffset: "2px",
+    },
+  },
+  label: {
+    fontSize: tokens.fontSizeBase100,
+    lineHeight: tokens.lineHeightBase100,
+    color: tokens.colorNeutralForeground3,
+    overflowWrap: "anywhere",
+  },
+  value: {
+    fontSize: tokens.fontSizeBase600,
+    lineHeight: tokens.lineHeightBase600,
+    fontWeight: tokens.fontWeightSemibold,
+    fontVariantNumeric: "tabular-nums",
+    minWidth: 0,
+    overflowWrap: "anywhere",
+  },
+  suffix: {
+    fontSize: tokens.fontSizeBase300,
+    fontWeight: tokens.fontWeightRegular,
+    color: tokens.colorNeutralForeground3,
+    marginInlineStart: "4px",
+  },
+  caption: {
+    fontSize: tokens.fontSizeBase100,
+    color: tokens.colorNeutralForeground3,
+    overflowWrap: "anywhere",
+  },
+});
+
+export interface InfoCardProps {
+  /** What the number counts. */
+  label: string;
+  /** The number (or node), large. */
+  value: ReactNode;
+  /** A smaller unit shown after the value, e.g. `%` or `ms`. */
+  suffix?: ReactNode;
+  /** A muted line under the value. */
+  caption?: ReactNode;
+  /** Colour of the value, e.g. a status foreground. */
+  accent?: string;
+  /** Where the card leads; makes it a link. */
+  to?: string;
+}
+
+/** The one info/metric card used across the app: a label above a large number. */
+export function InfoCard({ label, value, suffix, caption, accent, to }: InfoCardProps) {
+  const styles = useInfoStyles();
+  const content = (
+    <>
+      <Text className={styles.label}>{label}</Text>
+      <Text className={styles.value} style={accent ? { color: accent } : undefined}>
+        {value}
+        {suffix != null ? <span className={styles.suffix}>{suffix}</span> : null}
+      </Text>
+      {caption != null ? <Text className={styles.caption}>{caption}</Text> : null}
+    </>
+  );
+  if (to) {
+    return (
+      <UiLink to={to} className={`${styles.card} ${styles.link}`}>
+        {content}
+      </UiLink>
+    );
+  }
+  return <div className={styles.card}>{content}</div>;
+}
+
+/** A responsive grid of `InfoCard`s. */
+export function InfoGrid({ children }: { children: ReactNode }) {
+  const styles = useInfoStyles();
+  return <div className={styles.grid}>{children}</div>;
 }
 
 // ── user handle ─────────────────────────────────────────────────────────────

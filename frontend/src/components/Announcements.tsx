@@ -43,7 +43,7 @@ const useStyles = makeStyles({
     ...shorthands.padding("16px"),
     marginBottom: "20px",
     border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: "10px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground1,
   },
   head: {

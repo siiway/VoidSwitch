@@ -87,7 +87,7 @@ const useStyles = makeStyles({
     gap: "8px",
     ...shorthands.padding("16px"),
     border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: "10px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground1,
     transition: "box-shadow 0.15s",
     cursor: "pointer",
@@ -106,7 +106,7 @@ const useStyles = makeStyles({
     opacity: 0.55,
     cursor: "pointer",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: "10px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground1,
   },
   head: {

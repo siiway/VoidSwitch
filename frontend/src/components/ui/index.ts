@@ -90,6 +90,8 @@ export {
   ErrorText,
   StatusBadge,
   Pager,
+  InfoCard,
+  InfoGrid,
   parseDate,
   formatDate,
   formatDateMs,

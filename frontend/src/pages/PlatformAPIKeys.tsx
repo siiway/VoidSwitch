@@ -722,8 +722,11 @@ export function PlatformAPIKeys() {
         style={{
           padding: 16,
           marginBottom: 20,
-          border: "1px solid var(--colorNeutralStroke1)",
-          borderRadius: "10px",
+          border: `1px solid ${tokens.colorNeutralStroke1}`,
+          borderRadius: tokens.borderRadiusLarge,
+          background: tokens.colorNeutralBackground1,
+          minWidth: 0,
+          overflowWrap: "anywhere",
         }}
       >
         <Text weight="semibold" block style={{ marginBottom: 2 }}>

@@ -65,7 +65,7 @@ const useStyles = makeStyles({
     gap: "10px",
     ...shorthands.padding("16px"),
     border: `1px solid ${tokens.colorNeutralStroke1}`,
-    borderRadius: "10px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground1,
     transition: "box-shadow 0.15s",
     ":hover": {

@@ -50,7 +50,7 @@ const useStyles = makeStyles({
     padding: "16px",
     marginBottom: "16px",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: "10px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground1,
   },
   group: {
@@ -59,7 +59,7 @@ const useStyles = makeStyles({
     gap: "10px",
     padding: "12px",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: "8px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground2,
   },
   groupHeader: { display: "flex", alignItems: "center", gap: "8px" },
@@ -70,7 +70,7 @@ const useStyles = makeStyles({
     flexWrap: "wrap",
     padding: "12px",
     border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: "8px",
+    borderRadius: tokens.borderRadiusLarge,
     background: tokens.colorNeutralBackground1,
   },
   health: {

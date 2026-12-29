@@ -5,26 +5,17 @@
 
 import { Badge, Text, makeStyles, tokens } from "@fluentui/react-components";
 import { ErrorCircleRegular } from "@fluentui/react-icons";
-import {
-  Metric,
-  MetricGrid,
-  MetricSuffix,
-  SectionTitle,
-} from "@siiway/ui-react";
+import { SectionTitle } from "@siiway/ui-react";
 import { useTranslation } from "react-i18next";
 import { useFormatNumber } from "../lib/formatNumber";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import type { GroupStats, HeatmapBundle, Stats, SystemInfo } from "../api/types";
-import { ErrorText, Loading, PageHeader, formatDate, useAsync } from "../components/ui";
+import { ErrorText, InfoCard, InfoGrid, Loading, PageHeader, formatDate, useAsync } from "../components/ui";
 import { AnnouncementsPanel } from "../components/Announcements";
 import { Heatmap } from "../components/Heatmap";
 
 const useTaskStyles = makeStyles({
-  // The library's Metric is a link and leaves the underline on; a tile
-  // isn't underlined text, it's a card that leads somewhere.
-  // The library's Metric is a link and leaves the underline on; a tile
-  // isn't underlined text, it's a card that leads somewhere.
   page: {
     "& a": { textDecoration: "none" },
     "& a:hover": { textDecoration: "none" },
@@ -94,11 +85,11 @@ function MyUsageMetrics({ usage }: { usage: MyUsage | null }) {
   const fmt = useFormatNumber();
   if (!usage) return null;
   return (
-    <MetricGrid columns={3}>
-      <Metric to="/logs" label={t("dashboard.myRequests")} value={fmt(usage.requests)} />
-      <Metric to="/logs" label={t("dashboard.myTokens")} value={fmt(usage.tokens)} />
-      <Metric to="/token" label={t("dashboard.myApiKeys")} value={usage.token_count} />
-    </MetricGrid>
+    <InfoGrid>
+      <InfoCard to="/logs" label={t("dashboard.myRequests")} value={fmt(usage.requests)} />
+      <InfoCard to="/logs" label={t("dashboard.myTokens")} value={fmt(usage.tokens)} />
+      <InfoCard to="/token" label={t("dashboard.myApiKeys")} value={usage.token_count} />
+    </InfoGrid>
   );
 }
 
@@ -195,42 +186,30 @@ function StaffDashboard() {
       ) : stats.error ? (
         <ErrorText error={stats.error} />
       ) : s ? (
-        <MetricGrid>
-          <Metric to="/providers" label={t("dashboard.providers")} value={s.providers} />
-          <Metric
+        <InfoGrid>
+          <InfoCard to="/providers" label={t("dashboard.providers")} value={s.providers} />
+          <InfoCard
             to="/providers"
             label={t("dashboard.activeKeys")}
-            value={
-              <>
-                {s.active_keys}
-                <MetricSuffix>/ {fmt(s.total_keys)}</MetricSuffix>
-              </>
-            }
+            value={s.active_keys}
+            suffix={`/ ${fmt(s.total_keys)}`}
           />
-          <Metric to="/users" label={t("dashboard.users")} value={s.users} />
-          <Metric to="/tokens" label={t("dashboard.voidTokens")} value={fmt(s.tokens)} />
-          <Metric to="/stats" label={t("dashboard.successRate24h")} value={<>{s.success_rate_24h}<MetricSuffix>%</MetricSuffix></>} />
-          <Metric to="/stats" label={t("dashboard.tokens24h")} value={fmt(s.tokens_24h)} />
-          <Metric
+          <InfoCard to="/users" label={t("dashboard.users")} value={s.users} />
+          <InfoCard to="/tokens" label={t("dashboard.voidTokens")} value={fmt(s.tokens)} />
+          <InfoCard to="/stats" label={t("dashboard.successRate24h")} value={s.success_rate_24h} suffix="%" />
+          <InfoCard to="/stats" label={t("dashboard.tokens24h")} value={fmt(s.tokens_24h)} />
+          <InfoCard
             to="/logs"
             label={t("dashboard.avgTtft24h")}
-            value={
-              s.avg_first_token_ms_24h != null ? (
-                <>
-                  {Math.round(s.avg_first_token_ms_24h)}
-                  <MetricSuffix>ms</MetricSuffix>
-                </>
-              ) : (
-                "—"
-              )
-            }
+            value={s.avg_first_token_ms_24h != null ? Math.round(s.avg_first_token_ms_24h) : "—"}
+            suffix={s.avg_first_token_ms_24h != null ? "ms" : undefined}
           />
-          <Metric
+          <InfoCard
             to="/stats"
             label={t("dashboard.avgTokensPerReq24h")}
             value={s.avg_tokens_per_request_24h}
           />
-        </MetricGrid>
+        </InfoGrid>
       ) : null}
       <Tasks system={system.data} />
       <HeatmapSection />
@@ -271,25 +250,26 @@ function GroupAdminDashboard() {
       ) : stats.error ? (
         <ErrorText error={stats.error} />
       ) : stats.data ? (
-        <MetricGrid columns={3}>
-          <Metric to="/users" label={t("dashboard.groupMembers")} value={fmt(stats.data.users)} />
-          <Metric to="/tokens" label={t("dashboard.groupTokens")} value={fmt(stats.data.tokens)} />
-          <Metric
+        <InfoGrid>
+          <InfoCard to="/users" label={t("dashboard.groupMembers")} value={fmt(stats.data.users)} />
+          <InfoCard to="/tokens" label={t("dashboard.groupTokens")} value={fmt(stats.data.tokens)} />
+          <InfoCard
             to="/logs"
             label={t("dashboard.requests24h")}
             value={fmt(stats.data.requests_24h)}
           />
-          <Metric
+          <InfoCard
             to="/logs"
             label={t("dashboard.tokens24h")}
             value={fmt(stats.data.tokens_24h)}
           />
-          <Metric
+          <InfoCard
             to="/stats"
             label={t("dashboard.successRate24h")}
-            value={<>{stats.data.success_rate_24h}<MetricSuffix>%</MetricSuffix></>}
+            value={stats.data.success_rate_24h}
+            suffix="%"
           />
-        </MetricGrid>
+        </InfoGrid>
       ) : null}
       {usage.data ? <MyUsageMetrics usage={usage.data} /> : null}
       <HeatmapSection />

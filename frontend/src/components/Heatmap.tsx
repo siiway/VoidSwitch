@@ -1,9 +1,11 @@
-import { Text, tokens } from "@fluentui/react-components";
+import { tokens } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
+import { SectionTitle } from "@siiway/ui-react";
 import type { Translations } from "../i18n/locales/en";
 import type { Heatmap as HeatmapData } from "../api/types";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
+import { InfoCard, InfoGrid } from "./ui";
 
 type TK = keyof Translations;
 
@@ -110,16 +112,7 @@ function useFormatDuration(): (seconds: number) => string {
 }
 
 function StatCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={{ padding: 14, minWidth: 120, flex: "1 1 120px", border: "1px solid var(--colorNeutralStroke1)", borderRadius: "10px" }}>
-      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} block>
-        {label}
-      </Text>
-      <Text size={600} weight="bold">
-        {value}
-      </Text>
-    </div>
-  );
+  return <InfoCard label={label} value={value} />;
 }
 
 export function Heatmap({ data, title }: { data: HeatmapData; title?: string }) {
@@ -131,14 +124,10 @@ export function Heatmap({ data, title }: { data: HeatmapData; title?: string }) 
   const monthTrackHeight = 16;
 
   return (
-    <div style={{ marginBottom: 24 }}>
-      {title ? (
-        <Text size={500} weight="semibold" block style={{ marginBottom: 12 }}>
-          {title}
-        </Text>
-      ) : null}
+    <section style={{ marginBottom: 24, minWidth: 0 }}>
+      {title ? <SectionTitle>{title}</SectionTitle> : null}
 
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+      <InfoGrid>
         <StatCard
           label={t("heatmap.cumulativeTokens" as TK)}
           value={fullNumber(data.stats.cumulative_tokens)}
@@ -159,9 +148,9 @@ export function Heatmap({ data, title }: { data: HeatmapData; title?: string }) 
           label={t("heatmap.longestStreak" as TK)}
           value={`${data.stats.longest_streak}${t("heatmap.unitDay" as TK)}`}
         />
-      </div>
+      </InfoGrid>
 
-      <div style={{ overflowX: "auto", paddingBottom: 4 }}>
+      <div style={{ overflowX: "auto", paddingBottom: 4, marginTop: 16 }}>
         <div style={{ display: "inline-flex", flexDirection: "column", gap: 4 }}>
           {/* Month labels aligned to their week column. */}
           <div
@@ -252,6 +241,6 @@ export function Heatmap({ data, title }: { data: HeatmapData; title?: string }) 
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
