@@ -3,7 +3,6 @@ import { DismissRegular, SendRegular } from "@fluentui/react-icons";
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { Translations } from "../../i18n/locales/en";
-import type { ChatStreamUsage } from "../../lib/chatStream";
 
 const useStyles = makeStyles({
   wrap: {
@@ -35,14 +34,12 @@ const useStyles = makeStyles({
   sendBtn: {
     flexShrink: 0,
     marginLeft: "6px",
+    minHeight: "40px",
+    minWidth: "40px",
   },
   hint: {
-    display: "flex",
-    justifyContent: "space-between",
-    columnGap: "12px",
-    flexWrap: "wrap",
-    overflowWrap: "anywhere",
-    "& > span": { minWidth: 0 },
+    textAlign: "center",
+    "@media (max-width: 768px), (pointer: coarse)": { display: "none" },
     padding: "6px 8px 0",
     color: tokens.colorNeutralForeground3,
   },
@@ -55,8 +52,6 @@ export function ChatComposer({
   onStop,
   busy,
   disabled,
-  model,
-  usage,
   inputRef,
 }: {
   input: string;
@@ -65,8 +60,6 @@ export function ChatComposer({
   onStop: () => void;
   busy: boolean;
   disabled?: boolean;
-  model: string;
-  usage: ChatStreamUsage | null;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const styles = useStyles();
@@ -121,14 +114,7 @@ export function ChatComposer({
         )}
       </div>
       <div className={styles.hint}>
-        <Text size={100}>
-          {model || t("chat.noModel" as TK)} · {t("chat.enterToSend" as TK)}
-        </Text>
-        {usage ? (
-          <Text size={100}>
-            {usage.prompt_tokens} in · {usage.completion_tokens} out · {usage.total_tokens} tokens
-          </Text>
-        ) : null}
+        <Text size={100}>{t("chat.enterToSend" as TK)}</Text>
       </div>
     </div>
   );

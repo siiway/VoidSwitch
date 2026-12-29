@@ -10,7 +10,7 @@ Conversations are stored on the server and isolated per account. Chat requests s
 2. Select a model you are allowed to call.
 3. Type a message and send it. Responses stream in real time, and you can stop generation at any time.
 
-The Chat page also lets you view the current conversation's messages, jump to a message from the request log, and choose a persona (prompt plus skills / MCP tool set) for the conversation; usage for the current request is shown after sending.
+Open **Conversations** to the left of the model selector to switch conversations or check usage. Use **More chat actions** on the right to adjust generation settings, manage chat resources, review permissions and approvals, or refresh the model list.
 
 ::: tip
 Chat requests keep their actual model name in the request log, show `<dashboard-chat>` in `client_type` and the token column, and use a null `token_id`; they count toward your personal usage. They follow the same role-group access and rate-limit rules as `/v1` calls.
@@ -20,7 +20,7 @@ For automation or heavy usage, create a [Void-Token](/en/guide/api-keys) and cal
 
 ## Conversations and archiving
 
-Active and archived conversations are listed separately, so archived conversations do not appear among active ones.
+The drawer shows active conversations by default. Select **Archive** at the bottom of the drawer to view and restore archived conversations.
 
 - **Archive**: the conversation becomes read-only; you cannot send or change settings until it is restored. Restoring re-checks the currently effective model, tools and permissions, and does not restore old one-off approvals.
 - **Delete**: permanently removes the conversation and its messages. Request logs, usage and audit records are not deleted; log links to a deleted conversation show as unavailable.

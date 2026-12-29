@@ -1,4 +1,5 @@
-import { Badge, MessageBar, MessageBarBody, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { Badge, Button, MessageBar, MessageBarBody, Text, Tooltip, makeStyles, tokens } from "@fluentui/react-components";
+import { NavigationRegular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
@@ -23,8 +24,8 @@ const useStyles = makeStyles({
     display: "flex",
     flex: 1,
     minHeight: 0,
+    minWidth: 0,
     gap: "12px",
-    "@media (max-width: 900px)": { flexDirection: "column" },
   },
   thread: {
     flex: 1,
@@ -43,6 +44,13 @@ const useStyles = makeStyles({
     paddingBottom: "8px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
   },
+  headMain: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "4px",
+    minWidth: 0,
+  },
+  headText: { minWidth: 0, overflowWrap: "anywhere" },
   welcome: {
     height: "100%",
     display: "flex",
@@ -95,6 +103,7 @@ function ReviewContent({ userId, offset, setOffset, archived, setArchived }: {
   const [pinnedId, setPinnedId] = useQueryState<number | null>("message", null, queryNumber);
   const [sourceLogId, setSourceLogId] = useQueryState<number | null>("request_log_id", null, queryNumber);
   const [messageOffset, setMessageOffset] = useState<number | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const thread = useRef<HTMLElement>(null);
   const limit = 50;
   const scope = { user_id: userId };
@@ -141,6 +150,7 @@ function ReviewContent({ userId, offset, setOffset, archived, setArchived }: {
     node?.scrollIntoView({ block: "center" });
   }, [pinnedId, messageOffset, detail.loading, messages.loading, messages.data]);
 
+  const threadError = detail.error || messages.error;
   const items: ChatMessageItem[] = (messages.data?.items ?? []).map((message) => ({
     key: message.id,
     id: message.id,
@@ -174,8 +184,14 @@ function ReviewContent({ userId, offset, setOffset, archived, setArchived }: {
           selectedId={selectedId}
           archived={archived}
           readOnly
-          onArchivedChange={setArchived}
+          mobileOpen={drawerOpen}
+          onMobileClose={() => setDrawerOpen(false)}
+          onArchivedChange={(next) => {
+            setArchived(next);
+            setOffset(0);
+          }}
           onSelect={(id) => {
+            setDrawerOpen(false);
             if (id === selectedId) return;
             setPinnedId(null);
             setSourceLogId(null);
@@ -185,27 +201,45 @@ function ReviewContent({ userId, offset, setOffset, archived, setArchived }: {
           onPage={setOffset}
         />
         <section className={styles.thread} ref={thread}>
-          {selectedId == null ? (
+          {selectedId == null || detail.loading || messages.loading || threadError ? (
             <div className={styles.welcome}>
-              <Text size={400}>{t("chat.selectConversation" as TK)}</Text>
+              <Button
+                appearance="subtle"
+                icon={<NavigationRegular />}
+                onClick={() => setDrawerOpen(true)}
+                aria-label={t("chat.conversations" as TK)}
+              >
+                {t("chat.conversations" as TK)}
+              </Button>
+              {selectedId == null ? (
+                <Text size={400}>{t("chat.selectConversation" as TK)}</Text>
+              ) : threadError ? (
+                <ErrorText error={threadError} />
+              ) : (
+                <Loading />
+              )}
             </div>
-          ) : detail.loading || messages.loading ? (
-            <Loading />
-          ) : detail.error ? (
-            <ErrorText error={detail.error} />
-          ) : messages.error ? (
-            <ErrorText error={messages.error} />
           ) : (
             <>
               <div className={styles.head}>
-                <div style={{ minWidth: 0 }}>
-                  <Text weight="semibold" block>
-                    {detail.data?.title ?? `#${selectedId}`}
-                  </Text>
-                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                    {detail.data?.model ?? ""} · {formatDate(detail.data?.last_activity_at)} ·{" "}
-                    {formatBytes(detail.data?.bytes ?? 0, i18n.language || "en")}
-                  </Text>
+                <div className={styles.headMain}>
+                  <Tooltip content={t("chat.conversations" as TK)} relationship="label">
+                    <Button
+                      appearance="subtle"
+                      icon={<NavigationRegular />}
+                      onClick={() => setDrawerOpen(true)}
+                      aria-label={t("chat.conversations" as TK)}
+                    />
+                  </Tooltip>
+                  <div className={styles.headText}>
+                    <Text weight="semibold" block>
+                      {detail.data?.title ?? `#${selectedId}`}
+                    </Text>
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {detail.data?.model ?? ""} · {formatDate(detail.data?.last_activity_at)} ·{" "}
+                      {formatBytes(detail.data?.bytes ?? 0, i18n.language || "en")}
+                    </Text>
+                  </div>
                 </div>
                 {detail.data?.archived_at ? (
                   <Badge appearance="tint" color="informative">

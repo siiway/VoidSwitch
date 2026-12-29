@@ -3,6 +3,11 @@ import {
   Button,
   Field,
   Input,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarBody,
   Text,
@@ -11,7 +16,15 @@ import {
   shorthands,
   tokens,
 } from "@fluentui/react-components";
-import { ArrowSyncRegular, ChatRegular, SettingsRegular, SparkleRegular } from "@fluentui/react-icons";
+import {
+  ArrowSyncRegular,
+  ChatAddRegular,
+  ChatRegular,
+  HistoryRegular,
+  MoreHorizontalRegular,
+  SettingsRegular,
+  SparkleRegular,
+} from "@fluentui/react-icons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError } from "../api/client";
@@ -63,8 +76,6 @@ const useStyles = makeStyles({
     flex: 1,
     minHeight: 0,
     minWidth: 0,
-    gap: "12px",
-    "@media (max-width: 900px)": { flexDirection: "column" },
   },
   main: {
     display: "flex",
@@ -77,17 +88,16 @@ const useStyles = makeStyles({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingBottom: "10px",
+    paddingBottom: "6px",
     marginBottom: "6px",
-    gap: "8px",
-    flexWrap: "wrap",
+    gap: "4px",
+    "& button": { minHeight: "40px", minWidth: "40px" },
     ...shorthands.borderBottom("1px", "solid", tokens.colorNeutralStroke2),
   },
   modelPick: {
     minWidth: 0,
-    maxWidth: "none",
-    width: "auto",
-    flex: "1 1 200px",
+    maxWidth: "360px",
+    flex: 1,
     "& input": { minWidth: 0, textOverflow: "ellipsis" },
   },
   headerActions: {
@@ -114,7 +124,8 @@ const useStyles = makeStyles({
     overflowY: "auto",
   },
   welcome: {
-    height: "100%",
+    minHeight: "100%",
+    boxSizing: "border-box",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
@@ -122,7 +133,8 @@ const useStyles = makeStyles({
     rowGap: "16px",
     maxWidth: "640px",
     margin: "0 auto",
-    padding: "24px 12px",
+    padding: "12px",
+    "@media (max-width: 600px)": { rowGap: "10px", "& > span": { fontSize: tokens.fontSizeBase500 } },
   },
   welcomeMark: {
     display: "grid",
@@ -201,6 +213,7 @@ function ChatPlayground() {
   const [streamError, setStreamError] = useState<string | null>(null);
   const [storageUsage, setStorageUsage] = useState<ChatStorageUsage | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [grantsOpen, setGrantsOpen] = useState(false);
   const [renameFor, setRenameFor] = useState<ChatConversation | null>(null);
@@ -373,6 +386,7 @@ function ChatPlayground() {
   }
 
   function newChat() {
+    setHistoryOpen(false);
     if (busy) stop();
     setLive([]);
     setUsage(null);
@@ -385,7 +399,8 @@ function ChatPlayground() {
   }
 
   function selectConversation(id: number) {
-    if (busy && selectedId === id) return;
+    setHistoryOpen(false);
+    if (selectedId === id) return;
     if (busy) stop();
     setLive([]);
     setUsage(null);
@@ -620,6 +635,9 @@ function ChatPlayground() {
     <div className={styles.page}>
       <div className={styles.layout}>
         <ConversationSidebar
+          mobileOpen={historyOpen}
+          onMobileClose={() => setHistoryOpen(false)}
+          runUsage={usage}
           items={sidebar?.items ?? []}
           total={sidebar?.total ?? 0}
           offset={offset}
@@ -654,8 +672,18 @@ function ChatPlayground() {
         />
         <div className={styles.main}>
           <div className={styles.header}>
+            <Tooltip content={t("chat.conversations" as TK)} relationship="label">
+              <Button
+                appearance="subtle"
+                icon={<HistoryRegular />}
+                aria-label={t("chat.conversations" as TK)}
+                aria-expanded={historyOpen}
+                onClick={() => setHistoryOpen(true)}
+              />
+            </Tooltip>
             <div className={styles.modelPick}>
               <SearchSelect
+                clearable={false}
                 label={t("chat.selectModel" as TK)}
                 value={model ? [model] : []}
                 onChange={([next]) => next && void changeSettings({ model: next })}
@@ -670,40 +698,38 @@ function ChatPlayground() {
               />
             </div>
             <div className={styles.headerActions}>
-              <Tooltip content={t("chat.reloadModels" as TK)} relationship="label">
+              <Tooltip content={t("chat.newChat" as TK)} relationship="label">
                 <Button
                   appearance="subtle"
-                  icon={<ArrowSyncRegular />}
-                  onClick={() => void loadModels()}
-                  aria-label={t("chat.reloadModels" as TK)}
+                  icon={<ChatAddRegular />}
+                  onClick={newChat}
+                  disabled={busy || saving}
+                  aria-label={t("chat.newChat" as TK)}
                 />
               </Tooltip>
-              <Tooltip content={t("chat.settingsTooltip" as TK)} relationship="label">
-                <Button
-                  appearance={temperature || maxTokens ? "primary" : "subtle"}
-                  icon={<SettingsRegular />}
-                  onClick={() => setSettingsOpen(true)}
-                  aria-label={t("chat.settingsTooltip" as TK)}
-                />
-              </Tooltip>
-              <Tooltip content={t("chat.resources" as TK)} relationship="label">
-                <Button
-                  appearance="subtle"
-                  icon={<SparkleRegular />}
-                  onClick={() => setResourcesOpen(true)}
-                  disabled={isArchived}
-                  aria-label={t("chat.resources" as TK)}
-                />
-              </Tooltip>
-              <Tooltip content={t("chatGrants.title" as TK)} relationship="label">
-                <Button
-                  appearance="subtle"
-                  icon={<ChatRegular />}
-                  onClick={() => setGrantsOpen(true)}
-                  disabled={selectedId == null || isArchived}
-                  aria-label={t("chatGrants.title" as TK)}
-                />
-              </Tooltip>
+              <Menu>
+                <MenuTrigger disableButtonEnhancement>
+                  <Tooltip content={t("chat.moreActions" as TK)} relationship="label">
+                    <Button appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("chat.moreActions" as TK)} />
+                  </Tooltip>
+                </MenuTrigger>
+                <MenuPopover>
+                  <MenuList>
+                    <MenuItem icon={<SettingsRegular />} onClick={() => setSettingsOpen(true)}>
+                      {t("chat.settingsTooltip" as TK)}
+                    </MenuItem>
+                    <MenuItem icon={<SparkleRegular />} disabled={isArchived} onClick={() => setResourcesOpen(true)}>
+                      {t("chat.resources" as TK)}
+                    </MenuItem>
+                    <MenuItem icon={<ChatRegular />} disabled={!active || isArchived} onClick={() => setGrantsOpen(true)}>
+                      {t("chatGrants.title" as TK)}
+                    </MenuItem>
+                    <MenuItem icon={<ArrowSyncRegular />} onClick={() => void loadModels()}>
+                      {t("chat.reloadModels" as TK)}
+                    </MenuItem>
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
             </div>
           </div>
           {modelsError ? (
@@ -725,7 +751,7 @@ function ChatPlayground() {
           ) : null}
           {active ? (
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-              <Text weight="semibold" style={{ overflowWrap: "anywhere" }}>
+              <Text weight="semibold" truncate wrap={false} title={active.title} style={{ minWidth: 0, flex: 1 }}>
                 {active.title}
               </Text>
               {isArchived ? (
@@ -785,17 +811,15 @@ function ChatPlayground() {
               }}
             />
           ) : null}
-          <ChatComposer
+          {!isArchived && <ChatComposer
             input={input}
             onInputChange={setInput}
             onSend={() => void send()}
             onStop={stop}
             busy={busy}
             disabled={locked && !busy}
-            model={model}
-            usage={usage}
             inputRef={composerRef}
-          />
+          />}
         </div>
       </div>
       <FormOverlay

@@ -1,39 +1,58 @@
-import { Badge, Button, Tab, TabList, Text, Tooltip, makeStyles, tokens } from "@fluentui/react-components";
+import {
+  Badge,
+  Button,
+  DrawerBody,
+  DrawerHeader,
+  DrawerHeaderNavigation,
+  DrawerHeaderTitle,
+  OverlayDrawer,
+  Text,
+  Tooltip,
+  makeStyles,
+  tokens,
+} from "@fluentui/react-components";
 import {
   AddRegular,
   ArchiveArrowBackRegular,
   ArchiveRegular,
   ArrowSyncRegular,
+  DismissRegular,
   DeleteRegular,
   EditRegular,
 } from "@fluentui/react-icons";
 import { useTranslation } from "react-i18next";
 import type { ChatConversation, ChatStorageUsage } from "../../api/types";
+import type { ChatStreamUsage } from "../../lib/chatStream";
 import type { Translations } from "../../i18n/locales/en";
 import { formatBytes } from "../../lib/formatNumber";
 import { ErrorText, Loading, Pager } from "../ui";
 
 const useStyles = makeStyles({
-  root: {
+  body: {
     display: "flex",
     flexDirection: "column",
     gap: "8px",
-    width: "260px",
-    flexShrink: 0,
     minHeight: 0,
-    minWidth: 0,
+    height: "100%",
     overflowY: "auto",
-    "@media (max-width: 900px)": { width: "100%", maxHeight: "240px" },
   },
   head: {
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     gap: "6px",
     flexWrap: "wrap",
+    flexShrink: 0,
   },
-  tabs: { overflowX: "auto" },
-  items: { display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 },
+  items: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "4px",
+    minWidth: 0,
+    minHeight: "96px",
+    flex: 1,
+    overflowY: "auto",
+  },
   item: {
     display: "flex",
     alignItems: "flex-start",
@@ -63,25 +82,39 @@ const useStyles = makeStyles({
   },
   title: {
     fontWeight: tokens.fontWeightSemibold,
-    overflowWrap: "anywhere",
     maxWidth: "100%",
+    overflow: "hidden",
+    display: "-webkit-box",
+    WebkitBoxOrient: "vertical",
+    WebkitLineClamp: 2,
+    overflowWrap: "anywhere",
   },
   meta: {
     fontSize: tokens.fontSizeBase100,
     color: tokens.colorNeutralForeground3,
-    overflowWrap: "anywhere",
+    maxWidth: "100%",
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
   actions: { display: "flex", flexShrink: 0, gap: 0 },
   empty: {
     color: tokens.colorNeutralForeground3,
     padding: "12px",
   },
+  footer: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    flexShrink: 0,
+    paddingTop: "8px",
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
   usage: {
     display: "flex",
     flexDirection: "column",
     gap: "2px",
-    padding: "8px 2px 0",
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
     color: tokens.colorNeutralForeground3,
     fontSize: tokens.fontSizeBase100,
   },
@@ -105,7 +138,10 @@ export function ConversationSidebar({
   archived,
   busy,
   usage,
+  runUsage,
   readOnly,
+  mobileOpen,
+  onMobileClose,
   onArchivedChange,
   onSelect,
   onNew,
@@ -125,7 +161,10 @@ export function ConversationSidebar({
   archived: boolean;
   busy?: boolean;
   usage?: ChatStorageUsage | null;
+  runUsage?: ChatStreamUsage | null;
   readOnly?: boolean;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
   onArchivedChange: (archived: boolean) => void;
   onSelect: (id: number) => void;
   onNew?: () => void;
@@ -139,12 +178,35 @@ export function ConversationSidebar({
   const { t, i18n } = useTranslation();
   type TK = keyof Translations;
   const lang = i18n.language || "en";
+  const close = onMobileClose;
 
   return (
-    <aside className={styles.root}>
-      <div className={styles.head}>
-        <Text weight="semibold">{t("chat.conversations" as TK)}</Text>
-        <div style={{ display: "flex", gap: 2 }}>
+    <OverlayDrawer
+      position="start"
+      size="small"
+      open={!!mobileOpen}
+      onOpenChange={(_, data) => {
+        if (!data.open) close?.();
+      }}
+    >
+      <DrawerHeader>
+        <DrawerHeaderNavigation>
+          <DrawerHeaderTitle
+            action={
+              <Button
+                appearance="subtle"
+                icon={<DismissRegular />}
+                onClick={() => close?.()}
+                aria-label={t("common.close" as TK)}
+              />
+            }
+          >
+            {t("chat.conversations" as TK)}
+          </DrawerHeaderTitle>
+        </DrawerHeaderNavigation>
+      </DrawerHeader>
+      <DrawerBody className={styles.body}>
+        <div className={styles.head}>
           {onRefresh ? (
             <Tooltip content={t("common.refresh" as TK)} relationship="label">
               <Button
@@ -167,125 +229,138 @@ export function ConversationSidebar({
             </Tooltip>
           ) : null}
         </div>
-      </div>
-      <TabList
-        aria-label={t("chat.conversations" as TK)}
-        className={styles.tabs}
-        selectedValue={archived ? "archived" : "active"}
-        onTabSelect={(_, data) => onArchivedChange(data.value === "archived")}
-      >
-        <Tab value="active">{t("chat.active" as TK)}</Tab>
-        <Tab value="archived">{t("chat.archived" as TK)}</Tab>
-      </TabList>
-      {loading ? (
-        <Loading />
-      ) : error ? (
-        <ErrorText error={error} />
-      ) : items.length === 0 ? (
-        <Text size={200} className={styles.empty}>
-          {t("chat.noConversations" as TK)}
-        </Text>
-      ) : (
-        <div className={styles.items}>
-          {items.map((conversation) => (
-            <div
-              key={conversation.id}
-              className={`${styles.item} ${selectedId === conversation.id ? styles.itemSelected : ""}`}
-            >
-              <Button
-                appearance="subtle"
-                className={styles.itemMain}
-                aria-current={selectedId === conversation.id ? "true" : undefined}
-                onClick={() => onSelect(conversation.id)}
-                disabled={busy && selectedId !== conversation.id}
+        {loading ? (
+          <Loading />
+        ) : error ? (
+          <ErrorText error={error} />
+        ) : items.length === 0 ? (
+          <Text size={200} className={styles.empty}>
+            {t("chat.noConversations" as TK)}
+          </Text>
+        ) : (
+          <div className={styles.items}>
+            {items.map((conversation) => (
+              <div
+                key={conversation.id}
+                className={`${styles.item} ${selectedId === conversation.id ? styles.itemSelected : ""}`}
               >
-                <span className={styles.title}>{conversation.title}</span>
-                <span className={styles.meta}>
-                  {conversation.model} · {new Date(conversation.last_activity_at).toLocaleString()}
-                </span>
-              </Button>
-              {!readOnly ? (
-                <div className={styles.actions}>
-                  {onRename ? (
-                    <Tooltip content={t("chat.rename" as TK)} relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={<EditRegular />}
-                        onClick={() => onRename(conversation)}
-                        disabled={busy}
-                        aria-label={t("chat.rename" as TK)}
-                      />
-                    </Tooltip>
-                  ) : null}
-                  {onArchive ? (
-                    <Tooltip
-                      content={
-                        conversation.archived_at
-                          ? t("chat.restore" as TK)
-                          : t("chat.archive" as TK)
-                      }
-                      relationship="label"
-                    >
-                      <Button
-                        appearance="subtle"
-                        icon={
-                          conversation.archived_at ? (
-                            <ArchiveArrowBackRegular />
-                          ) : (
-                            <ArchiveRegular />
-                          )
-                        }
-                        onClick={() => onArchive(conversation)}
-                        disabled={busy}
-                        aria-label={
+                <Button
+                  appearance="subtle"
+                  className={styles.itemMain}
+                  aria-current={selectedId === conversation.id ? "true" : undefined}
+                  onClick={() => onSelect(conversation.id)}
+                  disabled={busy && selectedId !== conversation.id}
+                >
+                  <span className={styles.title}>{conversation.title}</span>
+                  <span className={styles.meta}>
+                    {conversation.model} · {new Date(conversation.last_activity_at).toLocaleString()}
+                  </span>
+                </Button>
+                {!readOnly ? (
+                  <div className={styles.actions}>
+                    {onRename ? (
+                      <Tooltip content={t("chat.rename" as TK)} relationship="label">
+                        <Button
+                          appearance="subtle"
+                          icon={<EditRegular />}
+                          onClick={() => onRename(conversation)}
+                          disabled={busy}
+                          aria-label={t("chat.rename" as TK)}
+                        />
+                      </Tooltip>
+                    ) : null}
+                    {onArchive ? (
+                      <Tooltip
+                        content={
                           conversation.archived_at
                             ? t("chat.restore" as TK)
                             : t("chat.archive" as TK)
                         }
-                      />
-                    </Tooltip>
-                  ) : null}
-                  {onDelete ? (
-                    <Tooltip content={t("common.delete" as TK)} relationship="label">
-                      <Button
-                        appearance="subtle"
-                        icon={<DeleteRegular />}
-                        onClick={() => onDelete(conversation)}
-                        disabled={busy}
-                        aria-label={t("common.delete" as TK)}
-                      />
-                    </Tooltip>
-                  ) : null}
+                        relationship="label"
+                      >
+                        <Button
+                          appearance="subtle"
+                          icon={
+                            conversation.archived_at ? (
+                              <ArchiveArrowBackRegular />
+                            ) : (
+                              <ArchiveRegular />
+                            )
+                          }
+                          onClick={() => onArchive(conversation)}
+                          disabled={busy}
+                          aria-label={
+                            conversation.archived_at
+                              ? t("chat.restore" as TK)
+                              : t("chat.archive" as TK)
+                          }
+                        />
+                      </Tooltip>
+                    ) : null}
+                    {onDelete ? (
+                      <Tooltip content={t("common.delete" as TK)} relationship="label">
+                        <Button
+                          appearance="subtle"
+                          icon={<DeleteRegular />}
+                          onClick={() => onDelete(conversation)}
+                          disabled={busy}
+                          aria-label={t("common.delete" as TK)}
+                        />
+                      </Tooltip>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+        {total > limit ? (
+          <Pager total={total} offset={offset} limit={limit} onChange={onPage} />
+        ) : null}
+        <div className={styles.footer}>
+          <Button
+            appearance="subtle"
+            icon={archived ? <ArchiveArrowBackRegular /> : <ArchiveRegular />}
+            onClick={() => onArchivedChange(!archived)}
+          >
+            {archived ? t("chat.active" as TK) : t("chat.archived" as TK)}
+          </Button>
+          {usage ? (
+            <div className={styles.usage}>
+              <div className={styles.usageRow}>
+                <span>{t("chat.storageConversations" as TK)}</span>
+                <span>
+                  {usage.conversations ?? 0} / {usage.max_conversations}
+                </span>
+              </div>
+              <div className={styles.usageRow}>
+                <span>{t("chat.storageBytes" as TK)}</span>
+                <span>
+                  {formatBytes(usage.used_bytes ?? 0, lang)} / {formatBytes(usage.max_bytes, lang)}
+                </span>
+              </div>
+              {runUsage ? (
+                <div className={styles.usageRow}>
+                  <span>{t("chat.runTokens" as TK)}</span>
+                  <span>{runUsage.total_tokens.toLocaleString()}</span>
                 </div>
               ) : null}
+              {(usage.over_limit?.length ?? 0) > 0 ? (
+                <Badge appearance="tint" color="warning">
+                  {t("chat.overLimit" as TK)}
+                </Badge>
+              ) : null}
             </div>
-          ))}
-        </div>
-      )}
-      {total > limit ? (
-        <Pager total={total} offset={offset} limit={limit} onChange={onPage} />
-      ) : null}
-      {usage ? (
-        <div className={styles.usage}>
-          <div className={styles.usageRow}>
-            <span>{t("chat.storageConversations" as TK)}</span>
-            <span>
-              {usage.conversations ?? 0} / {usage.max_conversations}
-            </span>
-          </div>
-          <div className={styles.usageRow}>
-            <span>{t("chat.storageBytes" as TK)}</span>
-            <span>
-              {formatBytes(usage.used_bytes ?? 0, lang)} / {formatBytes(usage.max_bytes, lang)}
-            </span>
-          </div>
-          {(usage.over_limit?.length ?? 0) > 0 ? (
-            <Badge appearance="tint" color="warning">
-              {t("chat.overLimit" as TK)}
-            </Badge>
+          ) : runUsage ? (
+            <div className={styles.usage}>
+              <div className={styles.usageRow}>
+                <span>{t("chat.runTokens" as TK)}</span>
+                <span>{runUsage.total_tokens.toLocaleString()}</span>
+              </div>
+            </div>
           ) : null}
         </div>
-      ) : null}
-    </aside>
+      </DrawerBody>
+    </OverlayDrawer>
   );
 }
