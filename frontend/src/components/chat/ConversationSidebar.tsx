@@ -182,7 +182,8 @@ export function ConversationSidebar({
 
   return (
     <OverlayDrawer
-      position="start"
+      position="end"
+      style={{ maxWidth: "calc(100vw - 32px)" }}
       open={!!mobileOpen}
       onOpenChange={(_, data) => {
         if (!data.open) close?.();

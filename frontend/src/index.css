@@ -47,3 +47,55 @@ html[data-scheme="dark"] .provider-icon--invert-on-dark {
     padding: 12px 12px 24px;
   }
 }
+
+@media (max-width: 640px) {
+  .fui-OverlayDrawer:has(> .fui-DialogTitle),
+  .fui-DialogSurface:has(> .fui-DialogTitle) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 8px;
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) {
+    max-width: calc(100vw - 32px);
+  }
+  .fui-DialogSurface:has(> .fui-DialogTitle) {
+    max-width: calc(100vw - 16px);
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) > .fui-DialogTitle,
+  .fui-DialogSurface:has(> .fui-DialogTitle) > .fui-DialogTitle {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    align-self: center;
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) > .fui-DialogTitle__action,
+  .fui-DialogSurface:has(> .fui-DialogTitle) > .fui-DialogTitle__action {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) > .fui-DialogContent,
+  .fui-DialogSurface:has(> .fui-DialogTitle) > .fui-DialogContent {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) > .fui-DialogActions,
+  .fui-DialogSurface:has(> .fui-DialogTitle) > .fui-DialogActions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-self: stretch;
+    justify-content: flex-end;
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) > .fui-DialogActions > .fui-Button,
+  .fui-DialogSurface:has(> .fui-DialogTitle) > .fui-DialogActions > .fui-Button {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .fui-OverlayDrawer:has(> .fui-DialogTitle) > div:not(.fui-DialogContent):not(.fui-DialogTitle__action):not(.fui-DialogActions),
+  .fui-DialogSurface:has(> .fui-DialogTitle) > div:not(.fui-DialogContent):not(.fui-DialogTitle__action):not(.fui-DialogActions) {
+    grid-column: 1 / -1;
+  }
+}

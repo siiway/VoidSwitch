@@ -1,6 +1,6 @@
-import { Button, Text, Textarea, Tooltip, makeStyles, tokens } from "@fluentui/react-components";
+import { Button, Text, Textarea, Tooltip, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { DismissRegular, SendRegular } from "@fluentui/react-icons";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { Translations } from "../../i18n/locales/en";
 
@@ -31,6 +31,15 @@ const useStyles = makeStyles({
     "&::after": { display: "none" },
     "&::before": { display: "none" },
   },
+  mobile: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) auto",
+    alignItems: "center",
+    padding: "4px 8px 6px",
+    "& .fui-Textarea": { gridColumn: "1 / -1" },
+    "& textarea": { minHeight: "38px", height: "38px", fontSize: "16px" },
+    "& .fui-Combobox": { backgroundColor: "transparent", border: "1px solid transparent", maxWidth: "100%" },
+  },
   sendBtn: {
     flexShrink: 0,
     marginLeft: "6px",
@@ -46,6 +55,7 @@ const useStyles = makeStyles({
 });
 
 export function ChatComposer({
+  modelPicker,
   input,
   onInputChange,
   onSend,
@@ -54,6 +64,7 @@ export function ChatComposer({
   disabled,
   inputRef,
 }: {
+  modelPicker?: ReactNode;
   input: string;
   onInputChange: (value: string) => void;
   onSend: () => void;
@@ -75,7 +86,7 @@ export function ChatComposer({
 
   return (
     <div className={styles.wrap}>
-      <div className={styles.composer}>
+      <div className={mergeClasses(styles.composer, !!modelPicker && styles.mobile)}>
         <Textarea
           appearance="filled-lighter"
           className={styles.input}
@@ -88,6 +99,7 @@ export function ChatComposer({
           disabled={disabled}
           textarea={{ ref: inputRef, style: { maxHeight: 200 } }}
         />
+        {modelPicker}
         {busy ? (
           <Tooltip content={t("chat.stop" as TK)} relationship="label">
             <Button

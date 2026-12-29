@@ -149,6 +149,8 @@ shrinks, and that effective set is what `/api/v1`, MCP and `/whoami` enforce.
 
 ### MCP client
 
+Only the conversation owner can fork, regenerate or delete messages in the dashboard. These actions are unavailable through MCP and REST.
+
 ```json
 {
   "mcpServers": {

@@ -233,6 +233,10 @@ const useStyles = makeStyles({
     padding: "0 8px 0 4px",
   },
   spacer: { flex: 1 },
+  chatTopbar: {
+    gap: "2px",
+    "@media (max-width: 339px)": { "& .fui-Text": { display: "none" } },
+  },
   handle: {
     fontFamily: tokens.fontFamilyMonospace,
     fontSize: "11px",
@@ -277,6 +281,7 @@ function LayoutContent() {
   const resetPreferences = useResetPreferences();
   const { config } = useSiteConfig();
   const location = useLocation();
+  const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useCollapsed();
   const [brandHover, setBrandHover] = useState(false);
@@ -512,7 +517,7 @@ function LayoutContent() {
           drawerBelow={768}
           headerOnlyWithDrawer
           header={
-            <div className={styles.topbar}>
+            <div className={mergeClasses(styles.topbar, location.pathname === "/chat" && styles.chatTopbar)}>
               <Button
                 appearance="subtle"
                 icon={<NavigationRegular />}
@@ -530,6 +535,7 @@ function LayoutContent() {
                 {tk("nav.brand")}
               </Text>
               <span className={styles.spacer} />
+              {narrow && location.pathname === "/chat" && <div ref={setChatActions} />}
               <Tooltip
                 content={`${t("common.search")} (Ctrl K)`}
                 relationship="label"
@@ -545,7 +551,7 @@ function LayoutContent() {
           }
         >
           <div className={location.pathname === "/chat" ? "vs-page vs-page-fill" : "vs-page"}>
-            <Outlet />
+            <Outlet context={chatActions} />
           </div>
         </AppShell>{" "}
         <AnnouncementsPopup />

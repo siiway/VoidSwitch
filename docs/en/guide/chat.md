@@ -14,7 +14,7 @@ Once the server accepts your message, generation continues if you refresh, switc
 
 Leaving the page never approves a tool request. Return before the approval expires to respond. An upstream failure, timeout or service restart can interrupt generation. Saved partial responses remain in the conversation history.
 
-Open **Conversations** to the left of the model selector to switch conversations or check usage. Use **More chat actions** on the right to adjust generation settings, manage chat resources, review permissions and approvals, or refresh the model list.
+Open **Conversations** to switch conversations or check usage in the right drawer. On mobile, **Conversations**, **New chat** and **More chat actions** are in the top bar. The model selector is at the bottom left of the composer. Use **More chat actions** to adjust generation settings, manage chat resources, review permissions and approvals, or refresh the model list.
 
 ::: tip
 Chat requests keep their actual model name in the request log, show `<dashboard-chat>` in `client_type` and the token column, and use a null `token_id`; they count toward your personal usage. They follow the same role-group access and rate-limit rules as `/v1` calls.
@@ -22,9 +22,19 @@ Chat requests keep their actual model name in the request log, show `<dashboard-
 For automation or heavy usage, create a [Void-Token](/en/guide/api-keys) and call the public [API](/en/guide/using-the-api) (`/v1`) directly.
 :::
 
+## Message actions
+
+Use the buttons below a message to copy plain text or the original Markdown. In your own active conversations you can also:
+
+- **Fork**: copy history through the selected message into a new conversation. The branch uses the current model and persona revision and counts toward both quotas. Set grants separately on the branch.
+- **Regenerate**: create a branch before the original answer and resend the question there. The original answer and subsequent messages stay intact. The new request counts toward usage and may request tool approvals again.
+- **Delete**: confirm to remove the selected message. Later messages and existing billing records remain. Deleting the question prevents regenerating its answer.
+
+These actions are only available in the dashboard. External Platform API and MCP clients cannot invoke them.
+
 ## Conversations and archiving
 
-The drawer shows active conversations by default. Select **Archive** at the bottom of the drawer to view and restore archived conversations.
+The conversation drawer opens on the right and shows active conversations by default. The archive icon archives a conversation immediately. Select **Archive** at the bottom of the drawer, open a conversation and select **Restore** in place of the message composer.
 
 - **Archive**: the conversation becomes read-only; you cannot send or change settings until it is restored. Restoring re-checks the currently effective model, tools and permissions, and does not restore old one-off approvals.
 - **Delete**: permanently removes the conversation and its messages. Request logs, usage and audit records are not deleted; log links to a deleted conversation show as unavailable.
@@ -112,6 +122,5 @@ Chat tool calls, grant changes, storage policy updates and auto-cleanup are also
 ## Current limitations
 
 - Skill scripts and executable files are not run;
-- conversation forking, full-text search and backfilling old in-memory chat history are not provided;
-- external Platform API keys remain staff-only, cannot call `/api/me/chat/*`, and have no chat-related scopes;
-- the Chat page currently provides sending, streaming and message location; the conversation management (rename, archive, delete), persona / skill / MCP management and grant / approval APIs are available, but the full interactive UI for them is still being completed — refer to the actual dashboard UI.
+- full-text search and backfilling old in-memory chat history are not provided;
+- external Platform API keys remain staff-only, cannot call `/api/me/chat/*`, and have no chat-related scopes.

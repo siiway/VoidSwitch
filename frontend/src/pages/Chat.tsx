@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Field,
   Input,
@@ -27,6 +26,8 @@ import {
 } from "@fluentui/react-icons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { createPortal } from "react-dom";
+import { useOutletContext } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { ChatConversation, ChatConversationMessage, ChatStorageUsage } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -108,6 +109,10 @@ const useStyles = makeStyles({
     flex: 1,
     "& input": { minWidth: 0, textOverflow: "ellipsis" },
   },
+  mobileActions: {
+    display: "flex",
+    "& button": { minHeight: "40px", minWidth: "40px" },
+  },
   headerActions: {
     display: "flex",
     flexShrink: 0,
@@ -188,6 +193,14 @@ const useStyles = makeStyles({
     width: "100%",
   },
   titleInput: { minWidth: 0 },
+  archivedFooter: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: tokens.spacingHorizontalM,
+    paddingBlock: tokens.spacingVerticalM,
+    color: tokens.colorNeutralForeground2,
+  },
 });
 
 export function Chat() {
@@ -198,6 +211,8 @@ export function Chat() {
 }
 
 function ChatPlayground() {
+  const topbar = useOutletContext<HTMLDivElement | null>();
+  const { user } = useAuth();
   const styles = useStyles();
   const notify = useNotify();
   const confirm = useConfirm();
@@ -234,6 +249,11 @@ function ChatPlayground() {
   const [renameTitle, setRenameTitle] = useState("");
   const [temperature, setTemperature] = useState("");
   const [maxTokens, setMaxTokens] = useState("");
+  const [settingsDraft, setSettingsDraft] = useState({ temperature: "", maxTokens: "" });
+  const draftTemperature = Number(settingsDraft.temperature);
+  const draftTokens = Number(settingsDraft.maxTokens);
+  const validTemperature = !settingsDraft.temperature || (draftTemperature >= 0 && draftTemperature <= 2);
+  const validTokens = !settingsDraft.maxTokens || (Number.isInteger(draftTokens) && draftTokens >= 1 && draftTokens <= 32768);
   const [draftPersona, setSelectedPersona] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -241,6 +261,8 @@ function ChatPlayground() {
   const [messageRevision, setMessageRevision] = useState(0);
   const refreshDetail = () => setRevision((value) => value + 1);
   const selectionRef = useRef(selectedId);
+  const selectionEpoch = useRef(0);
+  const branchRef = useRef<{ id: number; version: number; prompt?: string } | null>(null);
   const createdRef = useRef<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -256,7 +278,9 @@ function ChatPlayground() {
   const examples = (config.chat_preset_questions ?? []).filter((s) => s.trim());
 
   useLayoutEffect(() => {
+    selectionEpoch.current++;
     selectionRef.current = selectedId;
+    if (branchRef.current?.id !== selectedId) branchRef.current = null;
     if (createdRef.current != null && createdRef.current === selectedId) {
       createdRef.current = null;
       return;
@@ -265,7 +289,7 @@ function ChatPlayground() {
     reconciledMessage.current = null;
     detach();
     if (selectedId != null) watchRun(selectedId);
-    setMessageOffset(0);
+    setMessageOffset(branchRef.current ? null : 0);
     setStreamError(null);
     setUsage(null);
     setInput("");
@@ -276,6 +300,10 @@ function ChatPlayground() {
   useEffect(() => {
     setOffset(0);
   }, [archived]);
+
+  useLayoutEffect(() => {
+    selectionEpoch.current++;
+  }, [pinnedId, sourceLogId, archived]);
 
   const loadModels = useCallback(async () => {
     setModelsError(null);
@@ -382,6 +410,7 @@ function ChatPlayground() {
   }, [live, busy, page, messageOffset, pinnedId, snapshot?.content]);
 
   useLayoutEffect(() => () => {
+    selectionEpoch.current++;
     abortRef.current?.abort();
     abortRef.current = null;
   }, []);
@@ -417,8 +446,24 @@ function ChatPlayground() {
     isArchived ||
     (selectedId != null &&
       (!active || detail.data?.revision !== revision || detail.refreshing || !!detail.error));
-  const readOnly = busy || locked;
+  const regenerating = !!branchRef.current?.prompt && branchRef.current.id === selectedId;
+  const readOnly = busy || locked || regenerating;
   const threadError = detail.error || messages.error;
+  const canAct = active && active.user_id === user?.id && !readOnly && page && !messages.refreshing && !threadError;
+
+  useEffect(() => {
+    const branch = branchRef.current;
+    if (!branch?.prompt || branch.id !== selectedId || selectionRef.current !== selectedId) return;
+    if (saving || checkingRun || detail.refreshing || messages.refreshing) return;
+    if (threadError || busy || isArchived || (active && (active.version !== branch.version || !active.model))) {
+      branchRef.current = null;
+      setStreamError(t("chatBranch.regenerateFailed" as TK));
+      return;
+    }
+    if (locked || !page || messageOffset !== null || !active) return;
+    branchRef.current = null;
+    void send(branch.prompt);
+  });
 
   function onThreadScroll() {
     const el = threadRef.current;
@@ -525,6 +570,8 @@ function ChatPlayground() {
   }
 
   function newChat() {
+    selectionEpoch.current++;
+    branchRef.current = null;
     setHistoryOpen(false);
     detach();
     createdRef.current = null;
@@ -540,6 +587,8 @@ function ChatPlayground() {
   function selectConversation(id: number) {
     setHistoryOpen(false);
     if (selectedId === id) return;
+    selectionEpoch.current++;
+    branchRef.current = null;
     patchQuery({ conversation: id, message: null, request_log_id: null });
   }
 
@@ -667,6 +716,71 @@ function ChatPlayground() {
     }
   }
 
+  async function handleMessageAction(action: "fork" | "regenerate" | "delete", message: ChatMessageItem) {
+    if (!canAct || !active || !page || message.id == null || busyRef.current || savingRef.current) return;
+    const epoch = selectionEpoch.current;
+    const current = () => selectionEpoch.current === epoch && selectionRef.current === active.id;
+    const path = `/api/me/chat/conversations/${active.id}/messages/${message.id}`;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      if (action === "delete") {
+        const ok = await confirm({
+          title: t("chatBranch.deleteTitle" as TK),
+          message: t("chatBranch.deleteMsg" as TK),
+          confirmLabel: t("common.delete" as TK),
+          tone: "danger",
+        });
+        if (!ok || !current() || busyRef.current) return;
+        await api.del(`${path}?version=${active.version}`);
+        list.reload();
+        usageRefresh();
+        if (!current()) return;
+        if (pinnedId != null || sourceLogId != null) patchQuery({ message: null, request_log_id: null });
+        setMessageOffset(Math.min(page.offset, lastPage(page.total - 1)));
+        setMessageRevision((value) => value + 1);
+        refreshDetail();
+        notify(t("chatBranch.deleted" as TK), undefined, "success");
+        return;
+      }
+      const regenerate = action === "regenerate";
+      const { conversation, prompt } = await api.post<{ conversation: ChatConversation; prompt?: string }>(
+        `${path}/fork`,
+        { version: active.version, ...(regenerate ? { regenerate: true } : {}) },
+      );
+      list.reload();
+      usageRefresh();
+      if (!current()) return;
+      if (conversation.id === active.id || conversation.user_id !== user?.id) {
+        notify(t("chatBranch.failed" as TK), undefined, "error");
+        return;
+      }
+      branchRef.current = {
+        id: conversation.id,
+        version: conversation.version,
+        prompt: regenerate ? prompt?.trim() : undefined,
+      };
+      if (regenerate && !branchRef.current.prompt) notify(t("chatBranch.regenerateFailed" as TK), undefined, "error");
+      setOffset(0);
+      setHistoryOpen(false);
+      patchQuery({ conversation: conversation.id, message: null, request_log_id: null, archived: null });
+    } catch (error) {
+      if (!current()) return;
+      const conflict = error instanceof ApiError && error.status === 409;
+      if (conflict) {
+        refreshDetail();
+        messages.reload();
+        list.reload();
+        if (!abortRef.current) watchRun(active.id);
+      }
+      notify(action === "delete" ? t("common.deleteFailed" as TK) : t("chatBranch.failed" as TK),
+        error instanceof Error ? error.message : String(error), conflict ? "warning" : "error");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
   async function renameConversation() {
     if (!renameFor) return;
     const title = renameTitle.trim();
@@ -689,21 +803,16 @@ function ChatPlayground() {
   }
 
   async function setConversationArchived(conversation: ChatConversation, next: boolean) {
-    if (busy) return;
-    if (next) {
-      const ok = await confirm({
-        title: t("chat.archiveTitle" as TK),
-        message: t("chat.archiveMsg" as TK),
-        confirmLabel: t("chat.archive" as TK),
-      });
-      if (!ok) return;
-    }
+    if (busyRef.current || savingRef.current || regenerating) return;
+    const epoch = selectionEpoch.current;
+    savingRef.current = true;
+    setSaving(true);
     try {
       await api.patch(`/api/me/chat/conversations/${conversation.id}`, {
         version: conversation.version,
         archived: next,
       });
-      if (selectionRef.current === conversation.id) {
+      if (epoch === selectionEpoch.current && selectionRef.current === conversation.id) {
         if (next) patchQuery({ conversation: null, message: null, request_log_id: null });
         else {
           setOffset(0);
@@ -715,7 +824,14 @@ function ChatPlayground() {
       usageRefresh();
       notify(next ? t("chat.archivedDone" as TK) : t("chat.restored" as TK), undefined, "success");
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        list.reload();
+        refreshDetail();
+      }
       notify(t("common.updateFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   }
 
@@ -767,6 +883,70 @@ function ChatPlayground() {
     }
   }
 
+  const modelPicker = (
+    <div className={styles.modelPick}>
+      <SearchSelect
+        clearable={false}
+        label={t("chat.selectModel" as TK)}
+        value={model ? [model] : []}
+        onChange={([next]) => next && void changeSettings({ model: next })}
+        options={models.map((m) => ({
+          value: m.id,
+          label: m.display_name ? `${m.display_name} · ${m.id}` : m.id,
+          keywords: [m.id, m.display_name ?? "", m.owned_by ?? ""].filter(Boolean),
+        }))}
+        disabled={models.length === 0 || readOnly}
+        empty={t("chat.noModelDesc" as TK)}
+        noMatch={t("upstream.noMatch" as TK)}
+      />
+    </div>
+  );
+  const toolbar = (
+    <div className={topbar ? styles.mobileActions : styles.header}>
+      <Tooltip content={t("chat.conversations" as TK)} relationship="label">
+        <Button
+          appearance="subtle"
+          icon={<HistoryRegular />}
+          aria-label={t("chat.conversations" as TK)}
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen(true)}
+        />
+      </Tooltip>
+      {!topbar && modelPicker}
+      <div className={styles.headerActions}>
+        <Tooltip content={t("chat.newChat" as TK)} relationship="label">
+          <Button appearance="subtle" icon={<ChatAddRegular />} onClick={newChat} disabled={saving} aria-label={t("chat.newChat" as TK)} />
+        </Tooltip>
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Tooltip content={t("chat.moreActions" as TK)} relationship="label">
+              <Button appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("chat.moreActions" as TK)} />
+            </Tooltip>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuItem icon={<SettingsRegular />} onClick={() => {
+                setSettingsDraft({ temperature, maxTokens });
+                setSettingsOpen(true);
+              }}>
+                {t("chat.settingsTooltip" as TK)}
+              </MenuItem>
+              <MenuItem icon={<SparkleRegular />} disabled={isArchived} onClick={() => setResourcesOpen(true)}>
+                {t("chat.resources" as TK)}
+              </MenuItem>
+              <MenuItem icon={<ChatRegular />} disabled={!active || isArchived} onClick={() => setGrantsOpen(true)}>
+                {t("chatGrants.title" as TK)}
+              </MenuItem>
+              <MenuItem icon={<ArrowSyncRegular />} onClick={() => void loadModels()}>
+                {t("chat.reloadModels" as TK)}
+              </MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
+      </div>
+    </div>
+  );
+
   return (
     <div className={styles.page}>
       <div className={styles.layout}>
@@ -782,7 +962,7 @@ function ChatPlayground() {
           error={list.error}
           selectedId={selectedId}
           archived={archived}
-          busy={saving}
+          busy={saving || regenerating}
           usage={storageUsage}
           onArchivedChange={(next) => {
             setArchived(next);
@@ -808,67 +988,7 @@ function ChatPlayground() {
           onDelete={busy ? undefined : (conversation) => void deleteConversation(conversation)}
         />
         <div className={styles.main}>
-          <div className={styles.header}>
-            <Tooltip content={t("chat.conversations" as TK)} relationship="label">
-              <Button
-                appearance="subtle"
-                icon={<HistoryRegular />}
-                aria-label={t("chat.conversations" as TK)}
-                aria-expanded={historyOpen}
-                onClick={() => setHistoryOpen(true)}
-              />
-            </Tooltip>
-            <div className={styles.modelPick}>
-              <SearchSelect
-                clearable={false}
-                label={t("chat.selectModel" as TK)}
-                value={model ? [model] : []}
-                onChange={([next]) => next && void changeSettings({ model: next })}
-                options={models.map((m) => ({
-                  value: m.id,
-                  label: m.display_name ? `${m.display_name} · ${m.id}` : m.id,
-                  keywords: [m.id, m.display_name ?? "", m.owned_by ?? ""].filter(Boolean),
-                }))}
-                disabled={models.length === 0 || readOnly}
-                empty={t("chat.noModelDesc" as TK)}
-                noMatch={t("upstream.noMatch" as TK)}
-              />
-            </div>
-            <div className={styles.headerActions}>
-              <Tooltip content={t("chat.newChat" as TK)} relationship="label">
-                <Button
-                  appearance="subtle"
-                  icon={<ChatAddRegular />}
-                  onClick={newChat}
-                  disabled={saving}
-                  aria-label={t("chat.newChat" as TK)}
-                />
-              </Tooltip>
-              <Menu>
-                <MenuTrigger disableButtonEnhancement>
-                  <Tooltip content={t("chat.moreActions" as TK)} relationship="label">
-                    <Button appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("chat.moreActions" as TK)} />
-                  </Tooltip>
-                </MenuTrigger>
-                <MenuPopover>
-                  <MenuList>
-                    <MenuItem icon={<SettingsRegular />} onClick={() => setSettingsOpen(true)}>
-                      {t("chat.settingsTooltip" as TK)}
-                    </MenuItem>
-                    <MenuItem icon={<SparkleRegular />} disabled={isArchived} onClick={() => setResourcesOpen(true)}>
-                      {t("chat.resources" as TK)}
-                    </MenuItem>
-                    <MenuItem icon={<ChatRegular />} disabled={!active || isArchived} onClick={() => setGrantsOpen(true)}>
-                      {t("chatGrants.title" as TK)}
-                    </MenuItem>
-                    <MenuItem icon={<ArrowSyncRegular />} onClick={() => void loadModels()}>
-                      {t("chat.reloadModels" as TK)}
-                    </MenuItem>
-                  </MenuList>
-                </MenuPopover>
-              </Menu>
-            </div>
-          </div>
+          {topbar ? createPortal(toolbar, topbar) : toolbar}
           {modelsError ? (
             <div className={styles.banner}>
               <Text size={200}>{modelsError}</Text>
@@ -909,17 +1029,7 @@ function ChatPlayground() {
               <Text weight="semibold" truncate wrap={false} title={active.title} style={{ minWidth: 0, flex: 1 }}>
                 {active.title}
               </Text>
-              {isArchived ? (
-                <Badge appearance="tint" color="informative">
-                  {t("chat.archived" as TK)}
-                </Badge>
-              ) : null}
             </div>
-          ) : null}
-          {isArchived ? (
-            <MessageBar intent="info" style={{ marginBottom: 8 }}>
-              <MessageBarBody>{t("chat.archivedHint" as TK)}</MessageBarBody>
-            </MessageBar>
           ) : null}
           <div className={styles.threadScroll} ref={threadRef} onScroll={onThreadScroll} role="log">
             {selectedId != null && !live.length && !snapshot && threadError ? (
@@ -934,7 +1044,7 @@ function ChatPlayground() {
                 <Text size={600} weight="semibold" block style={{ textAlign: "center" }}>
                   {t("chat.greeting" as TK)}
                 </Text>
-                {examples.length > 0 ? (
+                {!isArchived && examples.length > 0 ? (
                   <div className={styles.examples}>
                     {examples.map((ex) => (
                       <button key={ex} className={styles.example} onClick={() => useExample(ex)}>
@@ -949,12 +1059,13 @@ function ChatPlayground() {
                 <ChatMessages
                   messages={displayItems}
                   pinnedId={pinnedId}
+                  onAction={canAct ? handleMessageAction : undefined}
                   onCopy={(text) => copyChatText(text, notify, t)}
                 />
               </div>
             )}
           </div>
-          {!busy && page && page.total > PAGE_LIMIT ? (
+          {!busy && !saving && !regenerating && page && page.total > PAGE_LIMIT ? (
             <Pager
               total={page.total}
               offset={page.offset}
@@ -966,13 +1077,24 @@ function ChatPlayground() {
               }}
             />
           ) : null}
-          {!isArchived && <ChatComposer
+          {isArchived && active ? (
+            <div className={styles.archivedFooter}>
+              <Text>{t("chatBranch.archived" as TK)}</Text>
+              <Button
+                disabled={busy || saving || checkingRun || detail.refreshing || detail.data?.revision !== revision}
+                onClick={() => void setConversationArchived(active, false)}
+              >
+                {t("chat.restore" as TK)}
+              </Button>
+            </div>
+          ) : <ChatComposer
+            modelPicker={topbar ? modelPicker : null}
             input={input}
             onInputChange={setInput}
             onSend={() => void send()}
             onStop={stop}
             busy={busy && cancellableId != null}
-            disabled={busy ? cancellableId == null : locked}
+            disabled={busy ? cancellableId == null : locked || regenerating}
             inputRef={composerRef}
           />}
         </div>
@@ -982,13 +1104,17 @@ function ChatPlayground() {
         onClose={() => setSettingsOpen(false)}
         title={t("chat.settingsTooltip" as TK)}
         mode={overlayMode}
-        dirty={temperature !== "" || maxTokens !== ""}
+        dirty={settingsDraft.temperature !== temperature || settingsDraft.maxTokens !== maxTokens}
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
               {t("common.cancel" as TK)}
             </Button>
-            <Button appearance="primary" onClick={() => setSettingsOpen(false)}>
+            <Button appearance="primary" disabled={!validTemperature || !validTokens} onClick={() => {
+              setTemperature(settingsDraft.temperature);
+              setMaxTokens(settingsDraft.maxTokens);
+              setSettingsOpen(false);
+            }}>
               {t("common.save" as TK)}
             </Button>
           </>
@@ -998,25 +1124,25 @@ function ChatPlayground() {
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
             {t("chat.personaHint" as TK)}
           </Text>
-          <Field label={t("chat.temperature" as TK)}>
+          <Field label={t("chat.temperature" as TK)} validationMessage={!validTemperature ? t("chat.invalidTemperature" as TK) : undefined}>
             <Input
-              value={temperature}
+              value={settingsDraft.temperature}
               type="number"
               min={0}
               max={2}
               step={0.1}
-              onChange={(_, d) => setTemperature(d.value)}
+              onChange={(_, d) => setSettingsDraft({ ...settingsDraft, temperature: d.value })}
               placeholder="0 – 2"
             />
           </Field>
-          <Field label={t("chat.maxTokens" as TK)}>
+          <Field label={t("chat.maxTokens" as TK)} validationMessage={!validTokens ? t("chat.invalidMaxTokens" as TK) : undefined}>
             <Input
-              value={maxTokens}
+              value={settingsDraft.maxTokens}
               type="number"
               min={1}
               max={32768}
-              step={256}
-              onChange={(_, d) => setMaxTokens(d.value)}
+              step={1}
+              onChange={(_, d) => setSettingsDraft({ ...settingsDraft, maxTokens: d.value })}
               placeholder={String(DEFAULT_MAX_TOKENS)}
             />
           </Field>

@@ -1,7 +1,7 @@
 {
   "name": "voidswitch-frontend",
   "private": true,
-  "version": "0.2.3-2026.12.29.4",
+  "version": "0.2.3-2026.12.29.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -25,9 +25,12 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.7",
     "remark-gfm": "^4.0.1",
-    "simple-icons": "^16.40.0"
+    "remark-parse": "^11.0.0",
+    "simple-icons": "^16.40.0",
+    "unified": "^11.0.5"
   },
   "devDependencies": {
+    "@types/mdast": "^4.0.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

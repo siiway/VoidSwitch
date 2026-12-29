@@ -101,7 +101,7 @@ func measureChatUsage(tx *gorm.DB, userID int) (database.ChatUsage, error) {
 	return u, err
 }
 
-func planChatCleanup(tx *gorm.DB, u database.ChatUsage, l chatLimits, protectID int) ([]int, database.ChatUsage, error) {
+func planChatCleanup(tx *gorm.DB, u database.ChatUsage, l chatLimits, protectIDs ...int) ([]int, database.ChatUsage, error) {
 	if u.Conversations <= l.MaxConversations && u.UsedBytes <= l.MaxBytes {
 		return nil, u, nil
 	}
@@ -111,9 +111,9 @@ func planChatCleanup(tx *gorm.DB, u database.ChatUsage, l chatLimits, protectID 
 			JOIN chat_conversations ref ON ref.user_id = r.user_id AND ref.persona_revision_id = r.id
 			WHERE r.user_id = ? AND NOT r.current GROUP BY r.id
 		) p ON p.id = c.persona_revision_id
-		WHERE c.user_id = ? AND c.id <> ? AND NOT EXISTS (
+		WHERE c.user_id = ? AND c.id NOT IN ? AND NOT EXISTS (
 			SELECT 1 FROM chat_runs r WHERE r.conversation_id = c.id AND `+activeChatRun+`)
-		ORDER BY c.last_activity_at, c.id`, u.UserID, u.UserID, protectID).Rows()
+		ORDER BY c.last_activity_at, c.id`, u.UserID, u.UserID, protectIDs).Rows()
 	if err != nil {
 		return nil, u, err
 	}
@@ -148,7 +148,7 @@ func (a *App) chatWrite(userID, protectID int, fn func(*gorm.DB) error) error {
 	return a.writeChatStorage(userID, &protectID, fn)
 }
 
-func (a *App) writeChatStorage(userID int, protectID *int, fn func(*gorm.DB) error) error {
+func (a *App) writeChatStorage(userID int, protectID *int, fn func(*gorm.DB) error, keepIDs ...int) error {
 	return a.GDB.Transaction(func(tx *gorm.DB) error {
 		prev := database.ChatUsage{UserID: userID}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&prev).Error; err != nil {
@@ -181,7 +181,7 @@ func (a *App) writeChatStorage(userID int, protectID *int, fn func(*gorm.DB) err
 			if l.AutoCleanup && (u.Conversations > prev.Conversations || u.UsedBytes > prev.UsedBytes) {
 				cleanupLimits := l
 				cleanupLimits.MaxBytes -= min(prev.ReservedBytes, u.ReservedBytes)
-				ids, u, err = planChatCleanup(tx, u, cleanupLimits, *protectID)
+				ids, u, err = planChatCleanup(tx, u, cleanupLimits, append(keepIDs, *protectID)...)
 				if err != nil {
 					return err
 				}

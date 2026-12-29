@@ -1,9 +1,31 @@
-import { Badge, Button, Spinner, Text, Tooltip, makeStyles, tokens } from "@fluentui/react-components";
-import { BotRegular, CheckmarkRegular, CopyRegular, PersonRegular } from "@fluentui/react-icons";
-import { useRef, useState } from "react";
+import {
+  Avatar,
+  Badge,
+  Button,
+  Spinner,
+  Text,
+  Tooltip,
+  makeStyles,
+  tokens,
+} from "@fluentui/react-components";
+import {
+  ArrowSyncRegular,
+  BotRegular,
+  BranchRegular,
+  CheckmarkRegular,
+  CopyRegular,
+  DeleteRegular,
+  DocumentCopyRegular,
+  DocumentTextRegular,
+} from "@fluentui/react-icons";
+import { useContext, useRef, useState } from "react";
 import Markdown from "react-markdown";
+import type { Nodes } from "mdast";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
+import { AuthContext } from "../../auth/AuthContext";
 import { writeClipboard } from "../../lib/clipboard";
 import type { Translations } from "../../i18n/locales/en";
 import { useNotify } from "../ui";
@@ -17,6 +39,17 @@ export interface ChatMessageItem {
   streaming?: boolean;
 }
 
+export interface ChatMessageUser {
+  id?: number;
+  name?: string | null;
+  username?: string | null;
+  email?: string | null;
+  sub?: string;
+  picture?: string | null;
+}
+
+export type ChatMessageAction = "fork" | "regenerate" | "delete";
+
 export function copyChatText(
   text: string,
   notify: ReturnType<typeof useNotify>,
@@ -27,14 +60,52 @@ export function copyChatText(
     .catch(() => notify(tFn("chat.copyFailed"), "Clipboard unavailable", "error"));
 }
 
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+function nodeText(node: Nodes): string {
+  switch (node.type) {
+    case "image":
+    case "imageReference":
+      return node.alt ?? "";
+    case "break":
+      return "\n";
+    case "list":
+      return node.children.map((item, index) => {
+        const marker = node.ordered ? `${(node.start ?? 1) + index}.` : "-";
+        const task = item.checked == null ? "" : item.checked ? "[x] " : "[ ] ";
+        return `${marker} ${task}${nodeText(item).replace(/\n/g, "\n  ")}`;
+      }).join("\n");
+    case "table":
+      return node.children.map(nodeText).join("\n");
+    case "tableRow":
+      return node.children.map(nodeText).join("  ");
+    case "root":
+    case "blockquote":
+    case "listItem": {
+      let previousEnd = 0;
+      return node.children.map((child) => {
+        if (child.type === "definition" || child.type === "thematicBreak") return "";
+        const gap = (child.position?.start.line ?? 0) - previousEnd;
+        const separator = previousEnd === 0 ? "" : gap > 1 ? "\n\n" : "\n";
+        previousEnd = child.position?.end.line ?? 0;
+        return separator + nodeText(child);
+      }).join("");
+    }
+    default:
+      if ("value" in node) return node.value;
+      return "children" in node ? node.children.map(nodeText).join("") : "";
+  }
+}
+
+export function markdownToPlainText(markdown: string): string {
+  return nodeText(markdownParser.parse(markdown.replace(/\r\n?/g, "\n")));
+}
+
 const useStyles = makeStyles({
   row: {
     display: "flex",
     columnGap: "14px",
     padding: "18px 4px",
-    ":hover .vs-copy": {
-      opacity: 1,
-    },
   },
   rowPinned: {
     backgroundColor: tokens.colorBrandBackground2,
@@ -45,14 +116,10 @@ const useStyles = makeStyles({
     flexShrink: 0,
     display: "grid",
     placeItems: "center",
-    width: "30px",
-    height: "30px",
+    width: "32px",
+    height: "32px",
     borderRadius: tokens.borderRadiusMedium,
-    fontSize: "17px",
-  },
-  avatarUser: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
+    fontSize: "18px",
   },
   avatarBot: {
     color: tokens.colorNeutralForegroundOnBrand,
@@ -67,12 +134,21 @@ const useStyles = makeStyles({
     marginBottom: "2px",
     flexWrap: "wrap",
   },
-  copyBtn: {
-    opacity: 0,
-    ":focus": { opacity: 1 },
-    "@media (hover: none)": { opacity: 1 },
-    transitionProperty: "opacity",
-    transitionDuration: tokens.durationFaster,
+  actions: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: "2px",
+    marginTop: "2px",
+    minHeight: "28px",
+  },
+  actionButton: {
+    minWidth: "32px",
+    minHeight: "32px",
+    "@media (pointer: coarse)": { minWidth: "40px", minHeight: "40px" },
+    padding: 0,
+    color: tokens.colorNeutralForeground3,
+    ":hover": { color: tokens.colorNeutralForeground1 },
   },
   userText: {
     whiteSpace: "pre-wrap",
@@ -224,35 +300,94 @@ function stateLabelKey(state: string | undefined) {
   return null;
 }
 
+function isGenerating(message: ChatMessageItem): boolean {
+  return (
+    message.streaming === true ||
+    message.state === "running" ||
+    message.state === "waiting"
+  );
+}
+
+export function chatMessageMenu(
+  message: ChatMessageItem,
+  hasAction: boolean,
+): { copyPlain: boolean; copyMarkdown: boolean; fork: boolean; regenerate: boolean; delete: boolean } {
+  const copy = message.content !== "";
+  const write =
+    hasAction &&
+    message.id != null && message.id > 0 &&
+    !isGenerating(message) &&
+    (message.role === "user" || message.role === "assistant");
+  return {
+    copyPlain: copy,
+    copyMarkdown: copy,
+    regenerate: write && message.role === "assistant",
+    fork: write,
+    delete: write,
+  };
+}
+
 export function ChatMessageRow({
   message,
   pinned = false,
+  user,
   onCopy,
+  onAction,
 }: {
   message: ChatMessageItem;
   pinned?: boolean;
-  onCopy: () => void;
+  user?: ChatMessageUser | null;
+  onCopy: (text: string) => void;
+  onAction?: (action: ChatMessageAction, message: ChatMessageItem) => void;
 }) {
   const styles = useStyles();
   const { t } = useTranslation();
   type TK = keyof Translations;
+  const auth = useContext(AuthContext);
+  const author = user !== undefined ? user : (auth?.user ?? null);
   const isUser = message.role === "user";
   const isPlain = isUser || message.role === "tool" || message.role === "system";
   const stateKey = stateLabelKey(message.state);
   const streaming = message.streaming === true;
+  const menu = chatMessageMenu(message, onAction != null);
+  const actions = [
+    { key: "copyPlain", icon: <DocumentTextRegular />, run: () => onCopy(markdownToPlainText(message.content)) },
+    { key: "copyMarkdown", icon: <DocumentCopyRegular />, run: () => onCopy(message.content) },
+    { key: "regenerate", icon: <ArrowSyncRegular />, run: () => onAction?.("regenerate", message) },
+    { key: "fork", icon: <BranchRegular />, run: () => onAction?.("fork", message) },
+    { key: "delete", icon: <DeleteRegular />, run: () => onAction?.("delete", message) },
+  ] as const;
+  const userLabel =
+    author?.name ||
+    author?.username ||
+    author?.email ||
+    author?.sub ||
+    (author?.id != null
+      ? t("chatActions.userFallback" as TK).replace("{id}", String(author.id))
+      : t("chat.you" as TK));
   return (
     <div
       className={`${styles.row} ${pinned ? styles.rowPinned : ""}`}
       data-message-id={message.id}
     >
-      <span className={`${styles.avatar} ${isUser ? styles.avatarUser : styles.avatarBot}`}>
-        {isUser ? <PersonRegular /> : <BotRegular />}
-      </span>
+      {isUser ? (
+        <span className={styles.avatar}>
+          <Avatar
+            name={userLabel}
+            image={author?.picture ? { src: author.picture } : undefined}
+            size={32}
+          />
+        </span>
+      ) : (
+        <span className={`${styles.avatar} ${styles.avatarBot}`}>
+          <BotRegular />
+        </span>
+      )}
       <div className={styles.rowMain}>
         <div className={styles.rowHead}>
           <Text size={200} weight="semibold">
-            {message.role === "user"
-              ? t("chat.you" as TK)
+            {isUser
+              ? userLabel
               : message.role === "assistant"
                 ? t("chat.assistant" as TK)
                 : message.role === "tool"
@@ -263,17 +398,6 @@ export function ChatMessageRow({
             <Badge appearance="tint" color="warning">
               {t(stateKey)}
             </Badge>
-          ) : null}
-          {message.content ? (
-            <Tooltip content={t("chat.copy" as TK)} relationship="label">
-              <Button
-                className={`${styles.copyBtn} vs-copy`}
-                appearance="subtle"
-                icon={<CopyRegular />}
-                onClick={onCopy}
-                aria-label={t("chat.copyMessage" as TK)}
-              />
-            </Tooltip>
           ) : null}
         </div>
         {isPlain ? (
@@ -292,6 +416,19 @@ export function ChatMessageRow({
             {t("chat.emptyMessage" as TK)}
           </Text>
         )}
+        {actions.some(({ key }) => menu[key]) ? (
+          <div className={styles.actions} role="group" aria-label={t("chatActions.menu" as TK)}>
+            {actions.map(({ key, icon, run }) => {
+              if (!menu[key]) return null;
+              const label = t(`chatActions.${key}` as TK);
+              return (
+                <Tooltip key={key} content={label} relationship="label">
+                  <Button className={styles.actionButton} appearance="subtle" icon={icon} onClick={run} aria-label={label} />
+                </Tooltip>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -301,10 +438,14 @@ export function ChatMessages({
   messages,
   pinnedId,
   onCopy,
+  onAction,
+  user,
 }: {
   messages: ChatMessageItem[];
   pinnedId?: number | null;
   onCopy: (text: string) => void;
+  onAction?: (action: ChatMessageAction, message: ChatMessageItem) => void;
+  user?: ChatMessageUser | null;
 }) {
   const styles = useStyles();
   return (
@@ -314,7 +455,9 @@ export function ChatMessages({
           key={message.key}
           message={message}
           pinned={pinnedId != null && message.id === pinnedId}
-          onCopy={() => onCopy(message.content)}
+          user={user}
+          onCopy={onCopy}
+          onAction={onAction}
         />
       ))}
     </div>

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
-import type { ChatConversation, ChatConversationMessage } from "../../api/types";
+import type { ChatConversation, ChatConversationMessage, User } from "../../api/types";
 import type { Translations } from "../../i18n/locales/en";
 import { queryFlag, queryNumber, useQueryState } from "../../lib/queryState";
 import { formatBytes } from "../../lib/formatNumber";
@@ -107,6 +107,14 @@ function ReviewContent({ userId, offset, setOffset, archived, setArchived }: {
   const thread = useRef<HTMLElement>(null);
   const limit = 50;
   const scope = { user_id: userId };
+  const users = useAsync<User[]>(
+    () => (user?.id === userId ? Promise.resolve([]) : api.get("/api/admin/users")),
+    [userId, user?.id],
+  );
+  const targetUser =
+    user?.id === userId
+      ? user
+      : (users.data?.find((item) => item.id === userId) ?? { id: userId });
 
   const list = useAsync<{ items: ChatConversation[]; total: number }>(
     () => api.get("/api/me/chat/conversations", {
@@ -255,6 +263,7 @@ function ReviewContent({ userId, offset, setOffset, archived, setArchived }: {
                 <ChatMessages
                   messages={items}
                   pinnedId={pinnedId}
+                  user={targetUser}
                   onCopy={(text) => copyChatText(text, notify, t)}
                 />
               )}

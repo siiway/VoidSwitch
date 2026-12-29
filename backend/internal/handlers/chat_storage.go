@@ -27,6 +27,8 @@ func (a *App) registerChatStorage(chat *gin.RouterGroup) {
 	chat.GET("/conversations", a.readChatStorage)
 	chat.GET("/conversations/:id", a.readChatStorage)
 	chat.GET("/conversations/:id/messages", a.readChatStorage)
+	chat.POST("/conversations/:id/messages/:messageID/fork", a.chatMessageAction)
+	chat.DELETE("/conversations/:id/messages/:messageID", a.chatMessageAction)
 	chat.GET("/usage", a.readChatStorage)
 	chat.POST("/conversations", a.mutateConversation)
 	chat.PATCH("/conversations/:id", a.mutateConversation)
