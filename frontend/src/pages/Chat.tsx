@@ -59,6 +59,14 @@ interface ModelOption {
   owned_by?: string;
 }
 
+interface ActiveRun {
+  run_id: number | null;
+  state: string;
+  content: string;
+  message_id: number | null;
+  pending: boolean;
+}
+
 const PAGE_LIMIT = 50;
 const lastPage = (total: number) => Math.floor(Math.max(0, total - 1) / PAGE_LIMIT) * PAGE_LIMIT;
 const DEFAULT_MAX_TOKENS = 4096;
@@ -122,6 +130,8 @@ const useStyles = makeStyles({
     flex: 1,
     minHeight: 0,
     overflowY: "auto",
+    overflowAnchor: "none",
+    scrollBehavior: "auto",
   },
   welcome: {
     minHeight: "100%",
@@ -207,6 +217,10 @@ function ChatPlayground() {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cancellableId, setCancellableId] = useState<number | null>(null);
+  const [checkingRun, setCheckingRun] = useState(selectedId != null);
+  const [snapshot, setSnapshot] = useState<ActiveRun | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [usage, setUsage] = useState<ChatStreamUsage | null>(null);
   const [live, setLive] = useState<ChatMessageItem[]>([]);
   const [liveHistory, setLiveHistory] = useState<ChatMessageItem[]>([]);
@@ -224,12 +238,15 @@ function ChatPlayground() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [revision, setRevision] = useState(0);
+  const [messageRevision, setMessageRevision] = useState(0);
   const refreshDetail = () => setRevision((value) => value + 1);
   const selectionRef = useRef(selectedId);
   const createdRef = useRef<number | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<number | null>(null);
+  const reconciledMessage = useRef<number | null>(null);
+  const cancelSent = useRef(false);
   const busyRef = useRef(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -245,9 +262,10 @@ function ChatPlayground() {
       return;
     }
     createdRef.current = null;
-    if (abortRef.current) stop();
+    reconciledMessage.current = null;
+    detach();
+    if (selectedId != null) watchRun(selectedId);
     setMessageOffset(0);
-    setLive([]);
     setStreamError(null);
     setUsage(null);
     setInput("");
@@ -317,10 +335,11 @@ function ChatPlayground() {
     if (messageOffset == null && pinnedId == null && page.total > PAGE_LIMIT) {
       page = await api.get<MessagePage>(path, { offset: lastPage(page.total), limit: PAGE_LIMIT });
     }
-    return { ...page, selectedId, pinnedId, sourceLogId, messageOffset };
-  }, [selectedId, messageOffset, pinnedId, sourceLogId]);
+    return { ...page, selectedId, pinnedId, sourceLogId, messageOffset, messageRevision };
+  }, [selectedId, messageOffset, pinnedId, sourceLogId, messageRevision]);
   const page =
     messages.data?.selectedId === selectedId &&
+    messages.data.messageRevision === messageRevision &&
     messages.data.messageOffset === messageOffset &&
     messages.data.pinnedId === pinnedId &&
     messages.data.sourceLogId === sourceLogId
@@ -333,6 +352,16 @@ function ChatPlayground() {
       .then(setStorageUsage)
       .catch(() => setStorageUsage(null));
   }, []);
+
+  useEffect(() => {
+    if (busy || checkingRun || pollError || !page || abortRef.current) return;
+    const stale = page.items.find((item) => item.role === "assistant" &&
+      (item.state === "running" || item.state === "waiting"));
+    if (!stale || reconciledMessage.current === stale.id) return;
+    reconciledMessage.current = stale.id;
+    messages.reload();
+    refreshDetail();
+  }, [busy, checkingRun, pollError, page, messages.reload]);
 
   useEffect(() => {
     usageRefresh();
@@ -350,9 +379,12 @@ function ChatPlayground() {
       const el = threadRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     }
-  }, [live, busy, page, messageOffset, pinnedId]);
+  }, [live, busy, page, messageOffset, pinnedId, snapshot?.content]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useLayoutEffect(() => () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
 
   const serverItems: ChatMessageItem[] = (page?.items ?? []).map((message) => ({
     key: message.id,
@@ -362,8 +394,25 @@ function ChatPlayground() {
     state: message.state,
   }));
   const displayItems = live.length ? [...liveHistory, ...live] : serverItems;
+  if (snapshot && !live.length) {
+    const index = page?.items.findIndex((item) => item.role === "assistant" && (
+      item.id === snapshot.message_id || item.run_id === snapshot.run_id ||
+      (item.run_id == null && item.state === "running")
+    )) ?? -1;
+    const previous = serverItems[index];
+    const reply: ChatMessageItem = {
+      key: previous?.key ?? snapshot.message_id ?? `run-${snapshot.run_id}`,
+      id: previous?.id ?? snapshot.message_id ?? undefined,
+      role: "assistant",
+      content: previous?.content.startsWith(snapshot.content) ? previous.content : snapshot.content,
+      streaming: true,
+    };
+    if (index < 0) displayItems.push(reply);
+    else displayItems[index] = reply;
+  }
   const isArchived = active?.archived_at != null;
   const locked =
+    checkingRun ||
     saving ||
     isArchived ||
     (selectedId != null &&
@@ -377,18 +426,108 @@ function ChatPlayground() {
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   }
 
-  function stop() {
+  function detach() {
     abortRef.current?.abort();
-    const runId = runIdRef.current;
-    if (runId != null) {
-      api.post(`/api/me/chat/runs/${runId}/cancel`).catch(() => {});
+    abortRef.current = null;
+    runIdRef.current = null;
+    busyRef.current = false;
+    setCancellableId(null);
+    cancelSent.current = false;
+    setBusy(false);
+    setCheckingRun(false);
+    setPollError(null);
+    setSnapshot(null);
+    setLive([]);
+    setLiveHistory([]);
+  }
+
+  function finishRun() {
+    detach();
+    setMessageOffset(null);
+    setMessageRevision((value) => value + 1);
+    refreshDetail();
+    list.reload();
+    usageRefresh();
+  }
+
+  function stop() {
+    const runId = cancellableId;
+    if (runId == null || runIdRef.current !== runId || cancelSent.current) return;
+    cancelSent.current = true;
+    api.post(`/api/me/chat/runs/${runId}/cancel`).catch((error) => {
+      if (runIdRef.current !== runId) return;
+      cancelSent.current = false;
+      notify(t("chat.requestFailed" as TK), error instanceof Error ? error.message : String(error), "error");
+    });
+  }
+
+  function watchRun(id: number, partial = "", unconfirmed = false) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setCheckingRun(true);
+    let timer: number | undefined;
+    let delay = 1200;
+    let previous: ActiveRun | null = null;
+    controller.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+
+    async function poll() {
+      timer = window.setTimeout(() => setPollError(t("chat.requestFailed" as TK)), 15000);
+      try {
+        const run = await api.get<ActiveRun>(`/api/me/chat/conversations/${id}/active-run`);
+        if (controller.signal.aborted) return;
+        setPollError(null);
+        if (run.run_id == null) {
+          if (!previous && unconfirmed) {
+            setStreamError(t("chat.runIncomplete" as TK));
+          }
+          if (busyRef.current) finishRun();
+          else detach();
+          return;
+        }
+        if (runIdRef.current != null && runIdRef.current !== run.run_id) {
+          partial = "";
+          cancelSent.current = false;
+        }
+        if (previous?.run_id !== run.run_id) {
+          setMessageOffset(null);
+          messages.reload();
+          setLive([]);
+          setLiveHistory([]);
+        }
+        if (run.pending && (!previous?.pending || previous.run_id !== run.run_id)) setGrantsOpen(true);
+        runIdRef.current = run.run_id;
+        setCancellableId(run.run_id);
+        busyRef.current = true;
+        setBusy(true);
+        setCheckingRun(false);
+        if (!partial.startsWith(run.content)) partial = run.content;
+        const unchanged = previous?.run_id === run.run_id && previous.content === run.content &&
+          previous.pending === run.pending && previous.state === run.state;
+        delay = unchanged ? Math.min(delay * 2, 4800) : 1200;
+        if (!unchanged) setSnapshot({ ...run, content: partial });
+        previous = run;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+          detach();
+          setPollError(error.message);
+          setCheckingRun(true);
+          return;
+        }
+        setPollError(error instanceof Error ? error.message : String(error));
+        delay = Math.min(delay * 2, 9600);
+      } finally {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(poll, delay);
     }
+    void poll();
   }
 
   function newChat() {
     setHistoryOpen(false);
-    if (busy) stop();
-    setLive([]);
+    detach();
+    createdRef.current = null;
     setUsage(null);
     setInput("");
     setStreamError(null);
@@ -401,12 +540,6 @@ function ChatPlayground() {
   function selectConversation(id: number) {
     setHistoryOpen(false);
     if (selectedId === id) return;
-    if (busy) stop();
-    setLive([]);
-    setUsage(null);
-    setInput("");
-    setStreamError(null);
-    setMessageOffset(0);
     patchQuery({ conversation: id, message: null, request_log_id: null });
   }
 
@@ -431,6 +564,10 @@ function ChatPlayground() {
     setStreamError(null);
     atBottomRef.current = true;
     let conv = active;
+    let streamState: string | undefined;
+    let partial = "";
+    let submitted = false;
+    const handshake = window.setTimeout(() => controller.abort(), 15000);
     try {
       if (selectedId == null) {
         const response = await api.stream(
@@ -446,6 +583,7 @@ function ChatPlayground() {
         if (!current()) return;
         createdRef.current = conv.id;
         setOffset(0);
+        list.reload();
         patchQuery({ conversation: conv.id, message: null, request_log_id: null, archived: null });
       } else if (pinnedId != null) {
         patchQuery({ message: null, request_log_id: null });
@@ -472,12 +610,13 @@ function ChatPlayground() {
       if (temperatureValue != null && Number.isFinite(temperatureValue)) body.temperature = temperatureValue;
       if (maxTokensValue != null && Number.isFinite(maxTokensValue)) body.max_tokens = maxTokensValue;
 
+      submitted = true;
       const res = await api.stream(`/api/me/chat/conversations/${conv.id}/runs`, body, controller.signal);
       if (!res.body) throw new Error("Empty response stream.");
-      let streamState: string | undefined;
       await consumeChatStream(res.body, controller.signal, {
         onDelta: (delta) => {
           if (!current()) return;
+          partial += delta;
           setLive((prev) => {
             const next = [...prev];
             const last = next[next.length - 1];
@@ -492,7 +631,11 @@ function ChatPlayground() {
         },
         onEvent: (event) => {
           if (!current()) return;
-          if (event.run_id != null) runIdRef.current = event.run_id;
+          if (event.run_id != null) {
+            window.clearTimeout(handshake);
+            runIdRef.current = event.run_id;
+            setCancellableId(event.run_id);
+          }
           if (event.state) streamState = event.state;
           if (event.error) setStreamError(event.error);
           if (event.tool || event.approval_id != null) {
@@ -500,12 +643,12 @@ function ChatPlayground() {
           }
         },
       });
-      if (current() && streamState && streamState !== "completed" && streamState !== "cancelled") {
+      if (current() && (streamState === "failed" || streamState === "interrupted")) {
         setStreamError((prev) => prev ?? t("chat.runIncomplete" as TK));
       }
     } catch (e) {
-      if (current()) {
-        if (runIdRef.current == null) setInput((value) => value || text);
+      if (current() && (!submitted || e instanceof ApiError)) {
+        if (e instanceof ApiError && e.status < 500) setInput((value) => value || text);
         if (e instanceof ApiError && e.status === 409) {
           notify(t("chat.requestFailed" as TK), e.message, "warning");
         } else {
@@ -513,20 +656,13 @@ function ChatPlayground() {
         }
       }
     } finally {
+      window.clearTimeout(handshake);
       if (abortRef.current === controller) {
-        abortRef.current = null;
-        runIdRef.current = null;
-        busyRef.current = false;
-        setBusy(false);
-        setLive([]);
-        setLiveHistory([]);
-        if (conv && (selectionRef.current === conv.id || createdRef.current === conv.id)) {
-          setMessageOffset(null);
-          messages.reload();
-          refreshDetail();
-        }
-        list.reload();
-        usageRefresh();
+        if (!conv || !submitted) {
+          if (controller.signal.aborted) setStreamError(t("chat.requestFailed" as TK));
+          detach();
+        } else if (streamState && ["completed", "cancelled", "failed", "interrupted"].includes(streamState)) finishRun();
+        else watchRun(conv.id, partial, runIdRef.current == null);
       }
     }
   }
@@ -646,7 +782,7 @@ function ChatPlayground() {
           error={list.error}
           selectedId={selectedId}
           archived={archived}
-          busy={busy || saving}
+          busy={saving}
           usage={storageUsage}
           onArchivedChange={(next) => {
             setArchived(next);
@@ -655,20 +791,21 @@ function ChatPlayground() {
           onSelect={selectConversation}
           onNew={newChat}
           onRefresh={() => {
+            if (selectedId != null && !abortRef.current) watchRun(selectedId);
             list.reload();
             refreshDetail();
             messages.reload();
             usageRefresh();
           }}
           onPage={setOffset}
-          onRename={(conversation) => {
+          onRename={busy ? undefined : (conversation) => {
             setRenameFor(conversation);
             setRenameTitle(conversation.title);
           }}
-          onArchive={(conversation) =>
+          onArchive={busy ? undefined : (conversation) =>
             void setConversationArchived(conversation, conversation.archived_at == null)
           }
-          onDelete={(conversation) => void deleteConversation(conversation)}
+          onDelete={busy ? undefined : (conversation) => void deleteConversation(conversation)}
         />
         <div className={styles.main}>
           <div className={styles.header}>
@@ -703,7 +840,7 @@ function ChatPlayground() {
                   appearance="subtle"
                   icon={<ChatAddRegular />}
                   onClick={newChat}
-                  disabled={busy || saving}
+                  disabled={saving}
                   aria-label={t("chat.newChat" as TK)}
                 />
               </Tooltip>
@@ -737,9 +874,27 @@ function ChatPlayground() {
               <Text size={200}>{modelsError}</Text>
             </div>
           ) : null}
-          {streamError ? (
+          {streamError || pollError ? (
             <MessageBar intent="warning" style={{ marginBottom: 8 }}>
-              <MessageBarBody>{streamError}</MessageBarBody>
+              <MessageBarBody>
+                {pollError || streamError}
+                {pollError && selectedId != null && (
+                  <Tooltip content={t("common.refresh" as TK)} relationship="label">
+                    <Button
+                      appearance="subtle"
+                      icon={<ArrowSyncRegular />}
+                      aria-label={t("common.refresh" as TK)}
+                      onClick={() => {
+                        abortRef.current?.abort();
+                        setPollError(null);
+                        watchRun(selectedId, snapshot?.content);
+                        refreshDetail();
+                        messages.reload();
+                      }}
+                    />
+                  </Tooltip>
+                )}
+              </MessageBarBody>
             </MessageBar>
           ) : null}
           {selectedId != null && sourceLogId != null ? (
@@ -766,10 +921,10 @@ function ChatPlayground() {
               <MessageBarBody>{t("chat.archivedHint" as TK)}</MessageBarBody>
             </MessageBar>
           ) : null}
-          <div className={styles.threadScroll} ref={threadRef} onScroll={onThreadScroll}>
-            {selectedId != null && !live.length && threadError ? (
+          <div className={styles.threadScroll} ref={threadRef} onScroll={onThreadScroll} role="log">
+            {selectedId != null && !live.length && !snapshot && threadError ? (
               <ErrorText error={threadError} />
-            ) : selectedId != null && !live.length && !page ? (
+            ) : selectedId != null && !live.length && !snapshot && !page ? (
               <Loading />
             ) : displayItems.length === 0 ? (
               <div className={styles.welcome}>
@@ -816,8 +971,8 @@ function ChatPlayground() {
             onInputChange={setInput}
             onSend={() => void send()}
             onStop={stop}
-            busy={busy}
-            disabled={locked && !busy}
+            busy={busy && cancellableId != null}
+            disabled={busy ? cancellableId == null : locked}
             inputRef={composerRef}
           />}
         </div>

@@ -10,6 +10,10 @@ Conversations are stored on the server and isolated per account. Chat requests s
 2. Select a model you are allowed to call.
 3. Type a message and send it. Responses stream in real time, and you can stop generation at any time.
 
+Once the server accepts your message, generation continues if you refresh, switch conversations or close the page. Reopen the conversation to see progress. Background generation still counts toward your usage. To cancel it, select **Stop** in that conversation. Only one response can run at a time in each conversation.
+
+Leaving the page never approves a tool request. Return before the approval expires to respond. An upstream failure, timeout or service restart can interrupt generation. Saved partial responses remain in the conversation history.
+
 Open **Conversations** to the left of the model selector to switch conversations or check usage. Use **More chat actions** on the right to adjust generation settings, manage chat resources, review permissions and approvals, or refresh the model list.
 
 ::: tip

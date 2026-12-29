@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -49,10 +48,45 @@ func (in chatRunInput) valid() bool {
 
 func (a *App) registerChatRuns(chat *gin.RouterGroup) {
 	chat.POST("/conversations/:id/runs", a.startChatRun)
+	chat.GET("/conversations/:id/active-run", a.activeChatRun)
 	chat.POST("/runs/:id/cancel", a.cancelChatRun)
 	if a.Tasks != nil {
 		a.Tasks.Register(&tasks.Task{Name: "chat_run_recovery", MinInterval: 30, Tick: a.recoverChatRuns})
 	}
+}
+
+func (a *App) activeChatRun(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		a.fail(c, 400, "Invalid conversation ID.")
+		return
+	}
+	var snapshot struct {
+		RunID     *int   `json:"run_id"`
+		State     string `json:"state"`
+		Content   string `json:"content"`
+		MessageID *int   `json:"message_id"`
+		Pending   bool   `json:"pending"`
+	}
+	now := time.Now().UTC()
+	err = a.GDB.WithContext(c.Request.Context()).Table("chat_conversations AS conv").
+		Select(`r.id AS run_id, COALESCE(r.state, 'idle') AS state, COALESCE(m.content, '') AS content, r.message_id,
+			EXISTS (SELECT 1 FROM chat_approvals p WHERE p.run_id = r.id AND p.user_id = conv.user_id
+			AND p.conversation_id = conv.id AND p.state = 'pending' AND p.expires_at > ?) AS pending`, now).
+		Joins(`LEFT JOIN chat_runs r ON r.conversation_id = conv.id AND r.user_id = conv.user_id
+			AND r.state IN ('running','waiting') AND r.lease_until > ?`, now).
+		Joins("LEFT JOIN chat_messages m ON m.id = r.message_id AND m.run_id = r.id AND m.conversation_id = conv.id").
+		Where("conv.id = ? AND conv.user_id = ?", id, core.GetUser(c).User.ID).Take(&snapshot).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		a.fail(c, 404, "Conversation not found.")
+		return
+	}
+	if err != nil {
+		a.internal(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(200, snapshot)
 }
 
 func (a *App) beginChatRun(userID, id int, in chatRunInput) (database.ChatConversation, database.ChatRun, error) {
@@ -160,22 +194,18 @@ func (a *App) startChatRun(c *gin.Context) {
 		chatRunEnd(c, run.ID, run.State, "")
 		return
 	}
-	ctx, cancel := context.WithTimeout(services.WithChatLink(c.Request.Context(), id, run.MessageID, run.ID), 10*time.Minute)
-	c.Request = c.Request.WithContext(ctx)
+	client := c.Request.Context()
+	ctx, cancel := context.WithTimeout(services.WithChatLink(context.WithoutCancel(client), id, run.MessageID, run.ID), 10*time.Minute)
+	original := c.Request
+	c.Request = original.WithContext(ctx)
+	defer func() { c.Request = original }()
+	stream := newChatStream(client, c.Writer)
+	defer stream.finish()
+	c.Set("chatRunWriter", stream)
 	done := make(chan struct{})
-	var mu sync.Mutex
-	c.Set("chatRunWriter", &mu)
 	go func() {
 		defer close(done)
-		a.watchChatRun(ctx, cancel, run.ID, func() error {
-			mu.Lock()
-			defer mu.Unlock()
-			if _, err := io.WriteString(c.Writer, ": ping\n\n"); err != nil {
-				return err
-			}
-			c.Writer.Flush()
-			return nil
-		})
+		a.watchChatRun(ctx, cancel, run.ID)
 	}()
 	state, detail := "failed", "Generation failed."
 	defer func() {
@@ -193,7 +223,6 @@ func (a *App) startChatRun(c *gin.Context) {
 		chatRunEnd(c, run.ID, actual, detail)
 	}()
 	if err := chatRunEvent(c, gin.H{"run_id": run.ID, "state": "running"}); err != nil {
-		state = "cancelled"
 		return
 	}
 	err = a.generateChat(c, conv, run, in)
@@ -231,20 +260,11 @@ func chatRunHeaders(c *gin.Context) {
 }
 
 func chatRunEvent(c *gin.Context, event any) error {
-	if lock, ok := c.Get("chatRunWriter"); ok {
-		mu := lock.(*sync.Mutex)
-		mu.Lock()
-		defer mu.Unlock()
-	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
-	if _, err = fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
-		return err
-	}
-	c.Writer.Flush()
-	return nil
+	return chatRunWrite(c, fmt.Sprintf("data: %s\n\n", data))
 }
 
 func chatRunEnd(c *gin.Context, id int, state, detail string) {
@@ -253,26 +273,19 @@ func chatRunEnd(c *gin.Context, id int, state, detail string) {
 		event["error"] = detail
 	}
 	if chatRunEvent(c, event) == nil {
-		if _, err := io.WriteString(c.Writer, "data: [DONE]\n\n"); err == nil {
-			c.Writer.Flush()
+		if err := chatRunWrite(c, "data: [DONE]\n\n"); err != nil {
+			return
 		}
 	}
 }
 
-func (a *App) watchChatRun(ctx context.Context, cancel context.CancelFunc, id int, ping func() error) {
+func (a *App) watchChatRun(ctx context.Context, cancel context.CancelFunc, id int) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	heartbeat := time.NewTicker(15 * time.Second)
-	defer heartbeat.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-heartbeat.C:
-			if ping() != nil {
-				cancel()
-				return
-			}
 		case now := <-ticker.C:
 			q := a.GDB.WithContext(ctx).Model(&database.ChatRun{}).Where("id = ? AND state IN ('running','waiting') AND lease_until > ?", id, now).Update("lease_until", now.Add(chatLease))
 			if q.Error != nil || q.RowsAffected != 1 {

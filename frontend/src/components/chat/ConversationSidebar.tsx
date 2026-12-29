@@ -183,7 +183,6 @@ export function ConversationSidebar({
   return (
     <OverlayDrawer
       position="start"
-      size="small"
       open={!!mobileOpen}
       onOpenChange={(_, data) => {
         if (!data.open) close?.();
@@ -223,7 +222,6 @@ export function ConversationSidebar({
                 appearance="primary"
                 icon={<AddRegular />}
                 onClick={onNew}
-                disabled={busy}
                 aria-label={t("chat.newChat" as TK)}
               />
             </Tooltip>
@@ -249,11 +247,10 @@ export function ConversationSidebar({
                   className={styles.itemMain}
                   aria-current={selectedId === conversation.id ? "true" : undefined}
                   onClick={() => onSelect(conversation.id)}
-                  disabled={busy && selectedId !== conversation.id}
                 >
                   <span className={styles.title}>{conversation.title}</span>
                   <span className={styles.meta}>
-                    {conversation.model} · {new Date(conversation.last_activity_at).toLocaleString()}
+                    {new Date(conversation.last_activity_at).toLocaleString()}
                   </span>
                 </Button>
                 {!readOnly ? (

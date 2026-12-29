@@ -2,11 +2,16 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/siiway/voidswitch/internal/database"
 	"github.com/siiway/voidswitch/internal/services"
@@ -46,6 +51,186 @@ func stubRunRounds(t *testing.T, frames ...string) *[]*services.DispatchRequest 
 
 const runPartial = `data: {"choices":[{"delta":{"content":"你好"}}]}` + "\n\n"
 const runFinished = runPartial + `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+
+type stalledChatWriter struct {
+	gin.ResponseWriter
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w *stalledChatWriter) WriteString(string) (int, error) {
+	close(w.started)
+	<-w.release
+	return 0, io.ErrClosedPipe
+}
+
+type deadlineChatWriter struct{ *stalledChatWriter }
+
+func (deadlineChatWriter) SetWriteDeadline(time.Time) error { return nil }
+
+func TestChatRunUnsupportedDeadline(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	w := &stalledChatWriter{ResponseWriter: c.Writer, started: make(chan struct{}), release: make(chan struct{})}
+	defer close(w.release)
+	c.Writer = w
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		chatRunEnd(c, 1, "completed", "")
+		s := newChatStream(context.Background(), w)
+		s.frames <- "initial"
+		s.finish()
+	}()
+	select {
+	case <-w.started:
+		t.Fatal("write attempted without a deadline")
+	case <-time.After(time.Second):
+		t.Fatal("stream cleanup blocked")
+	case <-done:
+	}
+}
+
+func TestChatRunHTTPDeadline(t *testing.T) {
+	f, _, path := runFixture(t)
+	stubRunRounds(t, runFinished)
+	server := httptest.NewServer(f.router)
+	defer server.Close()
+	req, err := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(runInputJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = f.browserRequest(t, "POST", path, runInputJSON, f.member).Header
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || !strings.Contains(string(body), "你好") || !strings.Contains(string(body), "[DONE]") {
+		t.Fatal(string(body), err)
+	}
+}
+
+func TestChatRunStalledWriter(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	w := &stalledChatWriter{ResponseWriter: c.Writer, started: make(chan struct{}), release: make(chan struct{})}
+	s := newChatStream(context.Background(), deadlineChatWriter{w})
+	c.Set("chatRunWriter", s)
+	defer s.finish()
+	defer close(w.release)
+	if err := chatRunWrite(c, "initial"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.started:
+	case <-time.After(time.Second):
+		t.Fatal("writer did not start")
+	}
+	result := make(chan error, 1)
+	go func() {
+		for range cap(s.frames) + 2 {
+			if err := chatRunWrite(c, "delta"); err != nil {
+				result <- err
+				return
+			}
+		}
+		result <- nil
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stalled client blocked generation")
+	}
+}
+
+func TestChatRunDisconnect(t *testing.T) {
+	for _, state := range []string{"completed", "cancelled"} {
+		t.Run(state, func(t *testing.T) {
+			f, id, path := runFixture(t)
+			active := strings.TrimSuffix(path, "runs") + "active-run"
+			reader, writer := io.Pipe()
+			old := newGatewayDispatcher
+			started := make(chan context.Context, 1)
+			newGatewayDispatcher = func(req *services.DispatchRequest) gatewayDispatcher {
+				started <- req.Ctx
+				return stubDispatcher{res: &services.DispatchResult{StatusCode: 200, Stream: reader, Usage: services.Usage{TotalTokens: 3}}}
+			}
+			client, disconnect := context.WithCancel(context.Background())
+			req := f.browserRequest(t, "POST", path, runInputJSON, f.member).WithContext(client)
+			done := make(chan struct{})
+			go func() { defer close(done); f.serve(req) }()
+			defer func() {
+				disconnect()
+				if err := writer.Close(); err != nil {
+					t.Error(err)
+				}
+				<-done
+				newGatewayDispatcher = old
+			}()
+			var ctx context.Context
+			select {
+			case ctx = <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("dispatch not started")
+			}
+			disconnect()
+			if ctx.Err() != nil {
+				t.Fatal(ctx.Err())
+			}
+			for _, part := range []string{runPartial, "\n"} {
+				if _, err := io.WriteString(writer, part); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.serve(f.browserRequest(t, "GET", active, "", f.owner)); got.Code != 404 {
+				t.Fatal(got.Body)
+			}
+			link := services.ChatLinkFromContext(ctx)
+			got := f.serve(f.browserRequest(t, "GET", active, "", f.member))
+			var snapshot map[string]any
+			if err := json.Unmarshal(got.Body.Bytes(), &snapshot); err != nil || snapshot["run_id"] != float64(link.RunID) || snapshot["message_id"] != float64(link.MessageID) || snapshot["content"] != "你好" || snapshot["state"] != "running" || snapshot["pending"] != false {
+				t.Fatal(got.Body, err)
+			}
+			want := "你好"
+			if state == "cancelled" {
+				approval := database.ChatApproval{RunID: link.RunID, ConversationID: id, UserID: f.member.ID, State: "pending", ExpiresAt: time.Now().UTC().Add(time.Minute)}
+				if err := f.app.GDB.Create(&approval).Error; err != nil {
+					t.Fatal(err)
+				}
+				if got := f.serve(f.browserRequest(t, "GET", active, "", f.member)); !strings.Contains(got.Body.String(), `"pending":true`) {
+					t.Fatal(got.Body)
+				}
+				stop := fmt.Sprintf("/api/me/chat/runs/%d/cancel", link.RunID)
+				if got := f.serve(f.browserRequest(t, "POST", stop, "", f.member)); got.Code != 200 {
+					t.Fatal(got.Body)
+				}
+			} else {
+				want += "你好"
+				if _, err := io.WriteString(writer, runFinished); err != nil {
+					t.Fatal(err)
+				}
+				if err := writer.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-done:
+			case <-time.After(6 * time.Second):
+				t.Fatal("generation did not stop")
+			}
+			var msg database.ChatMessage
+			if err := f.app.GDB.First(&msg, link.MessageID).Error; err != nil || msg.State != state || msg.Content != want {
+				t.Fatal(msg, err)
+			}
+			if got := f.serve(f.browserRequest(t, "GET", active, "", f.member)); !strings.Contains(got.Body.String(), `"run_id":null`) {
+				t.Fatal(got.Body)
+			}
+		})
+	}
+}
 
 func TestChatRunAccess(t *testing.T) {
 	f, _, path := runFixture(t)
