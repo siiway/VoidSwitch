@@ -1406,7 +1406,7 @@ export function ProviderKeys() {
               description={t((rows.length ? "common.emptyResultsDesc" : "providerKeys.emptyDesc") as TK)}
             />
           ) : (
-        <DataTable ariaLabel={t("providerKeys.title" as TK)}>
+        <DataTable ariaLabel={t("providerKeys.title" as TK)} minWidth={820}>
           <TableHeader>
             <TableRow>
               {isStaff && (

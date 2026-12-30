@@ -41,7 +41,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
-import { useOverlayModePreference, useResetPreferences } from "../lib/prefs";
 import { buildLabel, useSiteConfig } from "../site/SiteConfigContext";
 import { LANGUAGES } from "../i18n";
 import type { TranslationKey } from "../i18n/keys";
@@ -277,8 +276,6 @@ function LayoutContent() {
   const styles = useStyles();
   const { t, i18n } = useTranslation();
   const { user, isStaff, isOwner, isRoleGroupAdmin, logout } = useAuth();
-  const [overlayMode, setOverlayMode] = useOverlayModePreference();
-  const resetPreferences = useResetPreferences();
   const { config } = useSiteConfig();
   const location = useLocation();
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
@@ -297,6 +294,46 @@ function LayoutContent() {
   }, []);
   const palette = useCommandPalette();
   useShortcuts();
+
+  // On a phone a horizontal swipe across the page — anywhere that is not a
+  // table / input / dialog — opens the sidebar drawer, and swiping again on
+  // the open drawer closes it. The drawer keeps its slide transition.
+  useEffect(() => {
+    if (!narrow) return;
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) { tracking = false; return; }
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      tracking = true;
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (!tracking || e.changedTouches.length < 1) return;
+      tracking = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      const target = e.target as Element | null;
+      if (target?.closest("table, input, textarea, select, .fui-DialogSurface, [role='dialog']")) return;
+      // Right swipe opens the drawer from the page; a left swipe anywhere
+      // while the drawer is open closes it (the open drawer covers the page
+      // except for its right edge, so touchstart usually lands on the drawer).
+      setDrawerOpen((open) => {
+        if (open) return dx < 0 ? false : open;
+        return dx > 0;
+      });
+    };
+    window.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchend", onEnd, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onStart);
+      window.removeEventListener("touchend", onEnd);
+    };
+  }, [narrow]);
 
   // Any navigation closes the drawer: a link in it, the palette, back.
   useEffect(() => {
@@ -372,11 +409,6 @@ function LayoutContent() {
           <MenuPanelRow label={t("theme.label")}>
             <ThemeSwitch label={t("theme.label")} />
           </MenuPanelRow>
-          <MenuPanelRow label={t("nav.formStyle")}>
-            <Segmented label={t("nav.formStyle")} value={overlayMode}
-              options={[{ value: "popup", label: t("nav.popup") }, { value: "drawer", label: t("nav.drawer") }]}
-              onChange={(mode) => setOverlayMode(mode === "drawer" ? "drawer" : "popup")} />
-          </MenuPanelRow>
           <MenuPanelRow label={t("nav.language")}>
             <Segmented
               label={t("nav.language")}
@@ -385,7 +417,6 @@ function LayoutContent() {
               onChange={(language) => void i18n.changeLanguage(language)}
             />
           </MenuPanelRow>
-          <MenuPanelButton onClick={resetPreferences}>{t("nav.resetPreferences")}</MenuPanelButton>
           <MenuPanelDivider />
           <MenuPanelButton
             icon={<BookOpenRegular />}

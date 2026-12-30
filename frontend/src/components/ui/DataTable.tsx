@@ -70,12 +70,24 @@ const useStyles = makeStyles({
       // a cell that should stay on one line takes the `nowrap` class from
       // `useCellClasses`.
       overflowWrap: "anywhere",
+      // On a phone a long id wraps one character at a time and turns a row
+      // into a tall column. Let the table scroll sideways instead (each
+      // non-columnOptions table gets a minWidth) and clip what is still too
+      // long.
+      "@media (max-width: 640px)": {
+        overflowWrap: "normal",
+      },
     },
     "& td > *, & th > *": { minWidth: 0 },
     // The resize handle sits on the cell's inline-end edge, 16px wide; the
     // same gutter on the header and body cells keeps the label above the
     // values under it.
-    "& th, & td": { paddingInlineEnd: "16px" },
+    "& td, & th": { paddingInlineEnd: "16px" },
+    // A phone has a third of the width for the same columns: tighten the
+    // cell gutters as well so the minWidth has a chance to fit.
+    "@media (max-width: 640px)": {
+      "& th, & td": { paddingInlineEnd: "8px", paddingInlineStart: "8px" },
+    },
     "& td[data-column-id='actions'], & th[data-column-id='actions']": {
       textAlign: "end",
     },

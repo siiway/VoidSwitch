@@ -945,7 +945,7 @@ export function ChatResources({ revisionId, onChange, disabled }: ChatResourcesP
               description={t("chatResources.personaEmptyDesc" as TK)}
             />
           ) : (
-            <DataTable ariaLabel={t("chatResources.tabPersonas" as TK)}>
+            <DataTable ariaLabel={t("chatResources.tabPersonas" as TK)} minWidth={640}>
               <TableHeader>
                 <TableRow>
                   <TableHeaderCell>{t("chatResources.personaName" as TK)}</TableHeaderCell>
@@ -1031,7 +1031,7 @@ export function ChatResources({ revisionId, onChange, disabled }: ChatResourcesP
               description={t("chatResources.skillEmptyDesc" as TK)}
             />
           ) : (
-            <DataTable ariaLabel={t("chatResources.tabSkills" as TK)}>
+            <DataTable ariaLabel={t("chatResources.tabSkills" as TK)} minWidth={640}>
               <TableHeader>
                 <TableRow>
                   <TableHeaderCell>{t("chatResources.skillName" as TK)}</TableHeaderCell>
@@ -1139,7 +1139,7 @@ export function ChatResources({ revisionId, onChange, disabled }: ChatResourcesP
               description={t("chatResources.mcpEmptyDesc" as TK)}
             />
           ) : (
-            <DataTable ariaLabel={t("chatResources.tabMcp" as TK)}>
+            <DataTable ariaLabel={t("chatResources.tabMcp" as TK)} minWidth={520}>
               <TableHeader>
                 <TableRow>
                   <TableHeaderCell>{t("chatResources.mcpName" as TK)}</TableHeaderCell>
@@ -1233,7 +1233,7 @@ export function ChatResources({ revisionId, onChange, disabled }: ChatResourcesP
               description={t("chatResources.catalogEmptyDesc" as TK)}
             />
           ) : (
-            <DataTable ariaLabel={t("chatResources.tabCatalog" as TK)}>
+            <DataTable ariaLabel={t("chatResources.tabCatalog" as TK)} minWidth={760}>
               <TableHeader>
                 <TableRow>
                   <TableHeaderCell>{t("chatResources.catalogName" as TK)}</TableHeaderCell>

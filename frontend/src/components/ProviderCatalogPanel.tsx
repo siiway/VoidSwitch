@@ -483,7 +483,7 @@ function CatalogTab({
         onSync={onSync}
       />
 
-      <DataTable ariaLabel={t("providerCatalog.models" as TK)}>
+      <DataTable ariaLabel={t("providerCatalog.models" as TK)} minWidth={680}>
         <TableHeader>
           <TableRow>
             <TableHeaderCell>{t("providerCatalog.modelId" as TK)}</TableHeaderCell>

@@ -19,6 +19,8 @@ import {
   Text,
   Textarea,
   Tooltip,
+  makeStyles,
+  mergeClasses,
   tokens,
 } from "@fluentui/react-components";
 import {
@@ -39,7 +41,7 @@ import {
   SettingsRegular,
 } from "@fluentui/react-icons";
 import type { BadgeProps } from "@fluentui/react-components";
-import { makeStyles } from "@fluentui/react-components";
+import { useCanvasClass } from "@siiway/ui-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
@@ -237,6 +239,23 @@ const useStyles = makeStyles({
     gap: "4px 16px",
     fontSize: tokens.fontSizeBase200,
     minWidth: 0,
+  },
+  // The request-id box shares a row with the column chooser and three action
+  // buttons on a phone; a narrower box keeps the buttons from pushing it off.
+  idInput: {
+    width: "112px",
+    minWidth: 0,
+    "@media (max-width: 640px)": { width: "64px" },
+  },
+  // The filter/search bar stays under the top edge while the table scrolls;
+  // the opaque canvas keeps rows from showing through it. On a phone the whole
+  // bar is the search box, so this is what keeps it from scrolling away.
+  stickyFilter: {
+    position: "sticky",
+    top: 0,
+    zIndex: 6,
+    paddingBlock: "6px",
+    marginTop: "-6px",
   },
 });
 
@@ -935,6 +954,7 @@ function RequestLogs({
   const [liveLogCap, setLiveLogCap] = useLiveLogCap();
   const { config: site } = useSiteConfig();
   const overlayMode = useOverlayMode();
+  const canvasClass = useCanvasClass();
   const [pageSizePref, setPageSizePref] = usePageSize("logs.requests.pageSize");
   const pageSize = Math.max(1, pageSizePref ?? site.logs_page_size ?? DEFAULT_PAGE);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1555,6 +1575,7 @@ function RequestLogs({
   return (
     <>
       <div
+        className={mergeClasses(styles.stickyFilter, canvasClass)}
         style={{
           marginBottom: 12,
           display: "flex",
@@ -1576,7 +1597,7 @@ function RequestLogs({
             placeholder={tr("logs.requestId" as TK)}
             value={goToId}
             type="number"
-            style={ID_INPUT_STYLE}
+            className={styles.idInput}
             onChange={(_, d) => setGoToId(d.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void jumpToId();

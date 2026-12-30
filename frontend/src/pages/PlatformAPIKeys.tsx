@@ -840,7 +840,7 @@ export function PlatformAPIKeys() {
           description={t(((list.data ?? []).length ? "common.emptyResultsDesc" : "platformApiKeys.emptyDesc") as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("platformApiKeys.title" as TK)}>
+        <DataTable ariaLabel={t("platformApiKeys.title" as TK)} minWidth={900}>
           <TableHeader>
             <TableRow>
               {adminMode ? (

@@ -285,7 +285,7 @@ export function Tokens() {
           </div>
         {filteredTokens.length === 0 ? (
           <EmptyState icon={<KeyRegular />} title={tr("common.emptyResults" as TK)} description={tr("common.emptyResultsDesc" as TK)} />
-        ) : <DataTable ariaLabel={tr("tokens.title" as TK)}>
+        ) : <DataTable ariaLabel={tr("tokens.title" as TK)} minWidth={900}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{tr("tokens.id" as TK)}</TableHeaderCell>

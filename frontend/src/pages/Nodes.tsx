@@ -651,7 +651,7 @@ export function Nodes() {
           description={t("nodes.filterHint" as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("nodes.nodesSection" as TK)}>
+        <DataTable ariaLabel={t("nodes.nodesSection" as TK)} minWidth={900}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t("nodes.note" as TK)}</TableHeaderCell>
@@ -782,7 +782,7 @@ export function Nodes() {
           description={t("nodes.filterHint" as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("nodes.groupsSection" as TK)}>
+        <DataTable ariaLabel={t("nodes.groupsSection" as TK)} minWidth={640}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{t("nodes.groupName" as TK)}</TableHeaderCell>
