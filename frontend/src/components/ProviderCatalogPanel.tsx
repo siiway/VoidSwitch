@@ -256,7 +256,8 @@ function fmtTime(value: string | null): string {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
 
-function metaLines(record: Record<string, unknown>): string {
+function metaLines(record: Record<string, unknown> | null | undefined): string {
+  if (!record) return "—";
   const entries = Object.entries(record).filter(([, v]) => v !== null && v !== undefined && v !== "");
   if (!entries.length) return "—";
   return entries.map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join("  ·  ");
