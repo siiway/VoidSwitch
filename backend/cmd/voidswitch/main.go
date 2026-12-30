@@ -143,6 +143,11 @@ func buildRouter(app *handlers.App, cfg *config.Settings) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	// A model id may contain "/" (e.g. "openai/gpt-4o"). Route on the raw path so
+	// an encoded slash in a path parameter (/api/models/openai%2Fgpt-4o/route)
+	// stays inside one :id segment instead of splitting the path and 404ing.
+	r.UseRawPath = true
+	r.UnescapePathValues = true
 	r.Use(gin.Recovery())
 	if cfg.Server.Debug {
 		r.Use(gin.Logger())

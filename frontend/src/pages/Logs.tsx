@@ -228,6 +228,16 @@ const useStyles = makeStyles({
     textAlign: "left",
     ":hover": { color: tokens.colorBrandForegroundLink },
   },
+  // Two columns only when there is room for two label/value pairs; on a narrow
+  // dialog/drawer each pair gets the full width so values (timestamps, IPs)
+  // stay on one line instead of wrapping character by character.
+  detailGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+    gap: "4px 16px",
+    fontSize: tokens.fontSizeBase200,
+    minWidth: 0,
+  },
 });
 
 const useFilterStyles = makeStyles({
@@ -1557,8 +1567,10 @@ function RequestLogs({
           <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
         </div>
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "nowrap" }}>
-          {columnChooser}
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <div style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+            {columnChooser}
+          </div>
           <Input
             aria-label={tr("logs.requestId" as TK)}
             placeholder={tr("logs.requestId" as TK)}
@@ -1737,7 +1749,7 @@ function RequestLogs({
               {detailLog && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 12, fontFamily: tokens.fontFamilyBase }}>
                   {/* Summary grid */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 16px", fontSize: tokens.fontSizeBase200 }}>
+                  <div className={styles.detailGrid}>
                     <DetailRow label={tr("logs.time" as TK)} value={formatDate(detailLog.ts)} />
                     <DetailRow label={tr("logs.startedAt" as TK)} value={detailLog.started_at ? formatDateMs(detailLog.started_at) : "—"} />
                     {detailLog.finished_at ? <DetailRow label={tr("logs.finishedAt" as TK)} value={formatDateMs(detailLog.finished_at)} /> : null}
@@ -1922,6 +1934,7 @@ function AttemptTrail({
   showBodies?: boolean;
 }) {
   const { t } = useTranslation();
+  const styles = useStyles();
   type TK = keyof Translations;
   // Collapsed by default. Each attempt card expands independently. The detail
   // wrapper is display-toggled rather than conditionally mounted so a Dialog's
@@ -2054,7 +2067,7 @@ function AttemptTrail({
                 </Text>
               </div>
               <div style={detailStyle}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 16px", fontSize: tokens.fontSizeBase200, marginBottom: 6 }}>
+                <div className={styles.detailGrid}>
                   <DetailRow label={t("logs.status" as TK)} value={String(statusLabel)} />
                   <DetailRow label={t("logs.provider" as TK)} value={a.provider ?? "—"} />
                   {a.upstream_model ? <DetailRow label={t("logs.modelRoute" as TK)} value={a.upstream_model} /> : null}

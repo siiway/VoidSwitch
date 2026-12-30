@@ -9,6 +9,9 @@
 2. 选择一个**适配器类型**。预设会填充合理的 Base URL 和默认模型列表；也有通用的
    OpenAI 兼容 catch-all 可用。全部内置适配器及其支持情况见[供应商目录](/admin/provider-catalog)。
 3. 设置**名称**、**Base URL** 及其服务的**模型**（每行一个；`*` 匹配任何内容）。
+   OpenAI 兼容接口的 Base URL 通常要带版本段（如 `https://api.openai.com/v1`）——
+   内置模型端点是在它后面拼 `/models`（因此得到 `/v1/models`）；缺少版本段时，
+   同步 URL 会解析成 `…/models`，可在**同步 URL** 里手动覆盖。
 4. 保存，然后加载其[密钥](/admin/keys)。
 
 ::: tip OpenAI Responses API
@@ -80,6 +83,10 @@ SSO Token 过期会被识别为密钥失效（401/403），匿名配额耗尽（
 - **占位符** — Base URL 里的 `{xxx}` 需要在获取前填好，否则请求会带上未替换的占位符。
 - 响应按 `{"data":[…]}`、`{"models":[…]}`、`{"result":[…]}` 或顶层数组解析，条目可以是
   字符串，也可以是带 `id`/`name` 的对象；重复 ID 会去重。
+- 上游返回分页信息时（`has_more` 游标、`total_pages` 或 `result_info` 的 `page`/`per_page`），
+  会逐页拉取并在 `page` 参数上翻页；重复页或超过页数上限会报错，不会静默截断。
+  因此 Cloudflare Workers AI 的 `/ai/models/search`（`result_info.page` / `per_page` 分页）
+  会取到全部模型，而不只是第一页。
 
 ### 获取失败时
 

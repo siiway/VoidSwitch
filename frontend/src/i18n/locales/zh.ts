@@ -302,6 +302,8 @@ const zh: Translations = {
     name: "名称",
     type: "类型",
     baseUrl: "基础 URL",
+    baseUrlHint:
+      "OpenAI 兼容接口通常以 /v1 结尾（如 https://api.openai.com/v1），内置模型端点会基于它拼出 /v1/models。",
     keys: "密钥",
     addedBy: "添加者",
     priority: "优先级",

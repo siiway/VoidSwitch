@@ -79,3 +79,28 @@ func TestRemovedIDsEmpty(t *testing.T) {
 		t.Fatalf("removedIDs = %v, want empty", got)
 	}
 }
+
+// A model id with a slash ("openai/gpt-4o") is sent as %2F in the route URL.
+// Gin splits path segments on the decoded path by default, so /:id never matched
+// and the model route page answered 404. The engine routes on the raw path, which
+// keeps the encoded slash inside one :id segment.
+func TestModelRouteAcceptsEncodedSlashID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.UseRawPath = true
+	r.UnescapePathValues = true
+	r.GET("/api/models/:id/route", func(c *gin.Context) {
+		c.String(http.StatusOK, c.Param("id"))
+	})
+	for _, c := range []struct{ url, id string }{
+		{"/api/models/openai%2Fgpt-4o/route", "openai/gpt-4o"},
+		{"/api/models/plain-model/route", "plain-model"},
+	} {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, c.url, nil)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.String() != c.id {
+			t.Fatalf("%s answered %d %q, want 200 %q", c.url, w.Code, w.Body.String(), c.id)
+		}
+	}
+}

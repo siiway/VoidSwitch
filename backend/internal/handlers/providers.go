@@ -422,6 +422,12 @@ func (a *App) providerFetchModels(c *gin.Context) {
 		var fe *services.ModelsFetchError
 		if errors.As(err, &fe) {
 			status = fe.ErrorStatus()
+			// An upstream 401/403 is the provider rejecting the credential, not
+			// the dashboard session ending: answering 401 would sign the
+			// operator out. Keep the upstream's own code in the message.
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				status = http.StatusBadGateway
+			}
 		}
 		a.fail(c, status, err.Error())
 		return

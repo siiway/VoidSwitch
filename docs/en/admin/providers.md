@@ -9,6 +9,9 @@ The **Providers** page is **staff-only**.
 2. Choose an **adapter type**. A preset fills in a sensible Base URL and default model list; a generic
    OpenAI-compatible catch-all is also available. See the [provider catalog](/en/admin/provider-catalog) for all built-in adapters and their support status.
 3. Set the **name**, **Base URL**, and the **models** it serves (one per line; `*` matches anything).
+   OpenAI-compatible base URLs usually include the version segment (e.g. `https://api.openai.com/v1`):
+   the built-in models endpoint appends `/models` to it (giving `/v1/models`). Without the version
+   segment the sync URL resolves to `…/models`; override it in **Sync URL** if needed.
 4. Save, then load its [keys](/en/admin/keys).
 
 ::: tip OpenAI Responses API
@@ -56,6 +59,11 @@ directly and lists the returned model IDs for you to tick, so you do not have to
   unreplaced placeholder.
 - Responses are parsed as `{"data":[…]}`, `{"models":[…]}`, `{"result":[…]}`, or a top-level array;
   entries may be strings or objects with `id`/`name`, and duplicate IDs are dropped.
+- When the upstream advertises pagination (`has_more` cursor, `total_pages`, or
+  `result_info.page` / `per_page`), the sync follows it page by page; a repeated
+  page or running past the page limit is an error, never a silent truncation.
+  Cloudflare Workers AI's `/ai/models/search` (`result_info.page` / `per_page`)
+  therefore returns its whole catalog, not just the first page.
 
 ### When fetching fails
 

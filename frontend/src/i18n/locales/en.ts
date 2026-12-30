@@ -301,6 +301,8 @@ const en = {
     name: "Name",
     type: "Type",
     baseUrl: "Base URL",
+    baseUrlHint:
+      "Ends with /v1 for OpenAI-compatible APIs (e.g. https://api.openai.com/v1); /v1/models follows from it.",
     keys: "Keys",
     addedBy: "Added by",
     priority: "Priority",

@@ -94,7 +94,10 @@ export function ModelRoute() {
   const navigate = useNavigate();
   const { isOwner } = useAuth();
   const { modelId } = useParams<{ modelId: string }>();
-  const decoded = modelId ? decodeURIComponent(modelId) : "";
+  // React Router has already decoded the path segment (including an encoded
+  // slash: /models/a%2Fb/route -> "a/b"). Decoding it again would throw on an
+  // id containing a literal "%".
+  const decoded = modelId ?? "";
   const routeData = useAsync<ModelWithRoute | null>(
     () => decoded ? api.get(`/api/models/${encodeURIComponent(decoded)}/route`) : Promise.resolve(null),
     [decoded],

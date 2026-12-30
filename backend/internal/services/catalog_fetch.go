@@ -118,6 +118,12 @@ func FetchCatalog(ctx context.Context, client *http.Client, method, endpoint, to
 			all = append(all, it)
 		}
 		nextURL = catalogNextPage(payload, pageURL)
+		if nextURL == "" && len(items) > 0 {
+			// Some APIs (e.g. Cloudflare's /ai/models/search) add items page by
+			// page with ?page=N but carry no total. A full page is the only
+			// signal that more may follow; an empty page ends the walk.
+			nextURL = nextNumericPage(payload, pageURL, len(items))
+		}
 		if nextURL == "" {
 			if obj, ok := payload.(map[string]any); ok && obj["has_more"] == true {
 				return nil, fmt.Errorf("missing catalog cursor")
@@ -223,6 +229,41 @@ func catalogNextPage(payload any, current string) string {
 		return u.String()
 	}
 	return ""
+}
+
+// nextNumericPage continues a numeric page walk when the response advertises
+// neither total_pages nor has_more but returned a full page. Cloudflare's
+// /ai/models/search is this shape (result + result_info {page, per_page}):
+// pages come back full until the last, possibly short, page.
+func nextNumericPage(payload any, current string, count int) string {
+	obj, ok := payload.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if info, ok := obj["result_info"].(map[string]any); ok {
+		// result_info carries page/per_page; fall back to top-level keys only
+		// when it does not.
+		if _, ok := numberToInt(info["per_page"]); ok {
+			obj = info
+		}
+	}
+	_, hasPage := numberToInt(obj["page"])
+	perPage, hasPerPage := numberToInt(obj["per_page"])
+	if !hasPage || !hasPerPage || perPage <= 0 || count < perPage {
+		return ""
+	}
+	cur, _ := numberToInt(obj["page"])
+	if cur <= 0 {
+		cur = 1
+	}
+	u, err := url.Parse(current)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set("page", strconv.Itoa(cur+1))
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func numberToInt(v any) (int, bool) {

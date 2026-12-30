@@ -467,7 +467,7 @@ function CatalogTab({
             {t("providerCatalog.overlapPrompt" as TK).replace("{count}", String(data.anomaly.overlap_extra_models.length))}{" "}
             <SearchSelect multiple label={t("providerCatalog.followUpstream" as TK)} value={follow} onChange={setFollow}
               options={data.anomaly.overlap_extra_models.map(value=>({value,label:value}))} empty={t("upstream.empty" as TK)} noMatch={t("upstream.noMatch" as TK)}/>
-            <Button size="small" appearance="subtle" disabled={!follow.length} onClick={() => onFollowUpstream(follow)}>
+            <Button size="small" disabled={!follow.length} onClick={() => onFollowUpstream(follow)}>
               {t("providerCatalog.followUpstream" as TK)}
             </Button>
           </MessageBarBody>

@@ -141,6 +141,66 @@ func TestFetchCatalogPaginatesOpenAICursor(t *testing.T) {
 	}
 }
 
+// Cloudflare's /ai/models/search returns result + result_info {page, per_page}
+// and no total: a full page means another page follows, a short (or empty) page
+// ends the walk.
+func TestFetchCatalogPaginatesCloudflareResultInfo(t *testing.T) {
+	var pages []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		if p := r.URL.Query().Get("page"); p != "" {
+			page = int(p[0] - '0')
+		}
+		pages = append(pages, page)
+		w.Header().Set("Content-Type", "application/json")
+		switch page {
+		case 1:
+			w.Write([]byte(`{"success":true,"result":[{"name":"@cf/a"},{"name":"@cf/b"}],"result_info":{"page":1,"per_page":2}}`))
+		case 2:
+			w.Write([]byte(`{"success":true,"result":[{"name":"@cf/c"}],"result_info":{"page":2,"per_page":2}}`))
+		default:
+			t.Errorf("unexpected page %d", page)
+			w.Write([]byte(`{"success":true,"result":[],"result_info":{"page":3,"per_page":2}}`))
+		}
+	}))
+	defer srv.Close()
+
+	res, err := FetchCatalog(context.Background(), srv.Client(), "GET", srv.URL+"/ai/models/search?per_page=2", "tok", constants.ApiStyleOpenAI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 3 {
+		t.Fatalf("items = %d, want 3", len(res.Items))
+	}
+	if len(pages) != 2 || pages[0] != 1 || pages[1] != 2 {
+		t.Fatalf("pages = %v, want [1 2]", pages)
+	}
+}
+
+// An exact multiple of per_page needs one extra (empty) request to learn the
+// catalog ended; that empty page is not an item and not an error.
+func TestFetchCatalogCloudflareStopsOnEmptyPage(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "2" {
+			w.Write([]byte(`{"success":true,"result":[],"result_info":{"page":2,"per_page":2}}`))
+			return
+		}
+		w.Write([]byte(`{"success":true,"result":[{"name":"@cf/a"},{"name":"@cf/b"}],"result_info":{"page":1,"per_page":2}}`))
+	}))
+	defer srv.Close()
+
+	res, err := FetchCatalog(context.Background(), srv.Client(), "GET", srv.URL+"/ai/models/search?per_page=2", "", constants.ApiStyleOpenAI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 2 || requests != 2 {
+		t.Fatalf("items = %d, requests = %d, want 2, 2", len(res.Items), requests)
+	}
+}
+
 func TestFetchCatalogDropsCredentialCrossOriginRedirect(t *testing.T) {
 	var crossAuth string
 	cross := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -612,7 +612,7 @@ func (p *CloudflareProvider) CatalogEndpoint(apiKey string) (string, error) {
 		return "", fmt.Errorf("invalid Cloudflare account")
 	}
 	base := strings.TrimSuffix(p.baseURLFor(accountID), "/ai/v1")
-	return base + "/ai/models/search?per_page=50", nil
+	return base + "/ai/models/search?per_page=500", nil
 }
 
 func (p *CloudflareProvider) CatalogToken(apiKey string) string {

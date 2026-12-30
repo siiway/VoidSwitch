@@ -162,6 +162,12 @@ func (a *App) providerCatalogSync(c *gin.Context) {
 		var fe *services.ModelsFetchError
 		if errors.As(err, &fe) {
 			status = fe.ErrorStatus()
+			// An upstream 401/403 is the provider rejecting the sync credential,
+			// not the dashboard session ending: answering 401 would make the
+			// client log the operator out. Keep the upstream's code in the body.
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				status = http.StatusBadGateway
+			}
 		}
 		body := gin.H{"detail": err.Error()}
 		if out != nil {
@@ -453,6 +459,9 @@ func (a *App) providerCatalogAcceptEmpty(c *gin.Context) {
 		var fe *services.ModelsFetchError
 		if errors.As(err, &fe) {
 			status = fe.ErrorStatus()
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				status = http.StatusBadGateway
+			}
 		}
 		a.fail(c, status, err.Error())
 		return

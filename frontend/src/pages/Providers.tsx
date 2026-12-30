@@ -1352,7 +1352,7 @@ export function Providers() {
                   ))}
                 </Dropdown>
               </Field>
-              <Field label={t("providers.baseUrl" as TK)}>
+              <Field label={t("providers.baseUrl" as TK)} hint={t("providers.baseUrlHint" as TK)}>
                 <Input
                   value={form?.base_url ?? ""}
                   onChange={(_, d) =>

@@ -220,3 +220,31 @@ func TestProviderLegacyModelsRoundTripPreservesOtherExtras(t *testing.T) {
 		t.Fatalf("route extra lost: %d", n)
 	}
 }
+
+func TestProviderCatalogSyncMapsUpstream401To502(t *testing.T) {
+	a := catalogTestApp(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	}))
+	defer upstream.Close()
+	p := createTestProvider(t, a, "sync401")
+	p.BaseURL = upstream.URL + "/v1"
+	a.GDB.Model(&p).Update("base_url", p.BaseURL)
+	key := database.ApiKey{ProviderID: p.ID, KeyCiphertext: "x", KeyHash: "h401", KeyPreview: "p",
+		Status: "active", Weight: 1, Balance: database.JSONOf(map[string]any{})}
+	a.GDB.Create(&key)
+	params := gin.Params{{Key: "id", Value: fmt.Sprint(p.ID)}}
+	w := catalogReq(t, a, http.MethodPatch, "/x", fmt.Sprintf(`{"sync_key_id":%d}`, key.ID), a.providerCatalogSettings, params)
+	if w.Code != http.StatusOK {
+		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
+	}
+	w = catalogReq(t, a, http.MethodPost, "/x", `{}`, a.providerCatalogSync, params)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("upstream 401 sync status = %d %s, want 502", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "401") {
+		t.Fatalf("body should keep the upstream status: %s", w.Body.String())
+	}
+}
