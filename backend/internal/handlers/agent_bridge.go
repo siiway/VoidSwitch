@@ -37,11 +37,22 @@ func (r bridgeResult) ok() bool { return r.Status >= 200 && r.Status < 300 }
 // bridge is the synthetic request builder for one tool invocation.
 type bridge struct {
 	cred   *core.PlatformCredential
+	user   *core.UserView
 	ip     string
 	ua     string
 	viaMCP bool
 	// alias maps an argument name to the path parameter name the handler reads.
 	alias map[string]string
+}
+
+// principal is the user the bridged handler acts as: the key's owner when a
+// platform key is present, otherwise the explicit user (the built-in chat acts
+// as its signed-in user, with no platform key).
+func (b *bridge) principal() *core.UserView {
+	if b.cred != nil && b.cred.User != nil {
+		return b.cred.User
+	}
+	return b.user
 }
 
 func (a *App) newBridge(c *gin.Context) *bridge {
@@ -156,11 +167,13 @@ func (b *bridge) call(method, specPath string, in map[string]any, fn gin.Handler
 	if b.ua != "" {
 		ctx.Request.Header.Set("User-Agent", b.ua)
 	}
-	ctx.Set(core.CtxUser, b.cred.User)
-	ctx.Set(core.CtxPlatformKey, b.cred)
+	ctx.Set(core.CtxUser, b.principal())
+	if b.cred != nil {
+		ctx.Set(core.CtxPlatformKey, b.cred)
+	}
 	if b.viaMCP {
 		ctx.Set(core.CtxPlatformVia, "mcp")
-	} else {
+	} else if b.cred != nil {
 		ctx.Set(core.CtxPlatformVia, "rest")
 	}
 	// The synthetic request has to carry the real caller's address or the audit

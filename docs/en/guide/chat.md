@@ -90,7 +90,7 @@ The **Chat resources** panel manages the configuration used by the current conve
 
 By default, AI can only read the minimal information needed in the conversation and cannot perform other platform actions. The **Permissions & approvals** panel controls which actions AI may take on your behalf in this conversation.
 
-The only capability exempt from approval is the **self-summary**: your own usage, available models, token status and request metadata. Other platform actions are off by default; you can:
+The only capability exempt from approval is the **self-summary**: your own usage, available models, token status and request metadata. Other platform actions are off by default — they are the same actions the Platform API and MCP expose (models, providers, provider catalog, nodes, users, request logs, audit, settings, …, filtered by the current user's role; upstream key management stays on the Platform API) — and you can:
 
 - pre-grant an action for this conversation, after which it runs without asking in this conversation; or
 - let the model request it when needed, and use the pending approval card to review the action, resource, reason, arguments, impact and expiry before choosing **Approve once**, **Grant for conversation** or **Deny**.

@@ -48,7 +48,7 @@ func (a *App) chatGrants(c *gin.Context) {
 	}
 	if write {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
-		if c.ShouldBindJSON(&input) != nil || input.Scopes == nil || len(input.Scopes) > len(chatCatalog) {
+		if c.ShouldBindJSON(&input) != nil || input.Scopes == nil || len(input.Scopes) > len(allChatTools()) {
 			a.fail(c, 422, "Invalid scopes.")
 			return
 		}
@@ -59,7 +59,7 @@ func (a *App) chatGrants(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		for _, tool := range chatCatalog {
+		for _, tool := range allChatTools() {
 			if !tool.summary && tool.allowed(actor.Role) {
 				available = append(available, tool.action)
 			}

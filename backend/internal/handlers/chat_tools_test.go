@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/siiway/voidswitch/internal/constants"
 	"github.com/siiway/voidswitch/internal/database"
 )
 
@@ -234,5 +237,50 @@ func TestChatToolApprovalResume(t *testing.T) {
 				ticker.Stop()
 			}
 		}
+	}
+}
+
+// A co-owner's built-in chat gets the platform action surface (not only the
+// seven self helpers), and a platform action runs through the Platform API
+// bridge under the normal approval flow.
+func TestChatToolCoOwnerPlatformActions(t *testing.T) {
+	f := newChatToolFixture(t)
+	if err := f.app.GDB.Model(&f.member).Update("role", string(constants.RoleCoOwner)).Error; err != nil {
+		t.Fatal(err)
+	}
+	tools := f.app.chatPlatformTools(f.member.ID)
+	names := map[string]bool{}
+	for _, raw := range tools {
+		fn, _ := raw["function"].(gin.H)
+		if name, ok := fn["name"].(string); ok {
+			names[name] = true
+		}
+	}
+	for _, want := range []string{"platform_self_usage", "platform_provider_list", "platform_model_list", "platform_node_list", "platform_request_log_list"} {
+		if !names[want] {
+			t.Fatalf("co-owner tools missing %s (got %d tools)", want, len(names))
+		}
+	}
+	if names["platform_provider_key_list"] {
+		t.Fatal("provider-key action should stay on the Platform API")
+	}
+
+	// The grants list offers the platform actions for the role.
+	grants := f.request(t, f.member, "GET", "", 0, 200)
+	if !strings.Contains(grants, `"provider.list"`) || !strings.Contains(grants, `"model.list"`) {
+		t.Fatalf("grants list missing platform actions: %s", grants)
+	}
+
+	approval, call := f.start(t, "list-providers", "platform_provider_list", `{"reason":"check providers"}`)
+	if approval.State != "pending" {
+		t.Fatalf("platform action should need approval, state=%s", approval.State)
+	}
+	f.request(t, f.member, "POST", `{"decision":"once"}`, approval.ID, 200)
+	result, err := f.app.consumeChatTool(t.Context(), approval, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "dash-chat") {
+		t.Fatalf("provider list result: %s", result)
 	}
 }

@@ -138,8 +138,12 @@ func (a *App) waitChatDecision(ctx context.Context, approval database.ChatApprov
 
 func (a *App) consumeChatTool(ctx context.Context, approval database.ChatApproval, call chatInvocation) (string, error) {
 	var result string
+	var actor database.User
+	var consumed database.ChatApproval
+	var platform bool
 	err := a.GDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		actor, err := chatToolActor(tx, approval.UserID, approval.ConversationID, true)
+		var err error
+		actor, err = chatToolActor(tx, approval.UserID, approval.ConversationID, true)
 		if err != nil {
 			return err
 		}
@@ -171,12 +175,36 @@ func (a *App) consumeChatTool(ctx context.Context, approval database.ChatApprova
 		if remoteChatName.MatchString(current.Action) {
 			return auditChatTool(tx, actor, run, current, "dispatched")
 		}
-		result, err = call.local(tx, actor)
+		// A platform action runs the real dashboard handler through the bridge,
+		// which opens its own queries/writes: it must happen after this
+		// transaction commits (running it inside would reuse/hold the same
+		// connection and deadlock under a single-connection pool).
+		if call.tool.platform {
+			platform = true
+			consumed = current
+			return nil
+		}
+		result, err = call.localWithApp(a, tx, actor)
 		if err != nil {
 			return err
 		}
 		return auditChatTool(tx, actor, run, current, "success")
 	})
+	if err != nil {
+		return "", err
+	}
+	if platform {
+		result, err = a.platformCall(a.GDB.WithContext(ctx), actor, call)
+		if err == nil {
+			err = a.GDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				var run database.ChatRun
+				if e := tx.Take(&run, consumed.RunID).Error; e != nil {
+					return e
+				}
+				return auditChatTool(tx, actor, run, consumed, "success")
+			})
+		}
+	}
 	return result, err
 }
 

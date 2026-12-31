@@ -33,7 +33,7 @@ import {
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { useOverlayModePreference, useResetPreferences, type OverlayMode } from "../lib/prefs";
+import { useResetPreferences } from "../lib/prefs";
 import { shortcutHint } from "../lib/useShortcuts";
 import { routingEnumLabel } from "../lib/routingLabels";
 import { clampChatLimit, type ChatLimitKey } from "../lib/chatPolicy";
@@ -260,7 +260,6 @@ export function Settings() {
   const confirm = useConfirm();
   const { isOwner } = useAuth();
   const { refresh } = useSiteConfig();
-  const [overlayMode, setOverlayMode] = useOverlayModePreference();
   const resetPreferences = useResetPreferences();
   const loaded = useAsync<SettingsResponse>(() =>
     api.get("/api/admin/settings"),
@@ -952,23 +951,6 @@ export function Settings() {
           )}
           {/* A view preference, so it stays beside the other personal setting
               even though the switches themselves sit on the pages they change. */}
-          <Field
-            label={t("settings.formStyle" as TK)}
-            hint={t("settings.formStyleHint" as TK)}
-          >
-            <Dropdown
-              selectedOptions={[overlayMode]}
-              value={overlayMode === "drawer" ? t("settings.formStyleDrawer" as TK) : t("settings.formStylePopup" as TK)}
-              onOptionSelect={(_, d) => setOverlayMode((d.optionValue as OverlayMode) ?? "popup")}
-            >
-              <Option value="popup" text={t("settings.formStylePopup" as TK)}>
-                {t("settings.formStylePopup" as TK)}
-              </Option>
-              <Option value="drawer" text={t("settings.formStyleDrawer" as TK)}>
-                {t("settings.formStyleDrawer" as TK)}
-              </Option>
-            </Dropdown>
-          </Field>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <Button
               onClick={() => {

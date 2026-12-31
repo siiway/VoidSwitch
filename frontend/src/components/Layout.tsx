@@ -41,7 +41,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
-import { useOverlayModePreference, useResetPreferences } from "../lib/prefs";
+import { useOverlayModePreference } from "../lib/prefs";
 import { buildLabel, useSiteConfig } from "../site/SiteConfigContext";
 import { LANGUAGES } from "../i18n";
 import type { TranslationKey } from "../i18n/keys";
@@ -278,7 +278,6 @@ function LayoutContent() {
   const { t, i18n } = useTranslation();
   const { user, isStaff, isOwner, isRoleGroupAdmin, logout } = useAuth();
   const [overlayMode, setOverlayMode] = useOverlayModePreference();
-  const resetPreferences = useResetPreferences();
   const { config } = useSiteConfig();
   const location = useLocation();
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
@@ -425,7 +424,6 @@ function LayoutContent() {
               onChange={(language) => void i18n.changeLanguage(language)}
             />
           </MenuPanelRow>
-          <MenuPanelButton onClick={resetPreferences}>{t("nav.resetPreferences")}</MenuPanelButton>
           <MenuPanelDivider />
           <MenuPanelButton
             icon={<BookOpenRegular />}

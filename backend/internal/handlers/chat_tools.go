@@ -19,7 +19,14 @@ import (
 
 type chatTool struct {
 	action, description, param string
-	summary, high              bool
+	// params carries the argument list of a platform action (the same spec the
+	// Platform API bridge exposes); nil for the built-in self helpers.
+	params  []paramSpec
+	summary bool
+	high    bool
+	// platform marks a tool that is executed through the platform API bridge
+	// against the user's current role, not through one of the self queries.
+	platform bool
 }
 
 var chatCatalog = []chatTool{
@@ -30,13 +37,64 @@ var chatCatalog = []chatTool{
 	{action: "self.conversations", description: "List my recent conversation IDs and titles"},
 	{action: "self.history", description: "Read the latest messages from another conversation I own", param: "conversation_id", high: true},
 	{action: "self.token-disable", description: "Disable one of my active tokens", param: "token_id", high: true},
-	{action: "category.list", description: "List model categories"},
-	{action: "provider.list", description: "List provider names, types and availability"},
-	{action: "role-group.list", description: "List role group names and IDs"},
 }
 
 var errChatTool = errors.New("chat tool unavailable or approval invalid")
 var remoteChatName = regexp.MustCompile(`^mcp_[A-Za-z0-9_-]{1,60}$`)
+
+// chatPlatformActionTools returns the chat-facing description of every platform
+// action (model/provider/node/log/...), from the same declaration table the
+// Platform API and its MCP server expose. Keeping one table means the chat AI
+// can do whatever its user's role is allowed to do, under the same approval
+// flow, instead of the ten built-in helpers only.
+func (a *App) chatPlatformActionTools() []chatTool {
+	var out []chatTool
+	seen := map[string]bool{}
+	for _, t := range a.platformTools() {
+		if t.ProviderScoped {
+			// Provider key actions need a provider slug and have their own
+			// per-provider scope; they stay on the Platform API.
+			continue
+		}
+		if seen[t.Action] {
+			continue
+		}
+		seen[t.Action] = true
+		desc := toolDescription(t)
+		act, _ := core.ActionByName(t.Action)
+		if act.Summary != "" && len(t.Params) == 0 {
+			desc = act.Summary
+		}
+		out = append(out, chatTool{
+			action: t.Action, description: desc, params: t.Params,
+			high: act.OwnerOnly, platform: true,
+		})
+	}
+	return out
+}
+
+var platformChatSpecs = func() []chatTool {
+	return (&App{}).chatPlatformActionTools()
+}()
+
+// allChatTools is the full catalogue: the built-in self helpers plus every
+// platform action. Used by lookup/parsing (which has no *App receiver).
+func allChatTools() []chatTool {
+	out := make([]chatTool, 0, len(chatCatalog)+len(platformChatSpecs))
+	seen := map[string]bool{}
+	for _, t := range chatCatalog {
+		seen[t.action] = true
+		out = append(out, t)
+	}
+	for _, t := range platformChatSpecs {
+		if seen[t.action] {
+			continue
+		}
+		seen[t.action] = true
+		out = append(out, t)
+	}
+	return out
+}
 
 func (tool chatTool) name() string {
 	return "platform_" + strings.NewReplacer(".", "_", "-", "_").Replace(tool.action)
@@ -49,13 +107,13 @@ func (tool chatTool) allowed(role string) bool {
 }
 
 func lookupChatTool(name string) (chatTool, error) {
-	for _, tool := range chatCatalog {
+	if remoteChatName.MatchString(name) {
+		return chatTool{action: name, description: "Send these arguments to the remote MCP tool", high: true}, nil
+	}
+	for _, tool := range allChatTools() {
 		if name == tool.name() || name == tool.action {
 			return tool, nil
 		}
-	}
-	if remoteChatName.MatchString(name) {
-		return chatTool{action: name, description: "Send these arguments to the remote MCP tool", high: true}, nil
 	}
 	return chatTool{}, errChatTool
 }
@@ -65,8 +123,15 @@ func (a *App) chatPlatformTools(userID int) []map[string]any {
 	if err := a.GDB.Select("role").Where("id = ? AND enabled = ?", userID, true).Take(&user).Error; err != nil {
 		return nil
 	}
-	tools := make([]map[string]any, 0, len(chatCatalog))
-	for _, tool := range chatCatalog {
+	all := append([]chatTool{}, chatCatalog...)
+	all = append(all, a.chatPlatformActionTools()...)
+	seen := map[string]bool{}
+	tools := make([]map[string]any, 0, len(all))
+	for _, tool := range all {
+		if seen[tool.action] {
+			continue
+		}
+		seen[tool.action] = true
 		if !tool.allowed(user.Role) {
 			continue
 		}
@@ -75,6 +140,12 @@ func (a *App) chatPlatformTools(userID int) []map[string]any {
 		if tool.param != "" {
 			props[tool.param] = gin.H{"type": "integer", "minimum": 1}
 			required = append(required, tool.param)
+		}
+		for _, p := range tool.params {
+			props[p.Name] = paramSchema(p)
+			if p.InPath {
+				required = append(required, p.Name)
+			}
 		}
 		if !tool.summary {
 			props["reason"] = gin.H{"type": "string", "description": "Why this action is needed for the user's request", "maxLength": 256}
@@ -85,10 +156,28 @@ func (a *App) chatPlatformTools(userID int) []map[string]any {
 	return tools
 }
 
+// paramSchema turns a platform tool argument spec into a JSON-schema fragment.
+func paramSchema(p paramSpec) gin.H {
+	t := p.Type
+	switch t {
+	case "integer", "number", "boolean", "string", "array", "object":
+	default:
+		t = "string"
+	}
+	schema := gin.H{"type": t}
+	if p.Desc != "" {
+		schema["description"] = p.Desc
+	}
+	return schema
+}
+
 type chatInvocation struct {
 	tool                   chatTool
 	args, reason, resource string
 	target                 int
+	// platformArgs is the decoded argument object for a platform action,
+	// passed to the Platform API bridge.
+	platformArgs map[string]any
 }
 
 func parseChatInvocation(name, raw string) (chatInvocation, error) {
@@ -102,11 +191,12 @@ func parseChatInvocation(name, raw string) (chatInvocation, error) {
 	if err := decoder.Decode(&params); err != nil || params == nil {
 		return chatInvocation{}, errChatTool
 	}
+	call := chatInvocation{tool: tool, reason: tool.description, resource: tool.action}
 	encoded, err := json.Marshal(params)
 	if err != nil {
 		return chatInvocation{}, err
 	}
-	call := chatInvocation{tool: tool, args: string(encoded), reason: tool.description, resource: tool.action}
+	call.args = string(encoded)
 	if remoteChatName.MatchString(name) {
 		return call, nil
 	}
@@ -126,7 +216,12 @@ func parseChatInvocation(name, raw string) (chatInvocation, error) {
 		call.resource = fmt.Sprintf("%s:%d", tool.param, call.target)
 		delete(params, tool.param)
 	}
-	if len(params) != 0 {
+	if tool.platform {
+		// Platform actions take a free-form argument object (model ids, slugs,
+		// arrays, nested objects); the handler validates them exactly as the
+		// Platform API would.
+		call.platformArgs = params
+	} else if len(params) != 0 {
 		return chatInvocation{}, errChatTool
 	}
 	return call, nil
@@ -165,7 +260,38 @@ func (call chatInvocation) check(db *gorm.DB, user database.User, conversationID
 	return nil
 }
 
-func (call chatInvocation) local(db *gorm.DB, user database.User) (string, error) {
+// platformCall runs a platform action through the Platform API bridge with the
+// chat user's live role. The bridge supplies the same validation, audit rows
+// and response shape as the REST/MCP surface, so the three cannot diverge.
+func (a *App) platformCall(db *gorm.DB, user database.User, call chatInvocation) (string, error) {
+	tool, ok := a.platformToolByAction(call.tool.action)
+	if !ok || tool.ProviderScoped {
+		return "", errChatTool
+	}
+	view, err := core.BuildUserView(db, &user)
+	if err != nil {
+		return "", errChatTool
+	}
+	b := &bridge{user: view, alias: map[string]string{}}
+	b.withPath(tool.ParamAlias)
+	in := map[string]any{}
+	for k, v := range call.platformArgs {
+		in[k] = v
+	}
+	res := b.call(tool.Method, tool.Path, in, tool.Handler)
+	if !res.ok() {
+		return "", fmt.Errorf("%w: %s", errChatTool, res.Err)
+	}
+	if len(res.Body) == 0 {
+		return "ok", nil
+	}
+	return string(res.Body), nil
+}
+
+func (call chatInvocation) localWithApp(a *App, db *gorm.DB, user database.User) (string, error) {
+	if call.tool.platform {
+		return a.platformCall(db, user, call)
+	}
 	var result any
 	var err error
 	switch call.tool.action {
@@ -209,12 +335,6 @@ func (call chatInvocation) local(db *gorm.DB, user database.User) (string, error
 			query = db.Model(&database.ChatConversation{}).Select("id, title, archived_at").Where("user_id = ?", user.ID).Order("last_activity_at DESC")
 		case "self.history":
 			query = db.Model(&database.ChatMessage{}).Select("id, role, substr(content,1,1000) AS content").Where("conversation_id = ? AND role IN ?", call.target, []string{"user", "assistant"}).Order("seq DESC")
-		case "provider.list":
-			query = db.Model(&database.Provider{}).Select("id,name,type,enabled")
-		case "category.list":
-			query = db.Model(&database.ModelCategory{}).Select("id,name,slug")
-		case "role-group.list":
-			query = db.Model(&database.RoleGroup{}).Select("id,name")
 		default:
 			return "", errChatTool
 		}
