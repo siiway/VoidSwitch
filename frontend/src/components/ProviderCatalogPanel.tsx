@@ -42,8 +42,7 @@ import {
 } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FormOverlay } from "@siiway/ui-react";
-import { EmptyState } from "./ui";
+import { EmptyState, FormOverlay } from "./ui";
 import { api } from "../api/client";
 import type { Provider } from "../api/types";
 import type { Translations } from "../i18n/locales/en";

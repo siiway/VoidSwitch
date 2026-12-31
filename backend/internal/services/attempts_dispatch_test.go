@@ -214,3 +214,51 @@ func TestDispatchStreamCaptureGatedByDebug(t *testing.T) {
 		})
 	}
 }
+
+// An upstream that answered with an error status must be remembered on the
+// dispatcher: the gateway passes 400/429 (etc.) through to the client instead
+// of turning every failure into a 543/502.
+func TestDispatchRecordsLastUpstreamStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":{"message":"slow down"}}`))
+	}))
+	defer srv.Close()
+
+	db := newTestDB(t)
+	const secret = "sec"
+	seedDispatch(t, db, srv.URL, secret)
+	cfg := &config.Settings{}
+	cfg.Server.SecretKey = secret
+
+	disp := NewDispatcher(attemptDispatchReq(db, cfg, false, false))
+	_, err := disp.Do()
+	if err == nil {
+		t.Fatal("expected the dispatch to fail")
+	}
+	if got := disp.LastUpstreamStatus(); got != http.StatusTooManyRequests {
+		t.Fatalf("last upstream status = %d, want 429", got)
+	}
+}
+
+// A failure before any upstream answered (unreachable host) leaves the status
+// at 0, so the gateway picks its own gateway error code.
+func TestDispatchNoUpstreamStatusOnNetworkError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := srv.URL
+	srv.Close() // nothing listens on url any more
+
+	db := newTestDB(t)
+	const secret = "sec"
+	seedDispatch(t, db, url, secret)
+	cfg := &config.Settings{}
+	cfg.Server.SecretKey = secret
+
+	disp := NewDispatcher(attemptDispatchReq(db, cfg, false, false))
+	if _, err := disp.Do(); err == nil {
+		t.Fatal("expected the dispatch to fail")
+	}
+	if got := disp.LastUpstreamStatus(); got != 0 {
+		t.Fatalf("last upstream status = %d, want 0", got)
+	}
+}

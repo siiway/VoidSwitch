@@ -1585,7 +1585,7 @@ function RequestLogs({
         }}
       >
         <div style={{ flex: "1 1 480px", minWidth: 280 }}>
-          <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
+          <FilterBuilder key={JSON.stringify(conditions)} fields={filterFields} value={conditions} onChange={setConditions} />
         </div>
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
@@ -2442,7 +2442,7 @@ function AuditLogs({
         }}
       >
         <div style={{ flex: "1 1 480px", minWidth: 280 }}>
-          <FilterBuilder fields={filterFields} value={conditions} onChange={setConditions} />
+          <FilterBuilder key={JSON.stringify(conditions)} fields={filterFields} value={conditions} onChange={setConditions} />
         </div>
         {/* Flexible gap pushes the display-options and jump-to-id tools to the far right. */}
         <span style={{ flex: "1 1 auto", minWidth: 8 }} />

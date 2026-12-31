@@ -180,13 +180,18 @@ const useCodeStyles = makeStyles({
   frame: {
     position: "relative",
     margin: 0,
-    padding: "10px 44px 10px 12px",
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorNeutralBackground3,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
+    // The scrollbar belongs at the block's right edge, not 44px in where the
+    // copy button's gutter would otherwise leave it: the gutter is padding on
+    // the pre itself (below), so the pre spans the frame and the scrollbar
+    // sits against the frame's border.
+    overflow: "hidden",
   },
   pre: {
     margin: 0,
+    padding: "10px 44px 10px 12px",
     fontFamily: tokens.fontFamilyMonospace,
     fontSize: tokens.fontSizeBase200,
     lineHeight: 1.5,

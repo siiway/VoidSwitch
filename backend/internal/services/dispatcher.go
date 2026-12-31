@@ -141,7 +141,17 @@ type Dispatcher struct {
 	// routeBudget is the route's own max-upstream-attempts (0 = unlimited). The
 	// global max_provider_attempts still applies as a second ceiling.
 	routeBudget int
+	// lastUpstreamStatus is the HTTP status of the last upstream that answered
+	// with an error (0 when every failure was a network/credential error, or the
+	// last attempt never got a response). The gateway uses it to pass an
+	// upstream 400/429 through to the client instead of flattening every failure
+	// into a gateway error.
+	lastUpstreamStatus int
 }
+
+// LastUpstreamStatus returns the status of the last upstream that responded
+// with an error, or 0 when no upstream answered.
+func (d *Dispatcher) LastUpstreamStatus() int { return d.lastUpstreamStatus }
 
 func NewDispatcher(req *DispatchRequest) *Dispatcher {
 	return &Dispatcher{req: req}
@@ -599,6 +609,7 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	rec.NetworkAttempts[len(rec.NetworkAttempts)-1].StatusCode = intPtr(resp.StatusCode)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		d.lastUpstreamStatus = resp.StatusCode
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		// Some upstreams echo the credential back in the error (e.g. OpenAI's

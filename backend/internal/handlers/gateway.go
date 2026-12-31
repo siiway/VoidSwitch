@@ -389,6 +389,32 @@ func gatewayDispatch(req *services.DispatchRequest) gatewayDispatcher {
 	return services.NewDispatcher(req)
 }
 
+// failureStatusCode picks the HTTP status returned to a client when dispatch
+// failed. An upstream that answered (400, 429, …) keeps its status so callers
+// and SDKs see what the provider actually said; a failure with no upstream
+// response is a gateway error (502, or 543 for the OpenCode plugin, whose
+// error panel renders that code as "Upstream Failed").
+func failureStatusCode(disp gatewayDispatcher, clientType string) int {
+	if status := upstreamStatusOf(disp); status >= 400 && status < 600 {
+		return status
+	}
+	if clientType == constants.OpenCodeClientHint {
+		return constants.UpstreamUnavailable
+	}
+	return http.StatusBadGateway
+}
+
+type upstreamStatusReporter interface {
+	LastUpstreamStatus() int
+}
+
+func upstreamStatusOf(disp gatewayDispatcher) int {
+	if r, ok := disp.(upstreamStatusReporter); ok {
+		return r.LastUpstreamStatus()
+	}
+	return 0
+}
+
 func (a *App) chatCompletions(c *gin.Context) {
 	a.relay(c, constants.ApiStyleOpenAI, services.KindChat)
 }
@@ -479,14 +505,7 @@ func (a *App) relayFor(c *gin.Context, inbound constants.ApiStyle, kind services
 	res, err := disp.Do()
 	if err != nil {
 		msg := err.Error()
-		// 543 is a VoidSwitch-specific "no upstream could serve this" code that
-		// the OpenCode plugin renders as "Upstream Failed". Every other client
-		// keeps the standard 502: SDKs and intermediaries are entitled to treat
-		// an unfamiliar status as a protocol error.
-		status := http.StatusBadGateway
-		if clientType == constants.OpenCodeClientHint {
-			status = constants.UpstreamUnavailable
-		}
+		status := failureStatusCode(disp, clientType)
 		a.logRequest(c, requestLogInfo{
 			TokenID: logTokenID, UserSub: user.Sub, Model: modelID,
 			Inbound: string(inbound), Stream: stream, Start: start, StatusCode: status,
