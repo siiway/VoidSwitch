@@ -1776,6 +1776,10 @@ const zh: Translations = {
     skillEnabledHint: "只有已启用的技能才能绑定到人格。",
     skillFilesHint:
       "必须包含 SKILL.md；references/ 仅接受 .md 与 .txt 文件。不会运行脚本。",
+    skillUploadZip: "上传压缩包",
+    skillUploadFolder: "上传文件夹",
+    skillUploadNoMain: "压缩包根目录或顶层文件夹里没有 SKILL.md。",
+    skillUploadFailed: "读取上传的技能失败",
     skillMainFile: "SKILL.md",
     skillMainPlaceholder: "给模型的说明…",
     skillReferences: "参考文件",

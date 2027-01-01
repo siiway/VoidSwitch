@@ -1816,6 +1816,10 @@ const en = {
     skillEnabledHint: "Only enabled skills can be attached to a persona.",
     skillFilesHint:
       "SKILL.md is required; references/ accepts only .md and .txt files. Scripts are not run.",
+    skillUploadZip: "Upload zip",
+    skillUploadFolder: "Upload folder",
+    skillUploadNoMain: "The archive has no SKILL.md at its root or top folder.",
+    skillUploadFailed: "Could not read the uploaded skill",
     skillMainFile: "SKILL.md",
     skillMainPlaceholder: "Instructions for the model…",
     skillReferences: "Reference files",

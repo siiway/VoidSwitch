@@ -28,13 +28,14 @@ import {
   ProhibitedRegular,
   WrenchRegular,
 } from "@fluentui/react-icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import type { Translations } from "../i18n/locales/en";
 import { queryEnum, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
+import { normalizeSkillFiles, readZipTextFiles } from "../lib/zip";
 import {
   Field,
 CheckboxField,
@@ -524,6 +525,58 @@ export function ChatResources({ revisionId, onChange, disabled }: ChatResourcesP
     };
     setSkillDraft(draft);
     setSkillBase(JSON.stringify(draft));
+  }
+
+  const skillZipRef = useRef<HTMLInputElement>(null);
+  const skillFolderRef = useRef<HTMLInputElement>(null);
+
+  function applyUploadedSkillFiles(raw: Record<string, string>, fallbackName: string) {
+    const files = normalizeSkillFiles(raw);
+    const main = files["SKILL.md"];
+    if (main === undefined) {
+      notify(t("chatResources.skillUploadNoMain" as TK), undefined, "error");
+      return;
+    }
+    const refs = Object.entries(files)
+      .filter(([path]) => path !== "SKILL.md")
+      .slice(0, SKILL_REF_SLOTS)
+      .map(([path, body]) => ({ path, body }));
+    setSkillDraft((draft) =>
+      draft
+        ? {
+            ...draft,
+            name: draft.name.trim() || fallbackName,
+            main,
+            refs,
+          }
+        : draft,
+    );
+  }
+
+  async function onSkillZipPicked(file: File) {
+    try {
+      const files = await readZipTextFiles(file);
+      const name = file.name.replace(/\.zip$/i, "");
+      applyUploadedSkillFiles(files, name);
+    } catch (e) {
+      notify(t("chatResources.skillUploadFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    }
+  }
+
+  async function onSkillFolderPicked(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    try {
+      const files: Record<string, string> = {};
+      let root = "";
+      for (const file of Array.from(list)) {
+        const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+        if (!root) root = rel.split("/")[0] ?? "";
+        files[rel] = await file.text();
+      }
+      applyUploadedSkillFiles(files, root);
+    } catch (e) {
+      notify(t("chatResources.skillUploadFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    }
   }
 
   function addSkillRef() {
@@ -1472,6 +1525,44 @@ export function ChatResources({ revisionId, onChange, disabled }: ChatResourcesP
               )
             }
           />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <input
+              ref={skillZipRef}
+              type="file"
+              accept=".zip,application/zip"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void onSkillZipPicked(f);
+              }}
+            />
+            <input
+              ref={skillFolderRef}
+              type="file"
+              multiple
+              style={{ display: "none" }}
+              {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+              onChange={(e) => {
+                void onSkillFolderPicked(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              appearance="secondary"
+              disabled={disabled || saving}
+              onClick={() => skillZipRef.current?.click()}
+            >
+              {t("chatResources.skillUploadZip" as TK)}
+            </Button>
+            <Button
+              appearance="secondary"
+              disabled={disabled || saving}
+              onClick={() => skillFolderRef.current?.click()}
+            >
+              {t("chatResources.skillUploadFolder" as TK)}
+            </Button>
+          </div>
           <Text size={200} className={styles.dim}>
             {t("chatResources.skillFilesHint" as TK)}
           </Text>
