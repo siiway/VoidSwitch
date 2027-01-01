@@ -1,7 +1,6 @@
 import {
   Button,
   Dropdown,
-  Field,
   Input,
   MessageBar,
   MessageBarBody,
@@ -26,7 +25,8 @@ import type { LoginTokenStatus, LoginTokenWithSecret } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import type { Translations } from "../i18n/locales/en";
 import {
-  ErrorText,
+  Field,
+ErrorText,
   Loading,
   PageHeader,
   useAsync,

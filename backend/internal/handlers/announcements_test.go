@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +112,36 @@ func TestAnnouncementsListFiltersByRoleGroup(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAnnouncementImagesOnlyOwners(t *testing.T) {
+	a := announcementTestApp(t)
+	gin.SetMode(gin.TestMode)
+	call := func(role, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/announcements",
+			strings.NewReader(`{"title":"t","body":`+fmt.Sprintf("%q", body)+`}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set(core.CtxUser, &core.UserView{
+			User: &database.User{ID: 7, Sub: "u-sub", Role: role}, Role: role,
+		})
+		a.announcementCreate(c)
+		return w
+	}
+	if w := call("admin", "hello ![img](https://example.test/a.png)"); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("admin image: %d %s", w.Code, w.Body.String())
+	}
+	if w := call("admin", "hello <img src=\"https://example.test/a.png\">"); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("admin html img: %d %s", w.Code, w.Body.String())
+	}
+	if w := call("admin", "plain **markdown** text"); w.Code != http.StatusCreated {
+		t.Fatalf("admin plain: %d %s", w.Code, w.Body.String())
+	}
+	for _, role := range []string{"owner", "co-owner"} {
+		if w := call(role, "pic ![img](https://example.test/a.png)"); w.Code != http.StatusCreated {
+			t.Fatalf("%s image: %d %s", role, w.Code, w.Body.String())
+		}
 	}
 }

@@ -6,7 +6,6 @@ import {
   DialogContent,
   DialogTitle,
   Dropdown,
-  Field,
   Input,
   Menu,
   MenuItem,
@@ -50,7 +49,8 @@ import { useAuth } from "../auth/AuthContext";
 import type { ApiKey, AuthImportResult, Provider } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import {
-  DataTable,
+  Field,
+DataTable,
   EmptyState,
   ErrorText,
   FormOverlay,

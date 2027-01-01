@@ -1,7 +1,6 @@
 import {
   Button,
   Dropdown,
-  Field,
   Input,
   Option,
   Spinner,
@@ -16,7 +15,10 @@ import type { Translations } from "../i18n/locales/en";
 import { useTranslation } from "react-i18next";
 import { useOverlayMode } from "../lib/prefs";
 
-import { FormOverlay, UserHandle, useNotify } from "./ui";
+import {
+  Field,
+FormOverlay, UserHandle, useNotify,
+} from "./ui";
 
 type Scope = "provider" | "token" | "platform" | "all";
 

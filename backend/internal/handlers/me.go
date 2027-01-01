@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -332,6 +333,23 @@ type announcementIn struct {
 	TargetRoleGroupIDs *[]int  `json:"target_role_group_ids"`
 }
 
+// announcementImagesAllowed reports whether an announcement author's role may
+// embed images in Markdown. Images are an owner / co-owner privilege so staff
+// cannot publish arbitrary remote content to every viewer.
+func announcementImagesAllowed(role string) bool { return core.IsOwner(role) }
+
+// announcementHasImage reports whether Markdown carries an image: an inline or
+// reference-style image (![alt](url) / ![alt][ref]) or a raw HTML <img>.
+func announcementHasImage(body string) bool {
+	lower := strings.ToLower(body)
+	if strings.Contains(lower, "<img") {
+		return true
+	}
+	return announcementImageRE.MatchString(body)
+}
+
+var announcementImageRE = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)|!\[[^\]]*\]\[[^\]]*\]`)
+
 func (a *App) announcementCreate(c *gin.Context) {
 	uv := core.GetUser(c)
 	if !uv.IsStaff() {
@@ -346,6 +364,10 @@ func (a *App) announcementCreate(c *gin.Context) {
 	body := ""
 	if in.Body != nil {
 		body = *in.Body
+	}
+	if announcementHasImage(body) && !announcementImagesAllowed(uv.Role) {
+		a.fail(c, http.StatusUnprocessableEntity, "Only owners and co-owners may embed images in announcements.")
+		return
 	}
 	targets := []int{}
 	if in.TargetRoleGroupIDs != nil {
@@ -388,6 +410,10 @@ func (a *App) announcementUpdate(c *gin.Context) {
 		row.Title = *in.Title
 	}
 	if in.Body != nil {
+		if announcementHasImage(*in.Body) && !announcementImagesAllowed(uv.Role) {
+			a.fail(c, http.StatusUnprocessableEntity, "Only owners and co-owners may embed images in announcements.")
+			return
+		}
 		row.Body = *in.Body
 	}
 	if in.TargetRoleGroupIDs != nil {

@@ -2,7 +2,6 @@ import {
   Button,
   Checkbox,
   Dropdown,
-  Field,
   Input,
   Option,
   Text,
@@ -33,7 +32,10 @@ import type {
   UpstreamSelectMode,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
-import { ErrorText, Loading, SearchSelect, useAsync, useNotify } from "../components/ui";
+import {
+  Field,
+ErrorText, Loading, SearchSelect, useAsync, useNotify,
+} from "../components/ui";
 import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
 import type { Translations } from "../i18n/locales/en";
 

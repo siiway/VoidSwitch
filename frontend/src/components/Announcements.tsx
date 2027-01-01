@@ -7,7 +7,6 @@ import {
   DialogBody,
   DialogContent,
   DialogTitle,
-  Field,
   Input,
   Text,
   Textarea,
@@ -31,7 +30,10 @@ import { useAuth } from "../auth/AuthContext";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import type { Announcement, RoleGroup } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
-import { EmptyState, formatDate, useConfirm, useNotify } from "./ui";
+import {
+  Field,
+EmptyState, MarkdownContent, formatDate, useConfirm, useNotify,
+} from "./ui";
 
 type TK = keyof Translations;
 
@@ -90,9 +92,6 @@ const useStyles = makeStyles({
   },
   meta: { color: tokens.colorNeutralForeground3 },
   body: {
-    whiteSpace: "pre-wrap",
-    overflowWrap: "anywhere",
-    wordBreak: "break-word",
     color: tokens.colorNeutralForeground2,
     marginTop: "2px",
   },
@@ -186,9 +185,7 @@ function AnnouncementItem({
         </div>
       </div>
       {a.body ? (
-        <Text size={300} className={styles.body}>
-          {a.body}
-        </Text>
+        <MarkdownContent className={styles.body} allowImages={a.created_by_role === "owner" || a.created_by_role === "co-owner"}>{a.body}</MarkdownContent>
       ) : null}
     </div>
   );

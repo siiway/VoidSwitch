@@ -1,11 +1,14 @@
-import { Badge, Button, Field, Input, Text, tokens } from "@fluentui/react-components";
+import { Badge, Button, Input, Text, tokens } from "@fluentui/react-components";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import type { Provider } from "../api/types";
 import { upstreamScore } from "../lib/upstreamSearch";
 import { deriveBrand, getBrandIcon, resolveBrandKey } from "./brand_icons";
-import { SearchSelect, useAsync } from "./ui";
+import {
+  Field,
+SearchSelect, useAsync,
+} from "./ui";
 
 export interface UpstreamChoice {
   provider_id: number;

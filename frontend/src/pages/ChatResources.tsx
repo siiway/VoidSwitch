@@ -1,7 +1,6 @@
 import {
   Badge,
   Button,
-  Field,
   Input,
   Tab,
   TabList,
@@ -37,7 +36,8 @@ import type { Translations } from "../i18n/locales/en";
 import { queryEnum, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 import {
-  CheckboxField,
+  Field,
+CheckboxField,
   DataTable,
   EmptyState,
   ErrorText,

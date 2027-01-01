@@ -1,7 +1,6 @@
 import {
   Button,
   Checkbox,
-  Field,
   MessageBar,
   MessageBarBody,
   SpinButton,
@@ -21,7 +20,10 @@ import {
   CHAT_MAX_CONVERSATIONS,
   clampChatLimit,
 } from "../lib/chatPolicy";
-import { ErrorText, FormOverlay, Loading, useNotify } from "./ui";
+import {
+  Field,
+ErrorText, FormOverlay, Loading, useNotify,
+} from "./ui";
 
 const MIB = 1024 * 1024;
 

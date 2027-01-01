@@ -8,7 +8,6 @@ import {
   DialogContent,
   DialogTitle,
   Dropdown,
-  Field,
   Input,
   Option,
   Spinner,
@@ -52,7 +51,8 @@ import { BRAND_KEYS, getBrandIcon, resolveBrandKey } from "../components/brand_i
 import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
 import type { UpstreamChoice } from "../components/UpstreamPicker";
 import {
-  EmptyState,
+  Field,
+EmptyState,
   ErrorText,
   FormOverlay,
   PreferenceSurface as DialogSurface,

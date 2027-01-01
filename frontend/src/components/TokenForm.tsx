@@ -8,7 +8,7 @@
 // removable chips); an independent glob box sits below it for patterns that a
 // checkbox list cannot express, with a live preview of what the pattern covers.
 
-import { Badge, Button, Field, Input, Text, tokens } from "@fluentui/react-components";
+import { Badge, Button, Input, Text, tokens } from "@fluentui/react-components";
 import { DismissRegular } from "@fluentui/react-icons";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +17,10 @@ import { api } from "../api/client";
 import type { ModelEntry } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import { globMatch } from "../lib/glob";
-import { SearchSelect, useAsync } from "./ui";
+import {
+  Field,
+SearchSelect, useAsync,
+} from "./ui";
 
 type TK = keyof Translations;
 
