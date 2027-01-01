@@ -15,7 +15,7 @@
     "@fluentui/react-icons": "^2.0.348",
     "@siiway/ui-core": "^0.3.0",
     "@siiway/ui-react": "^0.3.0",
-    "@types/node": "^25.9.13",
+    "@types/node": "^26.6.12",
     "i18next": "^26.7.2",
     "i18next-browser-languagedetector": "^8.3.1",
     "json5": "^2.2.3",
