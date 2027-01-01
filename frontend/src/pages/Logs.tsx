@@ -2625,14 +2625,23 @@ function AuditLogs({
                   </TableCell>,
                   target: <TableCell key="target">
                     {a.target_type ? (
-                      <button
-                        type="button"
-                        className={cellStyles.clickable}
-                        title={ta("logs.clickToFilter" as TK)}
-                        onClick={() => filterBy("target_type", a.target_type ?? "")}
+                      <Tooltip
+                        content={
+                          a.target_label
+                            ? `${a.target_label} · ${ta("logs.clickToFilter" as TK)}`
+                            : ta("logs.clickToFilter" as TK)
+                        }
+                        relationship="description"
+                        positioning="above"
                       >
-                        {`${a.target_type}#${a.target_id ?? ""}`}
-                      </button>
+                        <button
+                          type="button"
+                          className={cellStyles.clickable}
+                          onClick={() => filterBy("target_type", a.target_type ?? "")}
+                        >
+                          {`${a.target_type}#${a.target_id ?? ""}`}
+                        </button>
+                      </Tooltip>
                     ) : (
                       "—"
                     )}

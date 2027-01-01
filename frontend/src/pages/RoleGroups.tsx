@@ -473,6 +473,9 @@ export function RoleGroups() {
                       {g.name}
                     </Text>
                   </div>
+                  <Badge appearance="outline" color="subtle">
+                    #{g.id}
+                  </Badge>
                   <Badge appearance="tint" color={g.builtin ? "brand" : "informative"}>
                     {t("roleGroups.members" as TK).replace("{count}", String(g.member_count))}
                   </Badge>

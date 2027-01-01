@@ -1409,6 +1409,7 @@ export function ProviderKeys() {
         <DataTable ariaLabel={t("providerKeys.title" as TK)} minWidth={820}>
           <TableHeader>
             <TableRow>
+              <TableHeaderCell style={{ width: 56 }}>ID</TableHeaderCell>
               {isStaff && (
                 <TableHeaderCell style={{ width: 44 }}>
                   {t("providerKeys.order" as TK)}
@@ -1474,6 +1475,9 @@ export function ProviderKeys() {
                     : undefined),
                 }}
               >
+                <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
+                  {k.id}
+                </TableCell>
                 {isStaff && (
                   <TableCell style={{ width: 44 }}>
                     <Menu>

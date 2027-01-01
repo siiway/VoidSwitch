@@ -79,14 +79,18 @@ type requestLogDetailView struct {
 }
 
 type auditLogView struct {
-	ID           int             `json:"id"`
-	TS           time.Time       `json:"ts"`
-	ActorSub     *string         `json:"actor_sub"`
-	ActorName    *string         `json:"actor_name"`
-	Action       string          `json:"action"`
-	Scope        string          `json:"scope"`
-	TargetType   *string         `json:"target_type"`
-	TargetID     *string         `json:"target_id"`
+	ID         int       `json:"id"`
+	TS         time.Time `json:"ts"`
+	ActorSub   *string   `json:"actor_sub"`
+	ActorName  *string   `json:"actor_name"`
+	Action     string    `json:"action"`
+	Scope      string    `json:"scope"`
+	TargetType *string   `json:"target_type"`
+	TargetID   *string   `json:"target_id"`
+	// TargetLabel is a human-readable rendering of target_type/target_id
+	// (the provider's name, the user's handle, …), resolved for the audit list
+	// so hovering a target explains what it points at.
+	TargetLabel  *string         `json:"target_label"`
 	Detail       json.RawMessage `json:"detail"`
 	IP           *string         `json:"ip"`
 	UserAgent    *string         `json:"user_agent"`
@@ -1238,6 +1242,165 @@ func (a *App) enrichAuditCredentials(items []auditLogView) error {
 	return nil
 }
 
+// enrichAuditTargets resolves each audit row's target_type/target_id to a
+// readable label (provider name, node note, user handle, …). Rows whose target
+// no longer exists (or has no resolver) are left with a nil label.
+func (a *App) enrichAuditTargets(items []auditLogView) {
+	idOf := func(v *string) int {
+		if v == nil {
+			return 0
+		}
+		n, err := strconv.Atoi(*v)
+		if err != nil || n <= 0 {
+			return 0
+		}
+		return n
+	}
+	type ref struct {
+		kind string
+		id   int
+	}
+	byKind := map[string]map[int]string{}
+	want := map[string]map[int]bool{}
+	add := func(kind string, id int) {
+		if id <= 0 {
+			return
+		}
+		if want[kind] == nil {
+			want[kind] = map[int]bool{}
+		}
+		want[kind][id] = true
+	}
+	for i := range items {
+		if items[i].TargetType == nil || items[i].TargetID == nil {
+			continue
+		}
+		id := idOf(items[i].TargetID)
+		if id == 0 {
+			continue
+		}
+		add(*items[i].TargetType, id)
+	}
+	idsOf := func(kind string) []int {
+		out := make([]int, 0, len(want[kind]))
+		for id := range want[kind] {
+			out = append(out, id)
+		}
+		return out
+	}
+	set := func(kind string, id int, label string) {
+		if label == "" {
+			return
+		}
+		if byKind[kind] == nil {
+			byKind[kind] = map[int]string{}
+		}
+		byKind[kind][id] = label
+	}
+	if ids := idsOf("provider"); len(ids) > 0 {
+		var rows []database.Provider
+		a.GDB.Select("id, name, slug").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("provider", r.ID, r.Name)
+		}
+	}
+	if ids := idsOf("node"); len(ids) > 0 {
+		var rows []database.Node
+		a.GDB.Select("id, note, url").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			label := ""
+			if r.Note != nil {
+				label = *r.Note
+			}
+			if label == "" {
+				label = r.URL
+			}
+			set("node", r.ID, label)
+		}
+	}
+	if ids := idsOf("node_group"); len(ids) > 0 {
+		var rows []database.NodeGroup
+		a.GDB.Select("id, name").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("node_group", r.ID, r.Name)
+		}
+	}
+	if ids := idsOf("user"); len(ids) > 0 {
+		var rows []database.User
+		a.GDB.Select("id, username, name, sub").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			label := ""
+			switch {
+			case r.Username != nil && *r.Username != "":
+				label = *r.Username
+			case r.Name != nil && *r.Name != "":
+				label = *r.Name
+			default:
+				label = r.Sub
+			}
+			if label != "" {
+				label = fmt.Sprintf("%s#%d", label, r.ID)
+			}
+			set("user", r.ID, label)
+		}
+	}
+	if ids := idsOf("role_group"); len(ids) > 0 {
+		var rows []database.RoleGroup
+		a.GDB.Select("id, name").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("role_group", r.ID, r.Name)
+		}
+	}
+	if ids := idsOf("void_token"); len(ids) > 0 {
+		var rows []database.VoidToken
+		a.GDB.Select("id, name").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("void_token", r.ID, r.Name)
+		}
+	}
+	if ids := idsOf("platform_api_key"); len(ids) > 0 {
+		var rows []database.PlatformAPIKey
+		a.GDB.Select("id, name").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("platform_api_key", r.ID, r.Name)
+		}
+	}
+	if ids := idsOf("chat_mcp_service"); len(ids) > 0 {
+		var rows []database.ChatMCPService
+		a.GDB.Select("id, name").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("chat_mcp_service", r.ID, r.Name)
+		}
+	}
+	if ids := idsOf("chat_conversation"); len(ids) > 0 {
+		var rows []database.ChatConversation
+		a.GDB.Select("id, title").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			set("chat_conversation", r.ID, r.Title)
+		}
+	}
+	if ids := idsOf("model"); len(ids) > 0 {
+		var rows []database.ExposedModel
+		a.GDB.Select("id, model_id, display_name").Where("id IN ?", ids).Find(&rows)
+		for _, r := range rows {
+			label := r.ModelID
+			if r.DisplayName != nil && *r.DisplayName != "" {
+				label = *r.DisplayName
+			}
+			set("model", r.ID, label)
+		}
+	}
+	for i := range items {
+		v := &items[i]
+		if v.TargetType == nil || v.TargetID == nil {
+			continue
+		}
+		if label, ok := byKind[*v.TargetType][idOf(v.TargetID)]; ok {
+			v.TargetLabel = &label
+		}
+	}
+}
+
 func (a *App) logsAuditList(c *gin.Context) {
 	uv := core.GetUser(c)
 	limit := parseLimit(c, logPageSizeDefault)
@@ -1282,6 +1445,7 @@ func (a *App) logsAuditList(c *gin.Context) {
 		a.internal(c, err)
 		return
 	}
+	a.enrichAuditTargets(items)
 	c.JSON(http.StatusOK, gin.H{
 		"items": items, "total": total, "limit": limit, "offset": offset,
 	})

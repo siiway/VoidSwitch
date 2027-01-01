@@ -651,9 +651,10 @@ export function Nodes() {
           description={t("nodes.filterHint" as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("nodes.nodesSection" as TK)} minWidth={900}>
+        <DataTable ariaLabel={t("nodes.nodesSection" as TK)} minWidth={940}>
           <TableHeader>
             <TableRow>
+              <TableHeaderCell>ID</TableHeaderCell>
               <TableHeaderCell>{t("nodes.note" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.url" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.type" as TK)}</TableHeaderCell>
@@ -669,6 +670,9 @@ export function Nodes() {
           <TableBody>
             {filteredNodes.map((n) => (
               <TableRow key={n.id} className={!n.enabled ? rowClasses.disabled : undefined}>
+                <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
+                  {n.id}
+                </TableCell>
                 <TableCell style={{ maxWidth: 220 }}>
                   <span
                     style={{
@@ -782,9 +786,10 @@ export function Nodes() {
           description={t("nodes.filterHint" as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("nodes.groupsSection" as TK)} minWidth={640}>
+        <DataTable ariaLabel={t("nodes.groupsSection" as TK)} minWidth={700}>
           <TableHeader>
             <TableRow>
+              <TableHeaderCell>ID</TableHeaderCell>
               <TableHeaderCell>{t("nodes.groupName" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.groupProbeUrl" as TK)}</TableHeaderCell>
               <TableHeaderCell>{t("nodes.groupMembers" as TK)}</TableHeaderCell>
@@ -802,6 +807,9 @@ export function Nodes() {
               return (
                 <Fragment key={g.id}>
                   <TableRow>
+                    <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
+                      {g.id}
+                    </TableCell>
                     <TableCell>
                       <Button
                         size="small"
@@ -867,7 +875,7 @@ export function Nodes() {
                   {isExpanded && (
                     <TableRow key={`${g.id}-expanded`}>
                       <TableCell
-                        colSpan={4}
+                        colSpan={5}
                         style={{
                           backgroundColor: tokens.colorNeutralBackground1Pressed,
                           padding: "12px 16px",

@@ -528,6 +528,7 @@ export interface AuditLog {
   scope: string;
   target_type?: string | null;
   target_id?: string | null;
+  target_label?: string | null;
   detail: Record<string, unknown>;
   ip?: string | null;
   user_agent?: string | null;

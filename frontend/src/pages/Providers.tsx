@@ -497,6 +497,7 @@ export function Providers() {
   const [sortKey,setSortKey]=useQueryState("sort", "");
   const [layout,setLayout]=usePreference<ColumnLayout>("providers.table.layout",{});
   const columns: LayoutColumn[] = [
+    {id:"id",label:"ID",width:64},
     {id:"name",label:t("providers.name" as TK),width:200,required:true},
     {id:"type",label:t("providers.type" as TK),width:130},
     {id:"base_url",label:t("providers.baseUrl" as TK),width:250},
@@ -1149,6 +1150,7 @@ export function Providers() {
                       </TableCell>
                       {(()=>{
                         const cells: Record<string,React.ReactNode>={
+                          id: <span style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>{p.id}</span>,
                           name: <>
                         <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
                           {isPinned ? <PinRegular /> : null}

@@ -843,6 +843,7 @@ export function PlatformAPIKeys() {
         <DataTable ariaLabel={t("platformApiKeys.title" as TK)} minWidth={900}>
           <TableHeader>
             <TableRow>
+              <TableHeaderCell style={{ width: 56 }}>ID</TableHeaderCell>
               {adminMode ? (
                 <TableHeaderCell>{t("platformApiKeys.user" as TK)}</TableHeaderCell>
               ) : null}
@@ -859,6 +860,9 @@ export function PlatformAPIKeys() {
           <TableBody>
             {shownKeys.map((key) => (
               <TableRow key={key.id} className={!key.enabled ? rowClasses.disabled : undefined}>
+                <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
+                  {key.id}
+                </TableCell>
                 {adminMode ? (
                   <TableCell>
                     <UserHandle
