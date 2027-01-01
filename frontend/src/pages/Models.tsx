@@ -441,6 +441,7 @@ export function Models() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // The model whose details are open, by `model_id`, in the URL.
   const [detailId, setDetailId] = useQueryState("model", "");
+  const [editId, setEditId] = useQueryState("edit", "");
   const items = catalog.data ?? [];
   const detail = useMemo(
     () => items.find((m) => m.model_id === detailId) ?? null,
@@ -448,6 +449,16 @@ export function Models() {
   );
   const setDetail = (m: ModelEntry | null) => setDetailId(m?.model_id ?? "");
   const [edit, setEdit] = useState<EditState | null>(null);
+  // A deep link (?edit=<model_id>) opens that model's edit form once the list
+  // is loaded; closing the form clears the parameter.
+  useEffect(() => {
+    if (!editId || edit) return;
+    const target = items.find((m) => m.model_id === editId);
+    if (target) openEdit(target);
+  }, [editId, edit, items]);
+  useEffect(() => {
+    if (edit && edit.model_id !== editId) setEditId(edit.model_id);
+  }, [edit, editId, setEditId]);
   const [create, setCreate] = useState<CreateState | null>(null);
   const [saving, setSaving] = useState(false);
   const overlayMode = useOverlayMode();
@@ -1081,6 +1092,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
       await api.put("/api/models", payload);
       notify(t("models.saved" as TK), edit.model_id, "success");
       setEdit(null);
+      setEditId("");
       catalog.reload();
     } catch (e) {
       notify(
@@ -1769,7 +1781,10 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
 
       <FormOverlay
         open={edit !== null}
-        onClose={() => setEdit(null)}
+        onClose={() => {
+          setEdit(null);
+          setEditId("");
+        }}
         title={t("models.editModel" as TK)}
         mode={overlayMode}
         actions={(cancel) => (

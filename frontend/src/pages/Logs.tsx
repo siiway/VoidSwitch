@@ -1005,6 +1005,18 @@ function RequestLogs({
   const [goToId, setGoToId] = useState("");
   // The open detail dialog is in the URL too (`detail` and `mode`), so a
   // reload or a shared link brings it back up.
+  const [gotoIdParam, setGotoIdParam] = useQueryState("goto", "", queryString);
+  useEffect(() => {
+    if (!gotoIdParam) return;
+    const id = Number(gotoIdParam);
+    setGotoIdParam("");
+    if (Number.isInteger(id) && id > 0) {
+      setGoToId(String(id));
+      void jumpToId(id);
+    }
+    // Runs once when a `?goto=<id>` link opens the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gotoIdParam]);
   const [detailId, setDetailId] = useQueryState("detail", null, queryNumber);
   const [detailModeParam] = useQueryState(
     "mode",
@@ -1194,8 +1206,8 @@ function RequestLogs({
     setSearchParams(next, { replace: true, preventScrollReset: true });
   }, [searchParams, conditions, setSearchParams]);
 
-  async function jumpToId() {
-    const id = Number(goToId.trim());
+  async function jumpToId(rawId?: number) {
+    const id = rawId ?? Number(goToId.trim());
     if (Number.isNaN(id) || id <= 0) return;
     try {
       // The server numbers the rows under the current filter set and order, so

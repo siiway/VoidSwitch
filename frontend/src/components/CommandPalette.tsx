@@ -1,7 +1,9 @@
 // Ctrl K: a palette to jump to any page the person can see, and to a couple
 // of things that aren't pages (the docs, switching the theme). The pages are
 // the sidebar's, filtered by the same rule; typing filters them by name and
-// path.
+// path. Models, recent chats and requests are second-level entries: picking one
+// lists the actions that apply to it (edit / route for a model, details /
+// debug / jump for a request).
 
 import {
   CommandPalette as UiCommandPalette,
@@ -9,9 +11,18 @@ import {
   useUiNavigate,
   useUiThemeMode,
 } from "@siiway/ui-react";
-import { BookOpenRegular, WeatherMoonRegular } from "@fluentui/react-icons";
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import {
+  ArrowLeftRegular,
+  BookOpenRegular,
+  ChatRegular,
+  DocumentRegular,
+  EditRegular,
+  BranchRegular,
+  WeatherMoonRegular,
+} from "@fluentui/react-icons";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { docsUrl, visibleNav } from "./nav";
 import { useSiteConfig } from "../site/SiteConfigContext";
@@ -41,6 +52,21 @@ interface Action {
   run: () => void;
 }
 
+interface PaletteModel {
+  model_id: string;
+  display_name?: string | null;
+}
+
+interface PaletteChat {
+  id: number;
+  title: string;
+  model?: string;
+}
+
+type Drill =
+  | { kind: "model"; id: string; label: string }
+  | { kind: "request"; id: number };
+
 /**
  * The palette's state and contents. Call `open()` from a search button;
  * Ctrl K toggles it from anywhere. Spread the result onto `CommandPalette`.
@@ -53,7 +79,39 @@ export function useCommandPalette() {
   const navigate = useUiNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [drill, setDrill] = useState<Drill | null>(null);
+  const [models, setModels] = useState<PaletteModel[]>([]);
+  const [chats, setChats] = useState<PaletteChat[]>([]);
   useSearchShortcut(setOpen);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setDrill(null);
+    setQuery("");
+  }, []);
+
+  // Level-2 candidates: the model card list and recent chats. Loaded when the
+  // palette opens (cheap, and keeps the palette current); failures are silent
+  // because the page groups must keep working.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    api
+      .get<PaletteModel[]>("/api/models")
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setModels(list);
+      })
+      .catch(() => {});
+    api
+      .get<{ items?: PaletteChat[] }>("/api/me/chat/conversations", { limit: 8, offset: 0, archived: false })
+      .then((res) => {
+        if (!cancelled && res?.items) setChats(res.items);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const pages = useMemo(
     () =>
@@ -104,8 +162,139 @@ export function useCommandPalette() {
   const q = query.trim().toLowerCase();
   const matches = (text: string) => !q || text.toLowerCase().includes(q);
 
-  const groups = useMemo(
-    () => [
+  const groups = useMemo(() => {
+    if (drill?.kind === "model") {
+      const modelId = drill.id;
+      const items = [
+        {
+          id: "model-edit",
+          title: t("palette.modelEdit"),
+          subtitle: modelId,
+          icon: <EditRegular />,
+          onRun: () => navigate(`/models?edit=${encodeURIComponent(modelId)}`),
+        },
+        {
+          id: "model-route",
+          title: t("palette.modelRoute"),
+          subtitle: modelId,
+          icon: <BranchRegular />,
+          onRun: () => navigate(`/models/${encodeURIComponent(modelId)}/route`),
+        },
+        {
+          id: "model-detail",
+          title: t("palette.modelDetail"),
+          subtitle: modelId,
+          icon: <DocumentRegular />,
+          onRun: () => navigate(`/models?model=${encodeURIComponent(modelId)}`),
+        },
+        {
+          id: "model-back",
+          title: t("palette.back"),
+          icon: <ArrowLeftRegular />,
+          onRun: () => {
+            setDrill(null);
+            setQuery("");
+          },
+        },
+      ];
+      return [
+        {
+          label: t("palette.openModel").replace("{id}", modelId),
+          items: items.filter((item) => matches(item.title) || matches(modelId)),
+        },
+      ];
+    }
+    if (drill?.kind === "request") {
+      const id = drill.id;
+      const items = [
+        {
+          id: "req-detail",
+          title: t("palette.requestDetail"),
+          subtitle: `#${id}`,
+          icon: <DocumentRegular />,
+          onRun: () => navigate(`/logs?detail=${id}`),
+        },
+        {
+          id: "req-debug",
+          title: t("palette.requestDebug"),
+          subtitle: `#${id}`,
+          icon: <DocumentRegular />,
+          onRun: () => navigate(`/logs?detail=${id}&mode=debug`),
+        },
+        {
+          id: "req-jump",
+          title: t("palette.requestJump"),
+          subtitle: `#${id}`,
+          icon: <DocumentRegular />,
+          onRun: () => navigate(`/logs?goto=${id}`),
+        },
+        {
+          id: "req-back",
+          title: t("palette.back"),
+          icon: <ArrowLeftRegular />,
+          onRun: () => {
+            setDrill(null);
+            setQuery("");
+          },
+        },
+      ];
+      return [
+        {
+          label: t("palette.openRequest").replace("{id}", String(id)),
+          items: items.filter((item) => matches(item.title)),
+        },
+      ];
+    }
+
+    const modelItems = models
+      .filter((m) => matches(m.model_id) || matches(m.display_name ?? ""))
+      .slice(0, 20)
+      .map((m) => ({
+        id: `model:${m.model_id}`,
+        title: m.display_name ? `${m.display_name} · ${m.model_id}` : m.model_id,
+        subtitle: m.model_id,
+        icon: <BranchRegular />,
+        onRun: () => {
+          setQuery("");
+          setDrill({ kind: "model", id: m.model_id, label: m.model_id });
+        },
+      }));
+
+    const chatItems = chats
+      .filter((c) => matches(c.title))
+      .map((c) => ({
+        id: `chat:${c.id}`,
+        title: c.title || `#${c.id}`,
+        subtitle: c.model ?? "",
+        icon: <ChatRegular />,
+        onRun: () => {
+          close();
+          navigate(`/chat?conversation=${c.id}`);
+        },
+      }));
+
+    const requestItems: {
+      id: string;
+      title: string;
+      subtitle?: string;
+      icon: ReactElement;
+      onRun: () => void;
+    }[] = [];
+    if (/^\d+$/.test(query.trim()) && Number(query.trim()) > 0) {
+      const id = Number(query.trim());
+      requestItems.push({
+        id: `request:${id}`,
+        title: t("palette.openRequest").replace("{id}", String(id)),
+        subtitle: `#${id}`,
+        icon: <DocumentRegular />,
+        onRun: () => {
+          setQuery("");
+          setDrill({ kind: "request", id });
+        },
+      });
+    }
+
+    return [
       {
         label: t("palette.pages"),
         items: pages.filter((p) => matches(p.title) || matches(p.subtitle)),
@@ -114,23 +303,42 @@ export function useCommandPalette() {
         label: t("palette.actions"),
         items: actions.filter((a) => matches(a.title)),
       },
-    ],
+      { label: t("palette.models"), items: modelItems },
+      { label: t("palette.recentChats"), items: chatItems },
+      { label: t("palette.request"), items: requestItems },
+    ].filter((group) => group.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [q, pages, actions, i18n.language],
+  }, [q, pages, actions, models, chats, drill, i18n.language, navigate, close, t]);
+
+  const flat = useMemo(
+    () =>
+      groups.flatMap((group) =>
+        group.items.map((item) => {
+          const entry = item as { id: string; onRun?: () => void };
+          return { id: entry.id, onRun: entry.onRun };
+        }),
+      ),
+    [groups],
   );
 
   const onSelect = useCallback(
     (item: { id: string }) => {
-      setOpen(false);
+      const found = flat.find((f) => f.id === item.id);
+      if (found?.onRun) {
+        found.onRun();
+        return;
+      }
+      close();
       const action = actions.find((a) => a.id === item.id);
       if (action) action.run();
       else navigate(item.id);
     },
-    [actions, navigate],
+    [actions, flat, navigate, close],
   );
 
   const show = useCallback(() => {
     setQuery("");
+    setDrill(null);
     setOpen(true);
   }, []);
 
@@ -138,7 +346,10 @@ export function useCommandPalette() {
     open: show,
     palette: {
       open,
-      onOpenChange: setOpen,
+      onOpenChange: (next: boolean) => {
+        if (next) setOpen(true);
+        else close();
+      },
       query,
       onQueryChange: setQuery,
       groups,
