@@ -71,6 +71,33 @@ func (a *App) meTokens(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+// chatModels is /api/me/chat/models: the advertised models plus each exposed
+// model's output limit, so the chat composer's max_tokens defaults to the
+// selected model's configured limit instead of a generic number.
+func (a *App) chatModels(c *gin.Context) {
+	uv := core.GetUser(c)
+	data, err := a.advertisedModels(nil, uv)
+	if err != nil {
+		a.internal(c, err)
+		return
+	}
+	var models []database.ExposedModel
+	_ = a.GDB.Select("model_id, limit_output").Find(&models).Error
+	limits := make(map[string]int, len(models))
+	for _, m := range models {
+		if m.LimitOutput != nil && *m.LimitOutput > 0 {
+			limits[m.ModelID] = *m.LimitOutput
+		}
+	}
+	for _, item := range data {
+		id, _ := item["id"].(string)
+		if limit, ok := limits[id]; ok {
+			item["limit_output"] = limit
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "data": data})
+}
+
 // meUsage returns the caller's {requests, tokens, token_count} summary. Zeros
 // are returned (never null) so the dashboard renders 0 placeholders.
 func (a *App) meUsage(c *gin.Context) {
@@ -119,7 +146,7 @@ func RegisterMeRoutes(r *gin.RouterGroup, a *App) {
 	a.registerChatResources(chat)
 	a.registerChatTools(chat)
 	a.registerChatRuns(chat)
-	chat.GET("/models", func(c *gin.Context) { a.serveModels(c, nil, core.GetUser(c)) })
+	chat.GET("/models", a.chatModels)
 	chat.POST("/completions", func(c *gin.Context) {
 		a.relayFor(c, constants.ApiStyleOpenAI, services.KindChat, nil, core.GetUser(c))
 	})

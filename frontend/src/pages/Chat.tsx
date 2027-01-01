@@ -58,6 +58,7 @@ interface ModelOption {
   id: string;
   display_name?: string;
   owned_by?: string;
+  limit_output?: number | null;
 }
 
 interface ActiveRun {
@@ -345,6 +346,8 @@ function ChatPlayground() {
   }, [selectedId, revision]);
   const active = detail.data?.conversation.id === selectedId ? detail.data.conversation : null;
   const model = selectedId == null ? draftModel : (active?.model ?? "");
+  const selectedModelLimit = models.find((m) => m.id === model)?.limit_output ?? undefined;
+  const defaultMaxTokens = selectedModelLimit && selectedModelLimit > 0 ? Math.min(selectedModelLimit, 32768) : DEFAULT_MAX_TOKENS;
   const selectedPersona = selectedId == null ? draftPersona : (active?.persona_revision_id ?? null);
 
   type MessagePage = {
@@ -1146,7 +1149,7 @@ function ChatPlayground() {
               max={32768}
               step={1}
               onChange={(_, d) => setSettingsDraft({ ...settingsDraft, maxTokens: d.value })}
-              placeholder={String(DEFAULT_MAX_TOKENS)}
+              placeholder={String(defaultMaxTokens)}
             />
           </Field>
         </div>

@@ -151,7 +151,14 @@ func (a *App) startChatRun(c *gin.Context) {
 		return
 	}
 	if in.MaxTokens == 0 {
+		// No explicit max_tokens: follow the selected model's configured output
+		// limit when it has one, otherwise the gateway's 4096 default.
 		in.MaxTokens = 4096
+		var model database.ExposedModel
+		if err := a.GDB.Select("limit_output").Where("model_id = ? AND enabled = ?", in.Model, true).Take(&model).Error; err == nil &&
+			model.LimitOutput != nil && *model.LimitOutput > 0 && *model.LimitOutput <= 32768 {
+			in.MaxTokens = *model.LimitOutput
+		}
 	}
 	uv := core.GetUser(c)
 	if err := a.recoverRunQuery(a.GDB.WithContext(c.Request.Context()).Where("user_id = ? AND conversation_id = ?", uv.User.ID, id)); err != nil {
