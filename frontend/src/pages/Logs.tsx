@@ -2411,12 +2411,15 @@ function AuditLogs({
     if (targetType) incoming.push({ field: "target_type", operator: "eq", values: [targetType] });
     const targetId = searchParams.get("target_id");
     if (targetId) incoming.push({ field: "target_id", operator: "eq", values: [targetId] });
+    const actor = searchParams.get("actor");
+    if (actor) incoming.push({ field: "actor", operator: "eq", values: [actor] });
     if (incoming.length === 0) return;
     let merged = conditions;
     for (const condition of incoming) merged = withCondition(merged, condition);
     const next = new URLSearchParams(searchParams);
     next.delete("target_type");
     next.delete("target_id");
+    next.delete("actor");
     next.delete("f");
     for (const value of queryFilters.serialize(merged) ?? []) next.append("f", value);
     setSearchParams(next, { replace: true, preventScrollReset: true });

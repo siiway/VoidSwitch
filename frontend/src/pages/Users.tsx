@@ -18,6 +18,8 @@ import {
   ChatRegular,
   CheckmarkCircleRegular,
   DataUsageRegular,
+  DocumentRegular,
+  HistoryRegular,
   PeopleListRegular,
   SignOutRegular,
   ProhibitedRegular,
@@ -38,7 +40,6 @@ import {
   MultiSelectFilter,
   PageHeader,
   SearchSelect,
-  UserHandle,
   formatDate,
   useAsync,
   useNotify,
@@ -194,7 +195,8 @@ export function Users() {
   const [layout, setLayout] = usePreference<ColumnLayout>("users.table.layout", {});
   const columns = useMemo<LayoutColumn[]>(() => {
     const all: LayoutColumn[] = [
-      { id: "user", label: t("users.user" as TK), width: 240, required: true },
+      { id: "user", label: t("users.user" as TK), width: 220, required: true },
+      { id: "nickname", label: t("users.nickname" as TK), width: 180 },
       { id: "email", label: t("users.email" as TK), width: 220 },
       ...(showRoleColumn
         ? [{ id: "role", label: t("users.role" as TK), width: 140 }]
@@ -202,7 +204,7 @@ export function Users() {
       { id: "prism_role", label: t("users.prismRole" as TK), width: 180 },
       { id: "status", label: t("users.status" as TK), width: 110 },
       { id: "last_login", label: t("users.lastLogin" as TK), width: 170 },
-      { id: "actions", label: t("users.actions" as TK), width: 96, required: true },
+      { id: "actions", label: t("users.actions" as TK), width: 190, required: true },
     ];
     return all;
   }, [t, showRoleColumn]);
@@ -359,10 +361,17 @@ export function Users() {
           <TableBody>
             {filteredUsers.map((u) => {
               const cells: Record<string, React.ReactNode> = {
-                user: <UserHandle
-                  handle={`${u.username || u.sub || u.name}#${u.id}`}
-                  nickname={u.name}
-                />,
+                user: <Tooltip content={u.name ?? u.username ?? u.sub ?? ""} relationship="description">
+                  <span style={{ whiteSpace: "nowrap" }}>
+                    <span>{u.username || u.sub || u.name}</span>
+                    <span style={{ color: tokens.colorNeutralForeground3 }}>
+                      #{u.id}
+                    </span>
+                  </span>
+                </Tooltip>,
+                nickname: <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {u.name ?? "—"}
+                </span>,
                 email: <span style={{ color: tokens.colorNeutralForeground3 }}>
                   {u.email ?? "—"}
                 </span>,
@@ -448,6 +457,27 @@ export function Users() {
                   {formatDate(u.last_login_at)}
                 </span>,
                 actions: <>
+                  <Tooltip content={t("users.requestLogs" as TK)} relationship="label">
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<DocumentRegular />}
+                      onClick={() => navigate(`/logs?user_sub=${encodeURIComponent(u.sub)}`)}
+                      aria-label={t("users.requestLogs" as TK)}
+                    />
+                  </Tooltip>
+                  {/* Audit page reads the same actor param through its legacy
+                      filter path; only staff can see the audit trail. */}
+                  <Tooltip content={t("users.auditLogs" as TK)} relationship="label">
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<HistoryRegular />}
+                      disabled={!isStaff}
+                      onClick={() => navigate(`/audit?actor=${encodeURIComponent(u.sub)}`)}
+                      aria-label={t("users.auditLogs" as TK)}
+                    />
+                  </Tooltip>
                   {isOwner && (
                     <Tooltip content={t("users.reviewChat" as TK)} relationship="label">
                       <Button
