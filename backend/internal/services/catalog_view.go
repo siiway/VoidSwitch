@@ -54,7 +54,6 @@ type CatalogSettingsView struct {
 	IntervalSeconds         int    `json:"interval_seconds"`
 	EffectiveIntervalSecond int    `json:"effective_interval_seconds"`
 	SyncURL                 string `json:"sync_url"`
-	SyncMethod              string `json:"sync_method"`
 	SyncKeyID               *int   `json:"sync_key_id"`
 	ConfigVersion           int    `json:"config_version"`
 	SourceFingerprint       string `json:"source_fingerprint"`
@@ -204,7 +203,6 @@ func BuildCatalogView(db *gorm.DB, p *database.Provider, secretKey string) (*Cat
 			IntervalSeconds:         sync.IntervalSeconds,
 			EffectiveIntervalSecond: effectiveInterval(sync.IntervalSeconds),
 			SyncURL:                 sync.SyncURL,
-			SyncMethod:              sync.SyncMethod,
 			SyncKeyID:               sync.SyncKeyID,
 			ConfigVersion:           sync.ConfigVersion,
 			SourceFingerprint:       sync.SourceFingerprint,

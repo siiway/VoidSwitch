@@ -412,7 +412,7 @@ func (a *App) providerFetchModels(c *gin.Context) {
 		return
 	}
 
-	ctx := services.WithInternalScope(c.Request.Context(), providerID, providerName, keyIDOf(in.KeyID), core.GetUser(c).User.Sub)
+	ctx := services.WithInternalScopeOperator(c.Request.Context(), providerID, providerName, keyIDOf(in.KeyID), core.GetUser(c).User.Sub, clientIP(c), c.Request.UserAgent())
 	models, err := services.FetchUpstreamModels(ctx, baseURL, in.Method, in.Path, token, "",
 		providers.GetAdapter(&database.Provider{Type: adapterType}).GetStyle())
 	if err != nil {

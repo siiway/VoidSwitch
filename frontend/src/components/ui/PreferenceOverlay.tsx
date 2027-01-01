@@ -85,15 +85,15 @@ const useStyles = makeStyles({
     alignItems: "center",
     justifyContent: "space-between",
     gap: tokens.spacingHorizontalM,
-    padding: "8px 12px",
-    marginInline: `-${tokens.spacingHorizontalM}`,
-    marginBlockEnd: `-${tokens.spacingVerticalM}`,
-    backgroundColor: tokens.colorNeutralBackground3,
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    padding: "10px 14px",
+    backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    boxShadow: tokens.shadow16,
+    borderRadius: tokens.borderRadiusMedium,
     flexShrink: 0,
     fontSize: tokens.fontSizeBase200,
     animationName: {
-      from: { opacity: 0, transform: "translateY(6px)" },
+      from: { opacity: 0, transform: "translateY(8px)" },
       to: { opacity: 1, transform: "translateY(0)" },
     },
     animationDuration: "160ms",
@@ -108,6 +108,12 @@ const useStyles = makeStyles({
     display: "flex",
     gap: tokens.spacingHorizontalS,
     flexShrink: 0,
+  },
+  stickyTitle: {
+    position: "sticky",
+    top: 0,
+    zIndex: 1,
+    backgroundColor: tokens.colorNeutralBackground1,
   },
 });
 
@@ -346,28 +352,32 @@ export function FormOverlay({
   // bar instead once the draft is dirty. Callers keep their `actions` prop for
   // compatibility; the bar itself supplies Keep editing / Discard.
 
-  // The Discord-style unsaved bar: floats at the bottom of the popup surface
-  // and docks at the bottom of the drawer. One node, rendered in whichever
-  // shell is active (stable tree, so FocusTrapZone never re-focuses).
+  // The Discord-style unsaved bar: a separate card below the popup surface, or
+  // a full-width strip docked at the drawer's bottom edge. `floating` selects
+  // between the two geometries.
   const bar = (floating: boolean) => (
     <div
       className={styles.notice}
       role="alert"
       style={{
         display: unsaved ? "flex" : "none",
-        backgroundColor: flash > 0 ? tokens.colorPaletteRedBackground2 : tokens.colorNeutralBackground3,
-        borderTopColor: flash > 0 ? tokens.colorPaletteRedBorder1 : tokens.colorNeutralStroke2,
+        backgroundColor: flash > 0 ? tokens.colorPaletteRedBackground2 : tokens.colorNeutralBackground1,
+        borderColor: flash > 0 ? tokens.colorPaletteRedBorder1 : tokens.colorNeutralStroke2,
         transition: "background-color 200ms ease, border-color 200ms ease",
         ...(floating
           ? {
-              position: "absolute",
-              insetInline: 0,
-              insetBlockEnd: 0,
-              margin: 0,
-              borderRadius: `0 0 ${tokens.borderRadiusXLarge} ${tokens.borderRadiusXLarge}`,
-              padding: "10px 16px",
+              // A second, smaller card as a footer of the main dialog (two
+              // stacked cards: the big dialog on top, the unsaved bar below).
+              marginBlockStart: tokens.spacingVerticalM,
             }
-          : {}),
+          : {
+              // Docked across the drawer's full content width.
+              width: "100%",
+              borderRadius: 0,
+              borderLeft: "none",
+              borderRight: "none",
+              borderBottom: "none",
+            }),
       }}
     >
       <span className={styles.noticeText}>{unsaved ? strings.unsavedChanges : ""}</span>
@@ -446,6 +456,7 @@ export function FormOverlay({
   const content: ReactNode = (
     <>
       <DialogTitle
+        className={styles.stickyTitle}
         action={
           !showClose ? null : (
             <Button

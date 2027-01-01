@@ -18,7 +18,6 @@ export interface CatalogSettings {
   interval_seconds: number;
   effective_interval_seconds: number;
   sync_url: string;
-  sync_method: string;
   sync_key_id: number | null;
   config_version: number;
   source_fingerprint: string;
@@ -107,16 +106,6 @@ export interface CatalogSnapshotDiff {
   is_first: boolean;
 }
 
-export interface CatalogPreview {
-  resolved_url: string;
-  origin: string;
-  base_origin: string;
-  same_origin: boolean;
-  anonymous: boolean;
-  uses_key: boolean;
-  warning: string | null;
-}
-
 export interface SyncResult {
   state: string;
   added: string[];
@@ -148,16 +137,10 @@ function modelPath(id: string): string {
 
 export const providerCatalogApi = {
   get: (id: number) => api.get<CatalogPayload>(`/api/admin/providers/${id}/catalog`),
-  settings: (id: number, body: Partial<Pick<CatalogSettings, "enabled" | "interval_seconds" | "sync_url" | "sync_method" | "sync_key_id" | "auto_passthrough">>) =>
+  settings: (id: number, body: Partial<Pick<CatalogSettings, "enabled" | "interval_seconds" | "sync_url" | "sync_key_id" | "auto_passthrough">>) =>
     api.patch<{ settings: CatalogSettings }>(`/api/admin/providers/${id}/catalog/settings`, body),
   sync: (id: number, acceptEmpty = false) =>
     api.post<SyncResult>(`/api/admin/providers/${id}/catalog/sync`, { accept_empty: acceptEmpty }),
-  preview: (id: number, query: { url: string; method: string; key_id?: number | null }) =>
-    api.get<CatalogPreview>(`/api/admin/providers/${id}/catalog/preview`, {
-      url: query.url,
-      method: query.method,
-      key_id: query.key_id ?? undefined,
-    }),
   changes: (id: number, limit = 30) =>
     api.get<{ changes: CatalogChange[]; diffs: CatalogSnapshotDiff[] }>(`/api/admin/providers/${id}/catalog/changes`, { limit }),
   addExtra: (id: number, body: ExtraModelInput) =>

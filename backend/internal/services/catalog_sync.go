@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"sort"
 	"strings"
@@ -179,7 +180,7 @@ func SyncProviderCatalog(ctx context.Context, db *gorm.DB, secretKey string, pro
 	client, fetchErr := catalogClient(db, &p, secretKey)
 	var res *CatalogFetchResult
 	if fetchErr == nil {
-		res, fetchErr = FetchCatalog(ctx, client, sync.SyncMethod, effectiveURL, token, adapter.GetStyle())
+		res, fetchErr = FetchCatalog(ctx, client, http.MethodGet, effectiveURL, token, adapter.GetStyle())
 	}
 
 	// Reload the row: if the configuration changed while we fetched, its results

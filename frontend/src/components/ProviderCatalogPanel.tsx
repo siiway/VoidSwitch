@@ -13,7 +13,6 @@ import {
   Input,
   MessageBar,
   MessageBarBody,
-  Spinner,
   SpinButton,
   Switch,
   Tab,
@@ -39,7 +38,7 @@ import {
   SettingsRegular,
   StackRegular,
 } from "@fluentui/react-icons";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Field,
@@ -84,34 +83,12 @@ function CatalogSettingsForm({
   const [enabled, setEnabled] = useState(s.enabled);
   const [interval, setIntervalSeconds] = useState(s.interval_seconds);
   const [syncUrl, setSyncUrl] = useState(s.sync_url);
-  const [method, setMethod] = useState(s.sync_method || "GET");
   const [keyId, setKeyId] = useState<number | null>(s.sync_key_id);
   const [autoPassthrough, setAutoPassthrough] = useState(!!s.auto_passthrough);
-  const [preview, setPreview] = useState<{ url: string; warning: string | null; anonymous: boolean } | null>(null);
-  const [previewing, setPreviewing] = useState(false);
   const keys = useAsync<{ id: number; index: number; note: string; pool: string; status: string }[]>(
     () => api.get(`/api/admin/providers/${data.provider_id}/fetch-models/keys`),
     [data.provider_id],
   );
-
-  const previewSequence = useRef(0);
-  useEffect(() => {
-    const timer = window.setTimeout(() => void doPreview(), 250);
-    return () => { window.clearTimeout(timer); previewSequence.current++; };
-  }, [syncUrl, method, keyId, data.provider_id]);
-
-  async function doPreview() {
-    const sequence = ++previewSequence.current;
-    setPreviewing(true);
-    try {
-      const r = await providerCatalogApi.preview(data.provider_id, { url: syncUrl, method, key_id: keyId });
-      if (sequence === previewSequence.current) setPreview({ url: r.resolved_url, warning: r.warning, anonymous: r.anonymous });
-    } catch {
-      if (sequence === previewSequence.current) setPreview(null);
-    } finally {
-      if (sequence === previewSequence.current) setPreviewing(false);
-    }
-  }
 
   const keyOptions = [
     { value: "__anon__", label: t("providerCatalog.anonymous" as TK) },
@@ -171,10 +148,7 @@ function CatalogSettingsForm({
         <Field label={t("providerCatalog.syncUrl" as TK)} hint={t("providerCatalog.syncUrlHint" as TK)} className={styles.grow}>
           <Input value={syncUrl} placeholder={s.resolved_url} onChange={(_, d) => setSyncUrl(d.value)} />
         </Field>
-        <Field label={t("providerCatalog.method" as TK)}>
-          <Input value={method} style={{ width: 90 }} onChange={(_, d) => setMethod(d.value.toUpperCase())} />
-        </Field>
-        <Field label={t("providerCatalog.key" as TK)}>
+        <Field label={t("providerCatalog.key" as TK)} className={styles.grow}>
           <SearchSelect
             label={t("providerCatalog.key" as TK)}
             options={keyOptions}
@@ -185,23 +159,7 @@ function CatalogSettingsForm({
             noMatch={t("providerCatalog.noKeys" as TK)}
           />
         </Field>
-        <Button appearance="secondary" onClick={doPreview} disabled={previewing}>
-          {previewing ? <Spinner size="tiny" /> : t("providerCatalog.preview" as TK)}
-        </Button>
       </div>
-      {preview ? (
-        <div className={styles.hint}>
-          <div className={styles.mono}>{preview.url}</div>
-          <Text>
-            {preview.anonymous ? t("providerCatalog.anonymousRequest" as TK) : t("providerCatalog.keyRequest" as TK)}
-          </Text>
-          {preview.warning ? (
-            <MessageBar intent="warning">
-              <MessageBarBody>{preview.warning}</MessageBarBody>
-            </MessageBar>
-          ) : null}
-        </div>
-      ) : null}
       <Switch
         label={t("providerCatalog.autoPassthrough" as TK)}
         checked={autoPassthrough}
@@ -216,7 +174,6 @@ function CatalogSettingsForm({
               enabled,
               interval_seconds: interval,
               sync_url: syncUrl,
-              sync_method: method,
               sync_key_id: keyId ?? 0,
               auto_passthrough: autoPassthrough,
             })

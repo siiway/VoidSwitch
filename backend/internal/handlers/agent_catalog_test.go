@@ -33,7 +33,6 @@ func TestPlatformCatalogToolsRegistered(t *testing.T) {
 		"provider-catalog.get":             {http.MethodGet, "/providers/:id/catalog"},
 		"provider-catalog.update":          {http.MethodPatch, "/providers/:id/catalog/settings"},
 		"provider-catalog.sync":            {http.MethodPost, "/providers/:id/catalog/sync"},
-		"provider-catalog.preview":         {http.MethodGet, "/providers/:id/catalog/preview"},
 		"provider-catalog.changes":         {http.MethodGet, "/providers/:id/catalog/changes"},
 		"provider-catalog.extra.create":    {http.MethodPost, "/providers/:id/catalog/extra"},
 		"provider-catalog.extra.update":    {http.MethodPatch, "/providers/:id/catalog/extra/*model_id"},
@@ -75,7 +74,7 @@ func TestPlatformCatalogToolsRegistered(t *testing.T) {
 	}
 	for _, action := range []string{
 		"provider-catalog.types", "provider-catalog.get", "provider-catalog.changes",
-		"provider-catalog.preview", "provider-catalog.update", "provider-catalog.sync",
+		"provider-catalog.update", "provider-catalog.sync",
 		"provider-catalog.extra.create", "provider-catalog.extra.update",
 		"provider-catalog.extra.delete", "provider-catalog.convert",
 		"provider-catalog.accept-empty", "provider-catalog.follow-upstream",

@@ -42,7 +42,6 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 		Enabled         *bool   `json:"enabled"`
 		IntervalSeconds *int    `json:"interval_seconds"`
 		SyncURL         *string `json:"sync_url"`
-		SyncMethod      *string `json:"sync_method"`
 		SyncKeyID       *int    `json:"sync_key_id"`
 		ClearKey        bool    `json:"clear_key"`
 		AutoPassthrough *bool   `json:"auto_passthrough"`
@@ -62,15 +61,6 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 	versionBumped := false
 	if in.SyncURL != nil && *in.SyncURL != sync.SyncURL {
 		sync.SyncURL = strings.TrimSpace(*in.SyncURL)
-		versionBumped = true
-	}
-	if in.SyncMethod != nil && !strings.EqualFold(*in.SyncMethod, sync.SyncMethod) {
-		m := strings.ToUpper(strings.TrimSpace(*in.SyncMethod))
-		if m != "GET" && m != "POST" {
-			a.fail(c, http.StatusUnprocessableEntity, "sync_method must be GET or POST")
-			return
-		}
-		sync.SyncMethod = m
 		versionBumped = true
 	}
 	if in.ClearKey {
@@ -121,7 +111,7 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 		sync.AuthFailed = false
 		sync.LastError = nil
 	}
-	updates := map[string]any{"enabled": sync.Enabled, "sync_url": sync.SyncURL, "interval_seconds": sync.IntervalSeconds, "sync_method": sync.SyncMethod, "sync_key_id": sync.SyncKeyID, "auto_passthrough": sync.AutoPassthrough, "config_version": previousVersion + 1}
+	updates := map[string]any{"enabled": sync.Enabled, "sync_url": sync.SyncURL, "interval_seconds": sync.IntervalSeconds, "sync_key_id": sync.SyncKeyID, "auto_passthrough": sync.AutoPassthrough, "config_version": previousVersion + 1}
 	if versionBumped {
 		updates["last_attempt_at"] = nil
 		updates["auth_failed"] = false
@@ -142,7 +132,6 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 	tid := strconv.Itoa(p.ID)
 	a.auditModel(c, "provider.catalog_settings", "provider", &tid, map[string]any{
 		"enabled": sync.Enabled, "interval_seconds": sync.IntervalSeconds,
-		"sync_method": sync.SyncMethod,
 	})
 	view, err := services.BuildCatalogView(a.GDB, p, a.Cfg.Server.SecretKey)
 	if err != nil {
@@ -218,50 +207,6 @@ func (a *App) latestCatalogFetchLogID(after time.Time) int {
 		return 0
 	}
 	return row.ID
-}
-
-// providerCatalogPreview resolves the URL a sync would request, without doing it.
-func (a *App) providerCatalogPreview(c *gin.Context) {
-	p, ok := a.providerFromParam(c)
-	if !ok {
-		return
-	}
-	sync, err := services.LoadCatalogSync(a.GDB, p.ID)
-	if err != nil {
-		a.internal(c, err)
-		return
-	}
-	rawURL := c.Query("url")
-	method := c.DefaultQuery("method", "GET")
-	_ = method
-	probe := *sync
-	if strings.TrimSpace(rawURL) != "" {
-		probe.SyncURL = rawURL
-	}
-	// An explicit key_id previews the credential that would actually be used.
-	if kidStr := c.Query("key_id"); kidStr != "" {
-		if kid, err := strconv.Atoi(kidStr); err == nil && kid > 0 {
-			probe.SyncKeyID = &kid
-		}
-	}
-	resolved, err := services.EffectiveCatalogURL(a.GDB, p, &probe, a.Cfg.Server.SecretKey)
-	if err != nil {
-		a.fail(c, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	base := services.ProviderBaseURL(p)
-	info := services.CatalogURLInfoFor(base, probe.SyncURL, resolved)
-	sameOrigin := info.SameOrigin
-	keyBound := probe.SyncKeyID != nil
-	c.JSON(http.StatusOK, gin.H{
-		"resolved_url": info.ResolvedURL,
-		"origin":       info.Origin,
-		"base_origin":  info.BaseOrigin,
-		"same_origin":  sameOrigin,
-		"anonymous":    !sameOrigin || !keyBound,
-		"uses_key":     sameOrigin && keyBound,
-		"warning":      nilIfEmpty(info.Warning),
-	})
 }
 
 // providerCatalogChanges returns recent real changes.
@@ -685,13 +630,6 @@ func emptyToNil(s string) *string {
 	return &s
 }
 
-func nilIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func originOfURL(raw string) string { return services.CatalogOrigin(raw) }
 
 // providerCatalogSummaries returns the picker projection for every provider in
@@ -716,7 +654,6 @@ func RegisterProviderCatalogRoutes(g *gin.RouterGroup, a *App) {
 	g.GET("/providers/:id/catalog", a.providerCatalogGet)
 	g.PATCH("/providers/:id/catalog/settings", a.providerCatalogSettings)
 	g.POST("/providers/:id/catalog/sync", a.providerCatalogSync)
-	g.GET("/providers/:id/catalog/preview", a.providerCatalogPreview)
 	g.GET("/providers/:id/catalog/changes", a.providerCatalogChanges)
 	g.POST("/providers/:id/catalog/extra", a.providerCatalogExtraCreate)
 	g.PATCH("/providers/:id/catalog/extra/*modelId", a.providerCatalogExtraUpdate)

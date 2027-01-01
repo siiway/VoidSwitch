@@ -2027,6 +2027,23 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         onClose={() => setBatchOpen(false)}
         title={t("models.batchTitle" as TK).replace("{count}", String(selected.size))}
         mode={overlayMode}
+        dirty={
+          batchDescOn ||
+          batchDesc.trim() !== "" ||
+          batchEnabled !== "unchanged" ||
+          batchGroupsOn ||
+          batchGroupIds.size > 0 ||
+          batchConfigOn ||
+          batchConfig.trim() !== "" ||
+          batchConfigV2On ||
+          batchConfigV2.trim() !== "" ||
+          batchCapabilitiesOn ||
+          Object.values(batchCapabilities).some(Boolean) ||
+          batchReasoningOn ||
+          batchLimitsOn ||
+          batchCategoryOn ||
+          batchCategoryId !== ""
+        }
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
@@ -2891,7 +2908,6 @@ function ModelDetailDialog({
         style={
           overlayMode === "drawer"
             ? {
-                position: "relative",
                 margin: "0 0 0 auto",
                 height: "100dvh",
                 maxHeight: "100dvh",
@@ -2899,7 +2915,7 @@ function ModelDetailDialog({
                 width: "100%",
                 borderRadius: 0,
               }
-            : { position: "relative", maxWidth: 720, width: "100%" }
+            : { maxWidth: 720, width: "100%" }
         }
       >
         <DialogBody>

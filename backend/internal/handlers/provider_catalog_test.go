@@ -155,22 +155,6 @@ func TestProviderCatalogSettingsBumpsVersion(t *testing.T) {
 	}
 }
 
-func TestProviderCatalogPreviewCrossOriginAnonymous(t *testing.T) {
-	a := catalogTestApp(t)
-	p := createTestProvider(t, a, "preview")
-	params := gin.Params{{Key: "id", Value: fmt.Sprint(p.ID)}}
-	w := catalogReq(t, a, http.MethodGet,
-		"/x?url=https://other.example.com/v1/models", "", a.providerCatalogPreview, params)
-	if w.Code != http.StatusOK {
-		t.Fatalf("preview: %d %s", w.Code, w.Body.String())
-	}
-	var resp map[string]any
-	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp["same_origin"] != false || resp["anonymous"] != true {
-		t.Fatalf("cross-origin preview wrong: %v", resp)
-	}
-}
-
 func TestProviderCatalogBatchEnable(t *testing.T) {
 	a := catalogTestApp(t)
 	p1 := createTestProvider(t, a, "b1")

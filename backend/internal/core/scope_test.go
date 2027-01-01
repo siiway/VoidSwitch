@@ -226,7 +226,7 @@ func TestExplicitOnlyActionsRequireExactScope(t *testing.T) {
 		"category.update", "category.delete",
 		"node-group.list", "node-group.members.update",
 		"provider-catalog.types", "provider-catalog.get", "provider-catalog.changes",
-		"provider-catalog.preview", "provider-catalog.update", "provider-catalog.sync",
+		"provider-catalog.update", "provider-catalog.sync",
 		"provider-catalog.extra.create", "provider-catalog.extra.update", "provider-catalog.extra.delete",
 		"provider-catalog.convert", "provider-catalog.accept-empty", "provider-catalog.follow-upstream",
 		"provider-catalog.batch-enable",
