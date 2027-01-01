@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +33,9 @@ type requestLogInfo struct {
 	SessionKey    string
 	ClientType    string
 	Debug         bool
+	// CancelSource explains a dispatch failure caused by a cancelled context:
+	// "client" (downstream disconnect) or "server" (our own cancellation).
+	CancelSource string
 }
 
 func jsonRaw(v any) database.JSON {
@@ -98,12 +102,24 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 		}
 	}
 
+	cancelSource := info.CancelSource
+	if !success && cancelSource == "" && errMsg != nil {
+		cancelSource = classifyErrorCancelSource(*errMsg)
+	}
 	chain := make([]services.AttemptRecord, 0, len(attempts))
 	full := make([]services.AttemptRecord, 0, len(attempts))
 	networkAttempts := 0
 	for _, at := range attempts {
-		chain = append(chain, at.Chain())
-		full = append(full, at.Full())
+		chainRec := at.Chain()
+		if cancelSource != "" && chainRec.CancelSource == "" {
+			chainRec.CancelSource = cancelSource
+		}
+		chain = append(chain, chainRec)
+		fullRec := at.Full()
+		if cancelSource != "" && fullRec.CancelSource == "" {
+			fullRec.CancelSource = cancelSource
+		}
+		full = append(full, fullRec)
 		networkAttempts += len(at.NetworkAttempts)
 	}
 	if networkAttempts == 0 && len(attempts) > 0 {
@@ -117,12 +133,16 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 	level := services.CapturePolicyFromSettings().LevelFor(info.Debug, !success)
 	debugData := level >= services.LogLevelHeaders
 
+	reqStatus := statusWord(success)
+	if !success && cancelSource != "" {
+		reqStatus = "cancelled"
+	}
 	row := database.RequestLog{
 		TS:               start.UTC(),
 		StartedAt:        ptrTime(start.UTC()),
 		FinishedAt:       ptrTime(end),
 		FirstTokenMs:     firstTokenMs,
-		ReqStatus:        strPtr(statusWord(success)),
+		ReqStatus:        strPtr(reqStatus),
 		ClientIP:         strPtr(ip),
 		UserSub:          &userSub,
 		ProviderName:     strPtr(providerName),
@@ -159,7 +179,7 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 		}
 		last := attempts[len(attempts)-1]
 		row.UpstreamURL = last.URL
-		row.ProxyURL = last.ProxyURL
+		row.ProxyURL = redactProxyURLOpt(last.ProxyURL)
 		row.ProviderID = last.ProviderID
 		if len(last.NetworkAttempts) > 0 {
 			row.ProxyID = last.NetworkAttempts[0].NodeID
@@ -225,6 +245,21 @@ func (a *App) rollupUsage(userSub string, tokens int64) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// classifyErrorCancelSource is a last-resort attribution when the dispatcher
+// could not stamp one: a "context canceled" message on a failed request is the
+// downstream client hanging up (the server's own context cancels through
+// deadlines, which surface as "context deadline exceeded").
+func classifyErrorCancelSource(msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "context canceled"):
+		return "client"
+	case strings.Contains(lower, "context deadline exceeded"):
+		return "server"
+	}
+	return ""
+}
 
 func statusWord(success bool) string {
 	if success {

@@ -1,7 +1,6 @@
 import {
   Badge,
   Button,
-  Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
@@ -41,6 +40,7 @@ import {
   Loading,
   PageHeader,
   FormOverlay,
+  PreferenceDialog,
   PreferenceSurface as DialogSurface,
   UserHandle,
   formatDate,
@@ -475,9 +475,9 @@ export function SecretDialog({
   const { t: tr } = useTranslation();
   type TK = keyof Translations;
   return (
-    <Dialog
+    <PreferenceDialog
       open={secret !== null}
-      onOpenChange={(_, d) => !d.open && onClose()}
+      onOpenChange={(_: unknown, d: { open: boolean }) => !d.open && onClose()}
     >
       <DialogSurface>
         <DialogBody>
@@ -513,6 +513,6 @@ export function SecretDialog({
           </DialogActions>
         </DialogBody>
       </DialogSurface>
-    </Dialog>
+    </PreferenceDialog>
   );
 }

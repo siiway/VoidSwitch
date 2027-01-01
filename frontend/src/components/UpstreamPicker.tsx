@@ -20,33 +20,42 @@ export interface UpstreamChoice {
 
 type Candidate = UpstreamChoice & { provider: Provider; stale?: string };
 interface Source { providers: Provider[]; candidates: Candidate[] }
-interface Catalog {
-  models: { upstream_model_id: string; display_name?: string; description?: string; missing?: boolean; sources: string[] }[];
+// One provider's picker projection from the batch endpoint
+// (/api/admin/providers/catalog/summaries): identity + sync state + slim models.
+interface CatalogSummary {
+  provider_id: number;
+  provider_slug: string;
+  provider_name: string;
+  provider_enabled: boolean;
   settings: { enabled: boolean };
   status: { state: string; last_success_at?: string };
   anomaly: { source_changed: boolean };
+  models: { upstream_model_id: string; display_name?: string; description?: string; missing?: boolean; sources: string[] }[];
 }
 
 export function useUpstreams(enabled = true) {
   return useAsync<Source>(async () => {
     if (!enabled) return { providers: [], candidates: [] };
-    const providers = await api.get<Provider[]>("/api/admin/providers");
-    const rows: Candidate[][] = [];
-    let cursor = 0;
-    await Promise.all(Array.from({length:Math.min(4,providers.length)}, async () => {
-      while (cursor < providers.length) {
-        const i = cursor++;
-        const provider = providers[i];
-        const catalog = await api.get<Catalog>(`/api/admin/providers/${provider.id}/catalog`);
-        const stale = !catalog.settings.enabled || catalog.status.state !== "ok" || catalog.anomaly.source_changed;
-        rows[i] = catalog.models.filter(m => !m.missing || m.sources?.includes("extra")).map(m => ({
+    const [providers, summaries] = await Promise.all([
+      api.get<Provider[]>("/api/admin/providers"),
+      api.get<{ providers: CatalogSummary[] }>("/api/admin/providers/catalog/summaries"),
+    ]);
+    const byId = new Map(providers.map((p) => [p.id, p]));
+    const candidates: Candidate[] = [];
+    for (const catalog of summaries.providers ?? []) {
+      const provider = byId.get(catalog.provider_id);
+      if (!provider) continue;
+      const stale = !catalog.settings.enabled || catalog.status.state !== "ok" || catalog.anomaly.source_changed;
+      for (const m of catalog.models ?? []) {
+        if (m.missing && !m.sources?.includes("extra")) continue;
+        candidates.push({
           provider, provider_id: provider.id, upstream_model: m.upstream_model_id,
           name: m.display_name, description: m.description,
           stale: stale && m.sources?.includes("sync") ? catalog.status.last_success_at?.slice(0,10) : undefined,
-        }));
+        });
       }
-    }));
-    return { providers, candidates: rows.flat() };
+    }
+    return { providers, candidates };
   }, [enabled]);
 }
 

@@ -2,7 +2,6 @@ import {
   Badge,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
@@ -55,11 +54,14 @@ import {
 EmptyState,
   ErrorText,
   FormOverlay,
+  PreferenceDialog,
   PreferenceSurface as DialogSurface,
   Loading,
   MultiSelectFilter,
   PageHeader,
   SearchSelect,
+  openRowActions,
+  type RowAction,
   formatDate,
   useAsync,
   useConfirm,
@@ -450,6 +452,8 @@ export function Models() {
   );
   const setDetail = (m: ModelEntry | null) => setDetailId(m?.model_id ?? "");
   const [edit, setEdit] = useState<EditState | null>(null);
+  // Snapshot of the saved values the edit form opened with, for the dirty check.
+  const [editBase, setEditBase] = useState<string | null>(null);
   // A deep link (?edit=<model_id>) opens that model's edit form once the list
   // is loaded; closing the form clears the parameter.
   useEffect(() => {
@@ -508,6 +512,8 @@ export function Models() {
     model_id: string;
     ids: Set<number>;
   } | null>(null);
+  // Sorted ids the access dialog opened with, for the dirty check.
+  const [groupEditBase, setGroupEditBase] = useState<string | null>(null);
   const [groupSearch, setGroupSearch] = useState("");
   // Inline "create role group" form, so the access dialog does not dead-end
   // when the group the user needs does not exist yet.
@@ -549,7 +555,9 @@ export function Models() {
 
   function openGroupEdit(m: ModelEntry) {
     setGroupSearch("");
-    setGroupEdit({ model_id: m.model_id, ids: new Set(m.allowed_role_group_ids) });
+    const ids = new Set(m.allowed_role_group_ids);
+    setGroupEdit({ model_id: m.model_id, ids });
+    setGroupEditBase(JSON.stringify([...ids].sort()));
   }
 
   function toggleGroup(id: number) {
@@ -1018,7 +1026,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
   function openEdit(m: ModelEntry) {
     const caps = (m.capabilities ?? {}) as Record<string, unknown>;
     const mods = (m.modalities ?? {}) as Record<string, unknown>;
-    setEdit({
+    const draft: EditState = {
       model_id: m.model_id,
       display_name: m.display_name ?? "",
       description: m.description ?? "",
@@ -1040,7 +1048,9 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
       models_dev_id: m.models_dev_id ?? "",
       category_id: m.category_id != null ? String(m.category_id) : "",
       brand: m.brand ?? "",
-    });
+    };
+    setEdit(draft);
+    setEditBase(JSON.stringify(draft));
   }
 
   async function saveEdit() {
@@ -1567,9 +1577,25 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                         <div
                           key={m.model_id}
                           className={m.enabled ? styles.card : styles.cardHidden}
+                          data-selected={selected.has(m.model_id) || undefined}
+                          style={
+                            selected.has(m.model_id)
+                              ? { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: 2 }
+                              : undefined
+                          }
                           role="button"
                           tabIndex={0}
-                          onClick={() => setDetail(m)}
+                          onClick={(e) => {
+                            // Ctrl/Cmd+click selects the card (toggling) instead
+                            // of opening its detail, matching the multi-select
+                            // batch actions.
+                            if (e.ctrlKey || e.metaKey) {
+                              e.preventDefault();
+                              toggle(m.model_id);
+                              return;
+                            }
+                            setDetail(m);
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
@@ -1577,6 +1603,19 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                             }
                           }}
                           aria-label={t("models.viewDetail" as TK).replace("{id}", m.model_id)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            if (!isStaff) return;
+                            const rowActions: RowAction[] = [
+                              ...(!m.provider
+                                ? [{ id: "route", label: t("models.route" as TK), icon: <ArrowRoutingRegular />, onRun: () => navigate(`/models/${encodeURIComponent(m.model_id)}/route`) }]
+                                : []),
+                              { id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(m) },
+                              { id: "access", label: t("models.access" as TK), icon: <PeopleTeamRegular />, onRun: () => openGroupEdit(m) },
+                              { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void remove(m) },
+                            ];
+                            openRowActions(e, rowActions);
+                          }}
                         >
                           <div className={styles.head}>
                             <div style={{ display: "flex", gap: 8, alignItems: "flex-start", minWidth: 0 }}>
@@ -1790,6 +1829,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         }}
         title={t("models.editModel" as TK)}
         mode={overlayMode}
+        dirty={edit !== null && editBase !== null && JSON.stringify(edit) !== editBase}
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
@@ -1902,25 +1942,30 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
             }
           />
           <Field label={t("models.capabilities" as TK)}>
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-              {CAP_WORDS.map((w) => (
-                <Checkbox
-                  key={w}
-                  label={w}
-                  checked={edit?.capabilities[w] ?? false}
-                  onChange={(_, d) =>
-                    setEdit((f) =>
-                      f
-                        ? {
-                            ...f,
-                            capabilities: { ...f.capabilities, [w]: d.checked },
-                          }
-                        : f,
-                    )
-                  }
-                />
-              ))}
-            </div>
+            <SearchSelect
+              label={t("models.capabilities" as TK)}
+              multiple
+              value={CAP_WORDS.filter((w) => edit?.capabilities[w])}
+              onChange={(next) =>
+                setEdit((f) =>
+                  f
+                    ? {
+                        ...f,
+                        capabilities: CAP_WORDS.reduce(
+                          (acc, w) => ({ ...acc, [w]: next.includes(w) }),
+                          {} as EditState["capabilities"],
+                        ),
+                      }
+                    : f,
+                )
+              }
+              options={CAP_WORDS.map((w) => ({
+                value: w,
+                label: t(`models.capability_${w}` as TK),
+              }))}
+              empty={t("common.empty" as TK)}
+              noMatch={t("common.noMatch" as TK)}
+            />
           </Field>
           <div className={styles.limits}>
             <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
@@ -2278,6 +2323,25 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         onClose={() => setCreate(null)}
         title={t("models.createTitle" as TK)}
         mode={overlayMode}
+        dirty={
+          create !== null &&
+          (create.model_id.trim() !== "" ||
+            create.display_name.trim() !== "" ||
+            create.description.trim() !== "" ||
+            create.upstream !== null ||
+            create.upstreamSkipped ||
+            create.formOpen ||
+            create.config.trim() !== "" ||
+            create.config_v2.trim() !== "" ||
+            create.limit_context.trim() !== "" ||
+            create.limit_input.trim() !== "" ||
+            create.limit_output.trim() !== "" ||
+            create.reasoning ||
+            Object.values(create.capabilities).some(Boolean) ||
+            create.modalities_input.trim() !== "" ||
+            create.modalities_output.trim() !== "" ||
+            create.brand.trim() !== "")
+        }
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
@@ -2442,28 +2506,30 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
               }
             />
             <Field label={t("models.capabilities" as TK)}>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                {CAP_WORDS.map((word) => (
-                  <Checkbox
-                    key={word}
-                    label={word}
-                    checked={create?.capabilities[word] ?? false}
-                    onChange={(_, d) =>
-                      setCreate((f) =>
-                        f
-                          ? {
-                              ...f,
-                              capabilities: {
-                                ...f.capabilities,
-                                [word]: d.checked,
-                              },
-                            }
-                          : f,
-                      )
-                    }
-                  />
-                ))}
-              </div>
+              <SearchSelect
+                label={t("models.capabilities" as TK)}
+                multiple
+                value={CAP_WORDS.filter((word) => create?.capabilities[word])}
+                onChange={(next) =>
+                  setCreate((f) =>
+                    f
+                      ? {
+                          ...f,
+                          capabilities: CAP_WORDS.reduce(
+                            (acc, word) => ({ ...acc, [word]: next.includes(word) }),
+                            {} as EditState["capabilities"],
+                          ),
+                        }
+                      : f,
+                  )
+                }
+                options={CAP_WORDS.map((word) => ({
+                  value: word,
+                  label: t(`models.capability_${word}` as TK),
+                }))}
+                empty={t("common.empty" as TK)}
+                noMatch={t("common.noMatch" as TK)}
+              />
             </Field>
             <div className={styles.limits}>
               <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
@@ -2525,6 +2591,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         onClose={() => setGroupEdit(null)}
         title={t("models.accessTitle" as TK)}
         mode={overlayMode}
+        dirty={groupEdit !== null && groupEditBase !== null && JSON.stringify([...groupEdit.ids].sort()) !== groupEditBase}
         actions={(cancel) => (
           <>
             {isOwner ? (
@@ -2615,6 +2682,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         onClose={() => setNewGroup(null)}
         title={t("models.createGroup" as TK)}
         mode={overlayMode}
+        dirty={newGroup !== null && (newGroup.name.trim() !== "" || newGroup.description.trim() !== "")}
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
@@ -2658,6 +2726,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         onClose={() => setCategoryOpen(false)}
         title={t("models.createCategory" as TK)}
         mode={overlayMode}
+        dirty={categoryName.trim() !== ""}
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
@@ -2796,7 +2865,11 @@ function ModelDetailDialog({
     [model?.model_id],
   );
 
+  const overlayMode = useOverlayMode();
   if (!model) return null;
+  // The drawer (PreferenceSurface) fills the viewport height; in drawer mode
+  // Dialog drops its centred scale motion so the panel slides in from the
+  // right instead of scaling in place.
   const health = detail.data?.health ?? model.health ?? null;
   // Members never receive the upstream list, but gate the render too so a stale
   // payload cannot surface provider names.
@@ -2813,8 +2886,22 @@ function ModelDetailDialog({
   const isPassthrough = !!model.provider;
 
   return (
-    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface style={{ maxWidth: 720, width: "100%" }}>
+    <PreferenceDialog open onOpenChange={(_, d) => !d.open && onClose()}>
+      <DialogSurface
+        style={
+          overlayMode === "drawer"
+            ? {
+                position: "relative",
+                margin: "0 0 0 auto",
+                height: "100dvh",
+                maxHeight: "100dvh",
+                maxWidth: 720,
+                width: "100%",
+                borderRadius: 0,
+              }
+            : { position: "relative", maxWidth: 720, width: "100%" }
+        }
+      >
         <DialogBody>
           <DialogTitle>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -2822,7 +2909,16 @@ function ModelDetailDialog({
               <span>{model.display_name || model.model_id}</span>
             </span>
           </DialogTitle>
-          <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <DialogContent
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              ...(overlayMode === "drawer"
+                ? { overflowY: "auto", flex: "1 1 auto", minHeight: 0 }
+                : {}),
+            }}
+          >
             {model.description ? (
               <Text size={200} style={{ whiteSpace: "pre-line" }}>
                 {model.description}
@@ -3029,10 +3125,11 @@ function ModelDetailDialog({
           </DialogContent>
           <DialogActions>
             {isStaff && (
-              <div style={{ display: "flex", gap: 8, marginRight: "auto" }}>
+              <div style={{ display: "flex", gap: 8, marginRight: "auto", flexWrap: "nowrap" }}>
                 {!model.provider && (
                   <Button
                     appearance="subtle"
+                    style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                     icon={<ArrowRoutingRegular />}
                     onClick={() => onRoute(model)}
                   >
@@ -3041,6 +3138,7 @@ function ModelDetailDialog({
                 )}
                 <Button
                   appearance="subtle"
+                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                   icon={<EditRegular />}
                   onClick={() => onEdit(model)}
                 >
@@ -3048,6 +3146,7 @@ function ModelDetailDialog({
                 </Button>
                 <Button
                   appearance="subtle"
+                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                   icon={<PeopleTeamRegular />}
                   onClick={() => onAccess(model)}
                 >
@@ -3055,6 +3154,7 @@ function ModelDetailDialog({
                 </Button>
                 <Button
                   appearance="subtle"
+                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
                   icon={<DeleteRegular />}
                   onClick={() => onDelete(model)}
                 >
@@ -3062,13 +3162,17 @@ function ModelDetailDialog({
                 </Button>
               </div>
             )}
-            <Button appearance="primary" onClick={onClose}>
+            <Button
+              appearance="primary"
+              style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+              onClick={onClose}
+            >
               {t("common.close" as TK)}
             </Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
-    </Dialog>
+    </PreferenceDialog>
   );
 }
 

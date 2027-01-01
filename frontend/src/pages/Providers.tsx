@@ -519,6 +519,7 @@ export function Providers() {
   const setOffset=(n:number)=>setPage(n>0?Math.floor(n/pageSize)+1:null);
   // Which provider a one-off sync is running for (disables its row button).
   const [syncingId, setSyncingId] = useState<number | null>(null);
+  const [batchSyncing, setBatchSyncing] = useState(false);
   // Selection spans pages: a Set of provider ids, cleared on filter change.
   const [checked, setChecked] = useState<Set<number>>(new Set());
   useEffect(()=>setChecked(new Set()),[encoded, search]);
@@ -848,6 +849,37 @@ export function Providers() {
     }
   }
 
+  // "Sync now" for the checked providers: each provider's catalog sync runs in
+  // parallel and the result is summarised (a provider that fails does not stop
+  // the rest).
+  async function batchSync() {
+    const ids = [...checked];
+    if (!ids.length) return;
+    setBatchSyncing(true);
+    let ok = 0;
+    let failed = 0;
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          await providerCatalogApi.sync(id);
+          ok++;
+        } catch {
+          failed++;
+        }
+      }),
+    );
+    setBatchSyncing(false);
+    const summary = t("providers.batchSyncSummary" as TK)
+      .replace("{ok}", String(ok))
+      .replace("{failed}", String(failed));
+    if (failed) {
+      notify(t("providerCatalog.state.failed" as TK), summary, "warning");
+    } else {
+      notify(t("providers.batchSyncNow" as TK), summary, "success");
+    }
+    providers.reload();
+  }
+
   function applyFetchedModels(mode: "prepend" | "append" | "replace") {
     if (!form || !selectedIds.size) return;
     const existing = form.models
@@ -1096,6 +1128,14 @@ export function Providers() {
                 {t("providers.clearSelection" as TK)}
               </Button>
               <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+                <Button
+                  size="small"
+                  icon={<ArrowSyncRegular />}
+                  disabled={batchSyncing}
+                  onClick={() => void batchSync()}
+                >
+                  {t("providers.batchSyncNow" as TK)}
+                </Button>
                 <Button size="small" icon={<ArrowSyncRegular />} onClick={() => batchEnable(true)}>
                   {t("providers.batchEnable" as TK)}
                 </Button>
@@ -1137,6 +1177,20 @@ export function Providers() {
                     <TableRow
                       key={p.id}
                       className={!p.enabled ? rowClasses.dimmed : undefined}
+                      onClick={(e) => {
+                        // Ctrl/Cmd+click anywhere on the row toggles it into the
+                        // multi-selection, so a batch can be picked without the
+                        // checkbox column.
+                        if (!(e.ctrlKey || e.metaKey)) return;
+                        if ((e.target as HTMLElement).closest("button,a,input,[role='checkbox']")) return;
+                        e.preventDefault();
+                        setChecked((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(p.id)) next.delete(p.id);
+                          else next.add(p.id);
+                          return next;
+                        });
+                      }}
                       onContextMenu={(e) => {
                         const rowActions: RowAction[] = [
                           {

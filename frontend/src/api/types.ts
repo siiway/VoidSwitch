@@ -637,6 +637,9 @@ export interface RequestLogAttempt {
   error_class?: string | null;
   network_error?: boolean;
   error?: string | null;
+  // Why a context.Canceled failure happened: "client" when the caller hung up,
+  // "server" when our own context was cancelled (deadline, shutdown, lease).
+  cancel_source?: string | null;
   resp_headers?: Record<string, unknown> | null;
   resp_body?: unknown;
   // Token usage this attempt produced (omitted when it produced none).
@@ -649,6 +652,7 @@ export interface RequestLogAttempt {
   network_attempts?: Array<{
     attempt: number;
     node_id?: number | null;
+    node_note?: string | null;
     route_type?: "direct" | "proxy" | "local" | "agent";
     status_code?: number | null;
     error?: string | null;

@@ -45,8 +45,17 @@ DataTable,
   Loading,
   PageHeader,
   SearchSelect,
+  ColumnOptions,
+  ColumnResizeHandle,
+  columnTableStyle,
+  visibleColumns,
+  nextSort,
+  useColumnReorder,
   useRowActionsMenu,
   type RowAction,
+  type ColumnLayout,
+  type LayoutColumn,
+  type ListSort,
   StatusBadge,
   formatDate,
   useAsync,
@@ -56,13 +65,17 @@ DataTable,
 } from "../components/ui";
 import { EmptyState } from "../components/ui";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
-import { useOverlayMode } from "../lib/prefs";
+import { useOverlayMode, usePreference } from "../lib/prefs";
 
 type TK = keyof Translations;
 
 function redactUrl(url: string): string {
   if (!url) return "(direct)";
-  return url.replace(/\/\/[^\/:@]+:[^@]+@/, "//***:***@");
+  // Hide userinfo (user:pass@) and agent tokens (?token=… / #token=…) so the
+  // table, tooltips and confirmations never display a credential.
+  return url
+    .replace(/\/\/[^\/@]+@/, "//***:***@")
+    .replace(/([?&#](?:token|key|password|pass|secret|auth)=)[^&#]+/gi, "$1***");
 }
 
 const COLLAPSED_KEY = "voidswitch.nodes.collapsedGroups";
@@ -180,6 +193,28 @@ export function Nodes() {
     "",
     queryEnum(["enabled", "disabled"] as const, ""),
   );
+  // Column layout (order, visibility, widths) is the viewer's own choice,
+  // kept per browser like the other table pages.
+  const [nodeLayout, setNodeLayout] = usePreference<ColumnLayout>("nodes.table.layout", {});
+  const nodeColumns = useMemo<LayoutColumn[]>(() => [
+    { id: "id", label: "ID", width: 64, required: true },
+    { id: "note", label: t("nodes.note" as TK), width: 180 },
+    { id: "url", label: t("nodes.url" as TK), width: 280 },
+    { id: "type", label: t("nodes.type" as TK), width: 110 },
+    { id: "status", label: t("nodes.status" as TK), width: 120 },
+    { id: "fails", label: t("nodes.fails" as TK), width: 80 },
+    { id: "latency", label: t("nodes.latency" as TK), width: 110 },
+    { id: "health_score", label: t("nodes.healthScore" as TK), width: 110 },
+    { id: "health_trend", label: t("nodes.healthTrend" as TK), width: 130 },
+    { id: "checked", label: t("nodes.checked" as TK), width: 170 },
+    { id: "actions", label: t("nodes.actions" as TK), width: 160, required: true },
+  ], [t]);
+  const shownNodeColumns = useMemo(
+    () => visibleColumns(nodeColumns, nodeLayout),
+    [nodeColumns, nodeLayout],
+  );
+  const reorderNodeColumn = useColumnReorder(nodeColumns, nodeLayout, setNodeLayout);
+  const [nodeSort, setNodeSort] = useState<ListSort | undefined>(undefined);
   const filteredNodes = useMemo(() => {
     const q = nodeSearch.trim().toLowerCase();
     return (nodes.data ?? []).filter((n) => {
@@ -192,6 +227,42 @@ export function Nodes() {
         .includes(q);
     });
   }, [nodes.data, nodeSearch, nodeStatus]);
+  const sortedNodes = useMemo(() => {
+    if (!nodeSort) return filteredNodes;
+    const dir = nodeSort.direction === "asc" ? 1 : -1;
+    const value = (n: Node): string | number => {
+      switch (nodeSort.id) {
+        case "id":
+          return n.id;
+        case "note":
+          return (n.note ?? "").toLowerCase();
+        case "url":
+          return n.url.toLowerCase();
+        case "type":
+          return n.type;
+        case "status":
+          return n.enabled ? n.status : "disabled";
+        case "fails":
+          return n.failed_count;
+        case "latency":
+          return n.latency_ms ?? -1;
+        case "health_score":
+          return healthById.get(n.id)?.score ?? -1;
+        case "checked":
+          return n.last_checked_at ? new Date(n.last_checked_at).getTime() : 0;
+        default:
+          return n.id;
+      }
+    };
+    return [...filteredNodes].sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      if (av < bv) return -dir;
+      if (av > bv) return dir;
+      return a.id - b.id;
+    });
+  }, [filteredNodes, nodeSort, healthById]);
+
   const filteredGroups = useMemo(() => {
     const q = nodeSearch.trim().toLowerCase();
     if (!q) return groups.data ?? [];
@@ -261,7 +332,7 @@ export function Nodes() {
         .join(" · ");
       notify(
         p.ok ? t("nodes.probed" as TK) : t("nodes.probeFailed" as TK),
-        `${n.url || "(direct)"} → ${p.url}${detail ? `\n${detail}` : ""}`,
+        `${redactUrl(n.url)} → ${redactUrl(p.url)}${detail ? `\n${detail}` : ""}`,
         p.ok ? "success" : "error",
       );
       reload();
@@ -286,7 +357,7 @@ export function Nodes() {
       await api.patch(`/api/admin/nodes/${editing.id}`, {
         note: editNote.trim() || null,
       });
-      notify(t("nodes.renamed" as TK), editNote.trim() || editing.url, "success");
+      notify(t("nodes.renamed" as TK), editNote.trim() || redactUrl(editing.url), "success");
       setEditing(null);
       reload();
     } catch (e) {
@@ -303,14 +374,14 @@ export function Nodes() {
   async function removeNode(n: Node) {
     const ok = await confirm({
       title: t("nodes.deleteTitle" as TK),
-      message: t("nodes.deleteMsg" as TK).replace("{url}", n.url || "(direct)"),
+      message: t("nodes.deleteMsg" as TK).replace("{url}", redactUrl(n.url)),
       confirmLabel: t("common.delete" as TK),
       tone: "danger",
     });
     if (!ok) return;
     try {
       await api.del(`/api/admin/nodes/${n.id}`);
-      notify(t("nodes.deleted" as TK), n.url, "success");
+      notify(t("nodes.deleted" as TK), redactUrl(n.url), "success");
       reload();
     } catch (e) {
       notify(
@@ -604,7 +675,7 @@ export function Nodes() {
             {t("nodes.statusFilterDisabled" as TK)}
           </Option>
         </Dropdown>
-
+        <ColumnOptions columns={nodeColumns} value={nodeLayout} onChange={setNodeLayout} />
       </div>
 
       <div
@@ -653,78 +724,109 @@ export function Nodes() {
           description={t("nodes.filterHint" as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("nodes.nodesSection" as TK)} minWidth={940}>
+        <DataTable ariaLabel={t("nodes.nodesSection" as TK)} style={columnTableStyle(shownNodeColumns)}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>ID</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.note" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.url" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.type" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.status" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.fails" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.latency" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.healthScore" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.healthTrend" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.checked" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("nodes.actions" as TK)}</TableHeaderCell>
+              {shownNodeColumns.map((column) => (
+                <TableHeaderCell
+                  key={column.id}
+                  {...reorderNodeColumn(column.id)}
+                  data-column-id={column.id}
+                  style={{
+                    width: column.width,
+                    position: "relative",
+                    paddingInlineEnd: 18,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: column.id === "actions" ? "end" : undefined,
+                  }}
+                >
+                  {column.id === "actions" ? (
+                    column.label
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setNodeSort(nextSort(nodeSort, column.id))}
+                      style={{
+                        appearance: "none",
+                        border: "none",
+                        background: "none",
+                        padding: 0,
+                        font: "inherit",
+                        color: "inherit",
+                        cursor: "pointer",
+                        maxWidth: "100%",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {column.label}
+                      {nodeSort?.id === column.id ? (nodeSort.direction === "asc" ? " ↑" : " ↓") : null}
+                    </button>
+                  )}
+                  <ColumnResizeHandle
+                    label={column.label}
+                    width={column.width}
+                    onChange={(width) =>
+                      setNodeLayout((current) => {
+                        const widths = { ...current.widths };
+                        if (width == null) delete widths[column.id];
+                        else widths[column.id] = width;
+                        return { ...current, widths };
+                      })
+                    }
+                  />
+                </TableHeaderCell>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredNodes.map((n) => (
-              <TableRow
-                key={n.id}
-                className={!n.enabled ? rowClasses.disabled : undefined}
-                onContextMenu={(e) => {
-                  const rowActions: RowAction[] = [
-                    { id: "probe", label: t("nodes.probe" as TK), icon: <PulseRegular />, onRun: () => void probe(n) },
-                    { id: "rename", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openRename(n) },
-                    { id: "toggle", label: n.enabled ? t("common.disable" as TK) : t("common.enable" as TK), icon: n.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggle(n) },
-                    { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void removeNode(n) },
-                  ];
-                  useRowActionsMenu(rowActions).onContextMenu(e);
-                }}
-              >
-                <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
-                  {n.id}
-                </TableCell>
-                <TableCell style={{ maxWidth: 220 }}>
+            {sortedNodes.map((n) => {
+              const cells: Record<string, React.ReactNode> = {
+                id: (
+                  <span style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
+                    {n.id}
+                  </span>
+                ),
+                note: (
                   <span
-                    style={{
-                      display: "block",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
+                    style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     title={n.note ?? ""}
                   >
                     {n.note || <span style={{ color: tokens.colorNeutralForeground3 }}>—</span>}
                   </span>
-                </TableCell>
-                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                  {n.url || "(direct)"}
-                </TableCell>
-                <TableCell>{n.type}</TableCell>
-                <TableCell>
-                  <StatusBadge status={n.enabled ? n.status : "disabled"} />
-                </TableCell>
-                <TableCell>{n.failed_count}</TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {n.latency_ms != null
-                    ? `${Math.round(n.latency_ms)} ms`
-                    : "—"}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {healthById.get(n.id)?.score != null
-                    ? healthById.get(n.id)!.score.toFixed(1)
-                    : "—"}
-                </TableCell>
-                <TableCell>
-                  <NodeTrend samples={healthById.get(n.id)?.samples ?? []} />
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(n.last_checked_at)}
-                </TableCell>
-                <TableCell>
+                ),
+                url: (
+                  <span
+                    style={{ fontFamily: tokens.fontFamilyMonospace }}
+                    title={redactUrl(n.url)}
+                  >
+                    {redactUrl(n.url)}
+                  </span>
+                ),
+                type: <>{n.type}</>,
+                status: <StatusBadge status={n.enabled ? n.status : "disabled"} />,
+                fails: <>{n.failed_count}</>,
+                latency: (
+                  <span style={{ color: tokens.colorNeutralForeground3 }}>
+                    {n.latency_ms != null ? `${Math.round(n.latency_ms)} ms` : "—"}
+                  </span>
+                ),
+                health_score: (
+                  <span style={{ color: tokens.colorNeutralForeground3 }}>
+                    {healthById.get(n.id)?.score != null ? healthById.get(n.id)!.score.toFixed(1) : "—"}
+                  </span>
+                ),
+                health_trend: <NodeTrend samples={healthById.get(n.id)?.samples ?? []} />,
+                checked: (
+                  <span style={{ color: tokens.colorNeutralForeground3 }}>
+                    {formatDate(n.last_checked_at)}
+                  </span>
+                ),
+                actions: (
+                  <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
                   <Tooltip content={t("nodes.probe" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -744,11 +846,7 @@ export function Nodes() {
                     />
                   </Tooltip>
                   <Tooltip
-                    content={
-                      n.enabled
-                        ? t("common.disable" as TK)
-                        : t("common.enable" as TK)
-                    }
+                    content={n.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
                     relationship="label"
                   >
                     <Button
@@ -756,11 +854,7 @@ export function Nodes() {
                       appearance="subtle"
                       icon={n.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />}
                       onClick={() => toggle(n)}
-                      aria-label={
-                        n.enabled
-                          ? t("common.disable" as TK)
-                          : t("common.enable" as TK)
-                      }
+                      aria-label={n.enabled ? t("common.disable" as TK) : t("common.enable" as TK)}
                     />
                   </Tooltip>
                   <Tooltip content={t("common.delete" as TK)} relationship="label">
@@ -772,9 +866,31 @@ export function Nodes() {
                       aria-label={t("common.delete" as TK)}
                     />
                   </Tooltip>
-                </TableCell>
-              </TableRow>
-            ))}
+                  </div>
+                ),
+              };
+              return (
+                <TableRow
+                  key={n.id}
+                  className={!n.enabled ? rowClasses.disabled : undefined}
+                  onContextMenu={(e) => {
+                    const rowActions: RowAction[] = [
+                      { id: "probe", label: t("nodes.probe" as TK), icon: <PulseRegular />, onRun: () => void probe(n) },
+                      { id: "rename", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openRename(n) },
+                      { id: "toggle", label: n.enabled ? t("common.disable" as TK) : t("common.enable" as TK), icon: n.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggle(n) },
+                      { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void removeNode(n) },
+                    ];
+                    useRowActionsMenu(rowActions).onContextMenu(e);
+                  }}
+                >
+                  {shownNodeColumns.map((column) => (
+                    <TableCell key={column.id} data-column-id={column.id} style={{ width: column.width, maxWidth: column.width }}>
+                      {cells[column.id]}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </DataTable>
       )}
@@ -1059,7 +1175,7 @@ export function Nodes() {
                                   }
                                   options={availableNodes.map((n) => ({
                                     value: String(n.id),
-                                    label: `${n.note || n.url || "(direct)"}${
+                                    label: `${n.note || redactUrl(n.url)}${
                                       n.status !== "active" ? ` (${n.status})` : ""
                                     }`,
                                   }))}
@@ -1192,7 +1308,7 @@ export function Nodes() {
               marginBottom: 8,
             }}
           >
-            {editing?.url || "(direct)"}
+            {redactUrl(editing?.url ?? "")}
           </Text>
           <Field label={t("nodes.nameLabel" as TK)}>
             <Input

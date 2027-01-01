@@ -9,9 +9,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -32,11 +30,6 @@ interface MenuState {
   y: number;
   actions: RowAction[];
 }
-
-const MenuContext = createContext<{
-  open: (state: MenuState) => void;
-  close: () => void;
-} | null>(null);
 
 const useStyles = makeStyles({
   panel: {
@@ -81,6 +74,11 @@ export function RowActionsProvider({ children }: { children: ReactNode }) {
 
   const close = useCallback(() => setState(null), []);
   const open = useCallback((next: MenuState) => setState(next), []);
+  // The hook-free opener used by `useRowActionsMenu`/`openRowActions`.
+  useEffect(() => {
+    setRowActionsOpener(open);
+    return () => setRowActionsOpener(() => {});
+  }, [open]);
 
   useEffect(() => {
     if (!state) return;
@@ -105,7 +103,6 @@ export function RowActionsProvider({ children }: { children: ReactNode }) {
   }, [state, close]);
 
   const styles = useStyles();
-  const value = useMemo(() => ({ open, close }), [open, close]);
 
   // Keep the panel inside the viewport.
   const clamped = useMemo(() => {
@@ -118,7 +115,7 @@ export function RowActionsProvider({ children }: { children: ReactNode }) {
   }, [state]);
 
   return (
-    <MenuContext.Provider value={value}>
+    <>
       {children}
       {state && clamped ? (
         <div ref={panelRef} className={styles.panel} style={{ left: clamped.x, top: clamped.y }} role="menu">
@@ -140,7 +137,7 @@ export function RowActionsProvider({ children }: { children: ReactNode }) {
           ))}
         </div>
       ) : null}
-    </MenuContext.Provider>
+    </>
   );
 }
 
@@ -150,12 +147,20 @@ export function RowActionsProvider({ children }: { children: ReactNode }) {
 export function useRowActionsMenu(actions: RowAction[]): {
   onContextMenu: (e: React.MouseEvent) => void;
 } {
-  const ctx = useContext(MenuContext);
-  const onContextMenu = (e: React.MouseEvent) => {
-    const usable = actions.filter((a) => !a.disabled);
-    if (!ctx || usable.length === 0) return;
-    e.preventDefault();
-    ctx.open({ x: e.clientX, y: e.clientY, actions: usable });
-  };
-  return { onContextMenu };
+  return { onContextMenu: (e: React.MouseEvent) => openRowActions(e, actions) };
+}
+
+/** Opens the row-actions menu at the event's cursor position. Hook-free, for
+ *  callers that only need the behaviour without a context variable name. */
+export function openRowActions(e: React.MouseEvent, actions: RowAction[]): void {
+  const usable = actions.filter((a) => !a.disabled);
+  if (usable.length === 0) return;
+  e.preventDefault();
+  openMenu({ x: e.clientX, y: e.clientY, actions: usable });
+}
+
+let openMenu: (state: MenuState) => void = () => {};
+
+export function setRowActionsOpener(open: (state: MenuState) => void): void {
+  openMenu = open;
 }

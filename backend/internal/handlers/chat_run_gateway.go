@@ -205,7 +205,7 @@ func (a *App) chatRound(c *gin.Context, body map[string]any, out *runOutput) (re
 	user := core.GetUser(c).User
 	ctx := c.Request.Context()
 	info := requestLogInfo{UserSub: user.Sub, Model: out.run.Model, Inbound: string(constants.ApiStyleOpenAI), Stream: true, Start: time.Now(), StatusCode: 502, ClientType: dashboardChat, SessionKey: services.SessionKey(-user.ID, fmt.Sprint(out.run.ConversationID), body)}
-	disp := gatewayDispatch(&services.DispatchRequest{Ctx: ctx, DB: a.GDB, Cfg: a.Cfg, Pool: services.GetPool(), ExposedModel: out.run.Model, InboundStyle: constants.ApiStyleOpenAI, Stream: true, Body: body, Kind: services.KindChat, UserSub: &user.Sub, Capture: services.CapturePolicy{Success: services.LogLevelNone, Error: services.LogLevelNone, Debug: services.LogLevelNone}})
+	disp := gatewayDispatch(&services.DispatchRequest{Ctx: ctx, DB: a.GDB, Cfg: a.Cfg, Pool: services.GetPool(), ExposedModel: out.run.Model, InboundStyle: constants.ApiStyleOpenAI, Stream: true, Body: body, Kind: services.KindChat, UserSub: &user.Sub, Capture: services.CapturePolicy{Success: services.LogLevelNone, Error: services.LogLevelNone, Debug: services.LogLevelNone}, NoRequest: true})
 	defer func() {
 		info.Success = err == nil
 		info.Attempts = disp.Attempts()

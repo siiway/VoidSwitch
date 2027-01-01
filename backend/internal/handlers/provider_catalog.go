@@ -694,9 +694,25 @@ func nilIfEmpty(s string) any {
 
 func originOfURL(raw string) string { return services.CatalogOrigin(raw) }
 
+// providerCatalogSummaries returns the picker projection for every provider in
+// one request: provider identity, settings.enabled, status.state, anomaly and
+// the slim model list. The upstream picker used to GET each provider's catalog
+// separately; this collapses that fan-out.
+func (a *App) providerCatalogSummaries(c *gin.Context) {
+	var rows []database.Provider
+	if err := a.GDB.Order("id").Find(&rows).Error; err != nil {
+		a.internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"providers": services.BuildCatalogSummaries(a.GDB, rows, a.Cfg.Server.SecretKey),
+	})
+}
+
 // RegisterProviderCatalogRoutes wires the catalog surface under
 // /api/admin/providers/:id/catalog and the batch-enable action.
 func RegisterProviderCatalogRoutes(g *gin.RouterGroup, a *App) {
+	g.GET("/providers/catalog/summaries", a.providerCatalogSummaries)
 	g.GET("/providers/:id/catalog", a.providerCatalogGet)
 	g.PATCH("/providers/:id/catalog/settings", a.providerCatalogSettings)
 	g.POST("/providers/:id/catalog/sync", a.providerCatalogSync)

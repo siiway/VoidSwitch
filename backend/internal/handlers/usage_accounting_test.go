@@ -145,8 +145,10 @@ func TestLogRequestPersistsAttemptTrail(t *testing.T) {
 	if row.UpstreamURL == nil || *row.UpstreamURL != upstreamURL {
 		t.Fatalf("upstream_url = %v, want the last attempt's url", row.UpstreamURL)
 	}
-	if row.ProxyURL == nil || *row.ProxyURL != proxyURL {
-		t.Fatalf("proxy_url = %v", row.ProxyURL)
+	// The stored proxy URL keeps host:port for diagnostics but never the
+	// credentials that were embedded in it.
+	if row.ProxyURL == nil || *row.ProxyURL != "http://10.0.0.5:3128" {
+		t.Fatalf("proxy_url = %v, want the credential-free address", row.ProxyURL)
 	}
 	if row.UpstreamModel == nil || *row.UpstreamModel != "upstream-model" {
 		t.Fatalf("upstream_model = %v", row.UpstreamModel)
@@ -358,5 +360,46 @@ func TestFailedRequestWithoutDebugKeepsResponseBodyOnly(t *testing.T) {
 	}
 	if strings.Contains(trail, "req_body") {
 		t.Fatalf("request body recorded for a non-debug failure: %s", trail)
+	}
+}
+
+// A dispatch cancelled by the downstream client is recorded as a cancelled row
+// whose trail carries cancel_source=client; a server-side cancellation (deadline)
+// marks cancel_source=server. Neither counts as an ordinary error row.
+func TestLogRequestClassifiesCancelledRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cancelSrc  string
+		wantSource string
+	}{
+		{"client", "client", "client"},
+		{"server", "server", "server"},
+	} {
+		db := logTestDB(t)
+		app := &App{GDB: db}
+		at := &services.AttemptRecord{
+			Attempt: 1, Provider: strPtr("mock"), ProviderID: intRef(1), KeyID: intRef(1),
+			URL: strPtr("https://x/v1"), NetworkError: true, Error: strPtr("context canceled"),
+		}
+		app.logRequest(logTestContext(t), requestLogInfo{
+			UserSub: "u1", Model: "m", Inbound: "openai", Start: time.Now().UTC(),
+			StatusCode: http.StatusBadGateway, Success: false,
+			Attempts: []*services.AttemptRecord{at}, Err: strPtr("all upstreams failed: context canceled"),
+			CancelSource: tc.cancelSrc,
+		})
+		var row database.RequestLog
+		if err := db.Select("req_status", "attempts_summary").Where("user_sub = ?", "u1").First(&row).Error; err != nil {
+			t.Fatalf("%s: read row: %v", tc.name, err)
+		}
+		if row.ReqStatus == nil || *row.ReqStatus != "cancelled" {
+			t.Fatalf("%s: req_status = %v, want cancelled", tc.name, row.ReqStatus)
+		}
+		var trail []map[string]any
+		if err := json.Unmarshal(row.AttemptsSummary, &trail); err != nil || len(trail) != 1 {
+			t.Fatalf("%s: bad trail: %v", tc.name, err)
+		}
+		if trail[0]["cancel_source"] != tc.wantSource {
+			t.Fatalf("%s: cancel_source = %v, want %s", tc.name, trail[0]["cancel_source"], tc.wantSource)
+		}
 	}
 }

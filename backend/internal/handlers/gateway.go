@@ -389,6 +389,18 @@ func gatewayDispatch(req *services.DispatchRequest) gatewayDispatcher {
 	return services.NewDispatcher(req)
 }
 
+// attemptCancelSource returns the cancel attribution recorded on the final
+// attempt ("client" or "server"), or "" when the failure was not a context
+// cancellation.
+func attemptCancelSource(attempts []*services.AttemptRecord) string {
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i] != nil && attempts[i].CancelSource != "" {
+			return attempts[i].CancelSource
+		}
+	}
+	return ""
+}
+
 // failureStatusCode picks the HTTP status returned to a client when dispatch
 // failed. An upstream that answered (400, 429, …) keeps its status so callers
 // and SDKs see what the provider actually said; a failure with no upstream
@@ -506,12 +518,18 @@ func (a *App) relayFor(c *gin.Context, inbound constants.ApiStyle, kind services
 	if err != nil {
 		msg := err.Error()
 		status := failureStatusCode(disp, clientType)
+		cancelSource := attemptCancelSource(disp.Attempts())
 		a.logRequest(c, requestLogInfo{
 			TokenID: logTokenID, UserSub: user.Sub, Model: modelID,
 			Inbound: string(inbound), Stream: stream, Start: start, StatusCode: status,
 			Success: false, Attempts: disp.Attempts(), Err: &msg, SessionKey: sessionKey,
-			ClientType: clientType, Debug: debug,
+			ClientType: clientType, Debug: debug, CancelSource: cancelSource,
 		})
+		if cancelSource == "client" {
+			// The caller hung up: there is nobody to receive the error body.
+			c.Abort()
+			return
+		}
 		a.fail(c, status, msg)
 		return
 	}

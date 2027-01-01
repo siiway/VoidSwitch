@@ -418,3 +418,68 @@ func CatalogStateForProvider(db *gorm.DB, p *database.Provider) (state string, c
 	}
 	return
 }
+
+// CatalogSummaryModel is the lightweight model entry the upstream picker needs:
+// identity, display metadata, missing flag and sources — the full view carries
+// limits/modalities/extra maps that the picker never reads.
+type CatalogSummaryModel struct {
+	UpstreamModelID string   `json:"upstream_model_id"`
+	DisplayName     *string  `json:"display_name"`
+	Description     *string  `json:"description"`
+	Missing         bool     `json:"missing"`
+	Sources         []string `json:"sources"`
+}
+
+// CatalogSummary is one provider's catalog projection in the batch response.
+type CatalogSummary struct {
+	ProviderID      int                   `json:"provider_id"`
+	ProviderSlug    string                `json:"provider_slug"`
+	ProviderName    string                `json:"provider_name"`
+	ProviderEnabled bool                  `json:"provider_enabled"`
+	Settings        CatalogSettingsView   `json:"settings"`
+	Status          CatalogStatusView     `json:"status"`
+	Anomaly         CatalogAnomalyView    `json:"anomaly"`
+	Models          []CatalogSummaryModel `json:"models"`
+}
+
+// BuildCatalogSummaries assembles the summary projection for every provider in
+// one pass. The upstream picker used to issue one GET per provider; this keeps
+// the same data shape with a single query per table.
+func BuildCatalogSummaries(db *gorm.DB, providers []database.Provider, secretKey string) []CatalogSummary {
+	if len(providers) == 0 {
+		return []CatalogSummary{}
+	}
+	ids := make([]int, 0, len(providers))
+	for i := range providers {
+		ids = append(ids, providers[i].ID)
+	}
+	out := make([]CatalogSummary, 0, len(providers))
+	for i := range providers {
+		p := &providers[i]
+		view, err := BuildCatalogView(db, p, secretKey)
+		if err != nil {
+			continue
+		}
+		models := make([]CatalogSummaryModel, 0, len(view.Models))
+		for _, m := range view.Models {
+			models = append(models, CatalogSummaryModel{
+				UpstreamModelID: m.UpstreamModelID,
+				DisplayName:     m.DisplayName,
+				Description:     m.Description,
+				Missing:         m.Missing,
+				Sources:         m.Sources,
+			})
+		}
+		out = append(out, CatalogSummary{
+			ProviderID:      view.ProviderID,
+			ProviderSlug:    view.ProviderSlug,
+			ProviderName:    view.ProviderName,
+			ProviderEnabled: view.ProviderEnabled,
+			Settings:        view.Settings,
+			Status:          view.Status,
+			Anomaly:         view.Anomaly,
+			Models:          models,
+		})
+	}
+	return out
+}

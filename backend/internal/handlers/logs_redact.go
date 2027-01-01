@@ -3,12 +3,22 @@ package handlers
 import (
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 )
 
 // urlAuthorityRe matches "scheme://authority" so userinfo can be stripped while
 // leaving the rest of a URL (and any surrounding error text) intact.
 var urlAuthorityRe = regexp.MustCompile(`(?i)\b(https?://)([^/\s"']+)`)
+
+// redactProxyURLOpt is redactProxyURL for a nullable string.
+func redactProxyURLOpt(u *string) *string {
+	if u == nil || *u == "" {
+		return nil
+	}
+	redacted := redactProxyURL(*u)
+	return &redacted
+}
 
 // redactProxyURL removes credentials from a proxy URL, keeping host and port so
 // the export still shows which egress was used.
@@ -159,6 +169,122 @@ func redactAttemptSummaries(value any) any {
 	}
 	return value
 }
+
+// redactAttemptTrail rewrites a raw attempt trail (as stored) so every egress
+// address it carries is displayed without credentials: proxy_url and
+// local_address are redacted in place (the store already holds redacted proxy
+// URLs, but external/legacy rows may not), and the same URL is also scrubbed
+// out of every free-form string (error text). nodeNotes maps a node id to its
+// display note; when present it is attached to each network attempt as
+// node_note so the UI can name the egress node instead of a bare "#id".
+func redactAttemptTrail(value any, nodeNotes map[int]string) any {
+	switch v := value.(type) {
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			out = append(out, redactAttemptTrail(item, nodeNotes))
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			switch key {
+			case "proxy_url":
+				if s := strings.TrimSpace(toStr(item)); s != "" {
+					out[key] = redactProxyURL(s)
+				} else {
+					out[key] = item
+				}
+			case "local_address":
+				if s := strings.TrimSpace(toStr(item)); s != "" {
+					out[key] = redactProxyURL(s)
+				} else {
+					out[key] = item
+				}
+			case "error", "reason":
+				out[key] = scrubProxyCredentials(toStr(item))
+			default:
+				out[key] = redactAttemptTrail(item, nodeNotes)
+			}
+		}
+		if notes, ok := out["network_attempts"].([]any); ok {
+			for _, na := range notes {
+				if m, ok := na.(map[string]any); ok {
+					if id, ok := nodeIDOf(m["node_id"]); ok && nodeNotes != nil {
+						if note := nodeNotes[id]; note != "" {
+							if _, exists := m["node_note"]; !exists {
+								m["node_note"] = note
+							}
+						}
+					}
+				}
+			}
+		}
+		return out
+	case string:
+		return scrubProxyCredentials(v)
+	}
+	return value
+}
+
+// nodeIDOf reads a JSON-decoded numeric node id (float64 after encoding/json).
+func nodeIDOf(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int(n), n > 0
+	case int:
+		return n, n > 0
+	case int64:
+		return int(n), n > 0
+	}
+	return 0, false
+}
+
+// attemptNodeIDs collects the node ids referenced by network_attempts across a
+// raw attempt trail, so the handler can resolve their notes in one query.
+func attemptNodeIDs(value any) []int {
+	seen := map[int]bool{}
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case []any:
+			for _, item := range x {
+				walk(item)
+			}
+		case map[string]any:
+			if id, ok := nodeIDOf(x["node_id"]); ok && !seen[id] {
+				seen[id] = true
+			}
+			for _, item := range x {
+				walk(item)
+			}
+		}
+	}
+	walk(value)
+	out := make([]int, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// scrubProxyCredentials removes the userinfo from any URL-looking token inside
+// an error message ("proxy http://user:pw@host:8080: ...").
+func scrubProxyCredentials(s string) string {
+	if s == "" {
+		return s
+	}
+	return proxyCredentialRe.ReplaceAllStringFunc(s, func(match string) string {
+		loc := proxyCredentialRe.FindStringSubmatch(match)
+		if loc == nil {
+			return match
+		}
+		return loc[1] + loc[3]
+	})
+}
+
+var proxyCredentialRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^/\s"\'@]+@)([^/\s"\']+)`)
 
 // stripAttemptBodies nulls every req_body/resp_body inside the debug attempt
 // trail at any depth. Staff may see per-attempt headers but never bodies; the

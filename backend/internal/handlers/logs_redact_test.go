@@ -191,3 +191,29 @@ func TestExportPayloadUsesAttemptsArray(t *testing.T) {
 		t.Fatalf("owner export lost the body: %v", m)
 	}
 }
+
+func TestRedactAttemptTrailRedactsProxyAndAttachesNodeNote(t *testing.T) {
+	in := []any{map[string]any{
+		"proxy_url": "http://user:hunter2@10.0.0.5:3128",
+		"error":     "dial tcp via http://user:hunter2@10.0.0.5:3128 failed",
+		"network_attempts": []any{
+			map[string]any{"attempt": float64(1), "node_id": float64(11), "route_type": "proxy"},
+		},
+	}}
+	out := redactAttemptTrail(in, map[int]string{11: "JP-Tokyo-1"}).([]any)
+	a := out[0].(map[string]any)
+	if a["proxy_url"] != "http://10.0.0.5:3128" {
+		t.Fatalf("proxy_url = %v", a["proxy_url"])
+	}
+	if a["error"] != "dial tcp via http://10.0.0.5:3128 failed" {
+		t.Fatalf("error = %v", a["error"])
+	}
+	na := a["network_attempts"].([]any)[0].(map[string]any)
+	if na["node_note"] != "JP-Tokyo-1" {
+		t.Fatalf("node_note = %v", na["node_note"])
+	}
+	ids := attemptNodeIDs(in)
+	if len(ids) != 1 || ids[0] != 11 {
+		t.Fatalf("attemptNodeIDs = %v", ids)
+	}
+}

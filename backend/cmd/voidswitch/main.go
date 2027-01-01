@@ -106,6 +106,10 @@ func main() {
 	// Operator-side upstream calls (OAuth login/refresh, provider catalog fetch)
 	// are written to request_logs through the same connection.
 	services.RecordInternalCall = app.RecordInternalCall
+	// Media conversion (OpenAI↔Anthropic↔Gemini) needs a resolver to turn image/
+	// file content into base64; without it every multimodal request fails with
+	// "relayconvert media resolver is not configured".
+	services.InstallMediaResolver()
 	router := buildRouter(app, cfg)
 	taskMgr.Start()
 	defer taskMgr.Stop()

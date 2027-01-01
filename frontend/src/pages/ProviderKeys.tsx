@@ -1,6 +1,5 @@
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
@@ -54,6 +53,7 @@ DataTable,
   EmptyState,
   ErrorText,
   FormOverlay,
+  PreferenceDialog,
   PreferenceSurface as DialogSurface,
   Loading,
   PageHeader,
@@ -1773,7 +1773,7 @@ export function ProviderKeys() {
         </div>
       </FormOverlay>
 
-      <Dialog
+      <PreferenceDialog
         open={revealed !== null}
         onOpenChange={(_, d) => !d.open && setRevealed(null)}
       >
@@ -1861,7 +1861,7 @@ export function ProviderKeys() {
             </DialogActions>
           </DialogBody>
         </DialogSurface>
-      </Dialog>
+      </PreferenceDialog>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  OverlayDrawer,
   Dropdown,
   Input,
   Link,
@@ -956,6 +957,48 @@ function UserHeatmapDialog({
   const hm = useAsync<HeatmapData>(() =>
     api.get(`/api/usage/heatmap/user?sub=${encodeURIComponent(sub)}`),
   );
+  const body = (
+    <>
+      <DialogTitle>{t("heatmap.userDialogTitle" as TK).replace("{name}", label)}</DialogTitle>
+      <DialogContent style={{ overflowY: "auto", flex: "1 1 auto", minHeight: 0 }}>
+        {hm.loading ? (
+          <Loading />
+        ) : hm.error ? (
+          <ErrorText error={hm.error} />
+        ) : hm.data ? (
+          <Heatmap data={hm.data} />
+        ) : null}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>{t("common.close" as TK)}</Button>
+      </DialogActions>
+    </>
+  );
+  if (overlayMode === "drawer") {
+    return (
+      <OverlayDrawer
+        open
+        onOpenChange={(_: unknown, d: { open: boolean }) => {
+          if (!d.open) onClose();
+        }}
+        position="end"
+        size="medium"
+        style={{
+          width: "min(940px, 100vw)",
+          maxWidth: "100vw",
+          height: "100dvh",
+          maxHeight: "100dvh",
+          padding: tokens.spacingHorizontalXXL,
+          boxSizing: "border-box",
+        }}
+        backdrop={{ style: { backgroundColor: tokens.colorBackgroundOverlay } }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM, height: "100%", minHeight: 0 }}>
+          {body}
+        </div>
+      </OverlayDrawer>
+    );
+  }
   return (
     <Dialog
       open
@@ -965,23 +1008,7 @@ function UserHeatmapDialog({
       modalType="non-modal"
     >
       <DialogSurface style={overlaySurface(overlayMode, 940)}>
-        <DialogBody>
-          <DialogTitle>
-            {t("heatmap.userDialogTitle" as TK).replace("{name}", label)}
-          </DialogTitle>
-          <DialogContent>
-            {hm.loading ? (
-              <Loading />
-            ) : hm.error ? (
-              <ErrorText error={hm.error} />
-            ) : hm.data ? (
-              <Heatmap data={hm.data} />
-            ) : null}
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={onClose}>{t("common.close" as TK)}</Button>
-          </DialogActions>
-        </DialogBody>
+        <DialogBody>{body}</DialogBody>
       </DialogSurface>
     </Dialog>
   );

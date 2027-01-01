@@ -689,6 +689,37 @@ func (a *App) buildRequestLogDetail(r *database.RequestLog, uv *core.UserView) r
 	return a.buildRequestLogDetailFor(r, uv, false)
 }
 
+// nodeNotesForTrails resolves the display notes of every node referenced by the
+// network attempts of one or more raw trails, keyed by node id.
+func (a *App) nodeNotesForTrails(trails ...any) map[int]string {
+	seen := map[int]bool{}
+	for _, trail := range trails {
+		for _, id := range attemptNodeIDs(trail) {
+			seen[id] = true
+		}
+	}
+	out := map[int]string{}
+	if len(seen) == 0 {
+		return out
+	}
+	ids := make([]int, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	var rows []struct {
+		ID   int
+		Note *string
+	}
+	a.GDB.Table("nodes").Select("id", "note").Where("id IN ?", ids).Scan(&rows)
+	for _, r := range rows {
+		if r.Note != nil && strings.TrimSpace(*r.Note) != "" {
+			out[r.ID] = *r.Note
+		}
+	}
+	return out
+}
+
+// buildRequestLogDetailFor assembles the detail/export view for one row
 func (a *App) buildRequestLogDetailFor(r *database.RequestLog, uv *core.UserView, platform bool) requestLogDetailView {
 	labels := a.enrichRequestLogs([]database.RequestLog{*r})
 	v := requestLogDetailView{requestLogView: toRequestLogView(r)}
@@ -701,12 +732,14 @@ func (a *App) buildRequestLogDetailFor(r *database.RequestLog, uv *core.UserView
 
 	vis := a.logVisibilityForCaller(r, uv, platform)
 	// The egress address (which can carry proxy credentials) travels with the
-	// headers group: it is an operator detail, not a caller detail.
+	// headers group: it is an operator detail, not a caller detail. Even for the
+	// owner the URL is shown without its userinfo — the password is never
+	// displayed.
 	if vis.headers {
 		v.UpstreamURL = r.UpstreamURL
 	}
 	if uv.IsOwner() {
-		v.ProxyURL = r.ProxyURL
+		v.ProxyURL = redactProxyURLOpt(r.ProxyURL)
 	}
 
 	// Provider key: the raw id/preview only for owners, a masked preview for
@@ -723,12 +756,15 @@ func (a *App) buildRequestLogDetailFor(r *database.RequestLog, uv *core.UserView
 		}
 	}
 
-	v.AttemptsSummary = redactAttemptSummaries(jsonAny(r.AttemptsSummary))
+	summary := jsonAny(r.AttemptsSummary)
+	debug := jsonAny(r.DebugAttempts)
+	notes := a.nodeNotesForTrails(summary, debug)
+	v.AttemptsSummary = redactAttemptTrail(redactAttemptSummaries(summary), notes)
 	switch {
 	case vis.bodies:
-		v.DebugAttempts = jsonAny(r.DebugAttempts)
+		v.DebugAttempts = redactAttemptTrail(debug, notes)
 	case vis.headers:
-		v.DebugAttempts = stripAttemptBodies(redactAttemptSummaries(jsonAny(r.DebugAttempts)))
+		v.DebugAttempts = redactAttemptTrail(stripAttemptBodies(redactAttemptSummaries(debug)), notes)
 	default:
 		v.DebugAttempts = nil
 	}

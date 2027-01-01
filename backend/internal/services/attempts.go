@@ -1,10 +1,13 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -47,6 +50,14 @@ type AttemptRecord struct {
 	ConnectMs       *float64         `json:"connect_ms,omitempty"`
 	NetworkAttempts []NetworkAttempt `json:"network_attempts,omitempty"`
 
+	// CancelSource explains a context.Canceled network error: "client" when
+	// the downstream caller went away (its request context was cancelled),
+	// "server" when our own context was cancelled by a timeout, lease loss,
+	// shutdown or a retry budget while the connection stayed open. Empty when
+	// the failure was not a context cancellation or already happened in the
+	// HTTP transport (a cancelled request means the same thing there).
+	CancelSource string `json:"cancel_source,omitempty"`
+
 	// respCapture holds the upstream SSE accumulated while a streaming response
 	// drains. Full() resolves it into RespBody at log time.
 	respCapture *bodyCapture
@@ -58,6 +69,7 @@ type AttemptRecord struct {
 type NetworkAttempt struct {
 	Attempt         int      `json:"attempt"`
 	NodeID          *int     `json:"node_id,omitempty"`
+	NodeNote        *string  `json:"node_note,omitempty"`
 	RouteType       *string  `json:"route_type,omitempty"`
 	StatusCode      *int     `json:"status_code,omitempty"`
 	Error           *string  `json:"error,omitempty"`
@@ -184,6 +196,29 @@ func routeTypeOf(e Egress) string {
 	}
 }
 
+// classifyCancelSource attributes a context.Canceled error to "client" (the
+// downstream caller went away) or "server" (our own ctx was cancelled: a
+// deadline, shutdown, a lease watch or a retry budget). Callers that cancel on
+// their own (broker lease loss, a timeout they armed) pass "server"; anything
+// that is not a context cancellation gets "". A plain *url.Error wrapping
+// context.Canceled is the downstream request context, because the dispatcher
+// only cancels that context on client disconnect.
+func classifyCancelSource(err error, serverCanceled bool) string {
+	if err == nil {
+		return ""
+	}
+	if serverCanceled {
+		return "server"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "client"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "server"
+	}
+	return ""
+}
+
 // redactEgressText removes the resolved egress address (proxy URL, agent URL or
 // local bind address) from an error string before it is stored. Go's proxy dial
 // errors carry the host:port, which a non-owner must not see in the failover
@@ -202,8 +237,22 @@ func redactEgressText(s string, e Egress) string {
 			s = strings.ReplaceAll(s, u.Host, "<REDACTED:egress>")
 		}
 	}
+	// A proxy URL with userinfo can surface in an error message we did not
+	// build (e.g. a dial error echoing the proxy address); strip the userinfo
+	// from any URL-looking token rather than relying on the known egress only.
+	s = urlUserinfoRe.ReplaceAllStringFunc(s, func(match string) string {
+		loc := urlUserinfoRe.FindStringSubmatch(match)
+		if len(loc) != 4 {
+			return match
+		}
+		return loc[1] + loc[3]
+	})
 	return s
 }
+
+// urlUserinfoRe matches "scheme://user:pass@host" so the credentials can be
+// dropped while the scheme and host stay readable.
+var urlUserinfoRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^/\s"'@]+@)([^/\s"']+)`)
 
 func egressStr(p *string) string {
 	if p == nil {

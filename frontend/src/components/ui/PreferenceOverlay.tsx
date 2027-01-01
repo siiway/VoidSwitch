@@ -1,6 +1,7 @@
 import {
   Button,
-  DialogActions,
+  Dialog,
+  DialogBody,
   DialogContent,
   DialogSurface as Surface,
   DialogTitle,
@@ -10,7 +11,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { DismissRegular } from "@fluentui/react-icons";
-import { FormOverlay as Form, useUiStrings } from "@siiway/ui-react";
+import { useUiStrings } from "@siiway/ui-react";
 import {
   useCallback,
   useEffect,
@@ -79,11 +80,64 @@ const useStyles = makeStyles({
   backdrop: {
     backgroundColor: tokens.colorBackgroundOverlay,
   },
+  notice: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: tokens.spacingHorizontalM,
+    padding: "8px 12px",
+    marginInline: `-${tokens.spacingHorizontalM}`,
+    marginBlockEnd: `-${tokens.spacingVerticalM}`,
+    backgroundColor: tokens.colorNeutralBackground3,
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
+    flexShrink: 0,
+    fontSize: tokens.fontSizeBase200,
+    animationName: {
+      from: { opacity: 0, transform: "translateY(6px)" },
+      to: { opacity: 1, transform: "translateY(0)" },
+    },
+    animationDuration: "160ms",
+    animationTimingFunction: "ease-out",
+  },
+  noticeText: {
+    flex: "1 1 auto",
+    minWidth: 0,
+    color: tokens.colorNeutralForeground1,
+  },
+  noticeActions: {
+    display: "flex",
+    gap: tokens.spacingHorizontalS,
+    flexShrink: 0,
+  },
 });
+
+/** A Dialog whose surface follows the overlay preference: in popup mode it
+ *  keeps Fluent's centred scale animation; in drawer mode it drops that motion
+ *  so the surface (a PreferenceSurface in drawer geometry) appears as a
+ *  right-hand panel without the centre-pop animation. */
+export function PreferenceDialog({
+  open,
+  onOpenChange,
+  children,
+  ...props
+}: ComponentProps<typeof Dialog>) {
+  const mode = useOverlayMode();
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      surfaceMotion={mode === "drawer" ? null : undefined}
+      {...props}
+    >
+      {children}
+    </Dialog>
+  );
+}
 
 export function PreferenceSurface({
   style,
   children,
+  className,
   ...props
 }: ComponentProps<typeof Surface>) {
   const mode = useOverlayMode();
@@ -92,18 +146,33 @@ export function PreferenceSurface({
   const [liveWidth, setLiveWidth] = useState<number | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   useRightOverlayStack(mode === "drawer", surfaceRef);
-  if (mode !== "drawer") return <Surface {...props} style={style}>{children}</Surface>;
   const styleMax = typeof style?.maxWidth === "number" ? style.maxWidth : undefined;
   const base =
     liveWidth ??
     (storedWidth >= MIN_DRAWER_WIDTH && storedWidth !== DEFAULT_DRAWER_WIDTH
       ? storedWidth
       : (styleMax ?? DEFAULT_DRAWER_WIDTH));
+  // Both modes render a plain Surface with the same children: the Dialog
+  // animation (scale/fade centred) belongs to the Dialog wrapper, not here, so
+  // the caller (Dialog + <PreferenceSurface>) can pass mode="drawer" and get a
+  // full-height right-hand panel. Drawer visuals come from the same styles.
+  if (mode !== "drawer") {
+    return (
+      <Surface {...props} className={className} style={style}>
+        {children}
+      </Surface>
+    );
+  }
+  // Drawer mode is meant to be used with <Dialog surfaceMotion={...}> — a
+  // caller that uses PreferenceSurface inside <Dialog> in drawer mode also
+  // needs the Dialog to drop its centred Scale motion. PreferenceSurface keeps
+  // the surface's drawer geometry; the popup branch keeps the default Dialog
+  // animation.
   return (
     <Surface
       {...props}
       ref={surfaceRef}
-      className={mergeClasses(props.className, styles.drawer)}
+      className={mergeClasses(className, styles.drawer)}
       style={{
         ...style,
         margin: "0 0 0 auto",
@@ -176,15 +245,28 @@ function DrawerResize({
   );
 }
 
-interface DrawerFormOverlayProps extends ComponentProps<typeof Form> {
+interface DrawerFormOverlayProps {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  actions?: (cancel: () => void) => ReactNode;
+  mode?: "popup" | "drawer";
+  dirty?: boolean;
   width?: number;
+  showClose?: boolean;
 }
 
 /**
- * The shared form overlay, with a resizable right-hand drawer. Popups keep
- * using the library's FormOverlay unchanged; in drawer mode this renders the
- * same stable tree in an OverlayDrawer whose left edge can be dragged to
- * change the width (kept in account preferences).
+ * The shared form overlay. Both the centred popup and the resizable right-hand
+ * drawer render the same stable tree so FocusTrapZone never re-focuses; the
+ * drawer edge can be dragged to change the width (kept in account preferences).
+ *
+ * Unsaved-change interaction (Discord style): while the form is pristine no
+ * cancel/save buttons are shown — only the header close button. As soon as the
+ * draft differs from the saved values (or a create form has any content) a
+ * floating bar pops up from the bottom with "Keep editing" / "Discard", and an
+ * attempted dismiss shakes the surface and flashes the bar red for 0.5s.
  */
 export function FormOverlay({
   open,
@@ -195,7 +277,7 @@ export function FormOverlay({
   mode: modeProp,
   dirty,
   width = DEFAULT_DRAWER_WIDTH,
-  showClose = !actions,
+  showClose = true,
 }: DrawerFormOverlayProps) {
   // Callers may pass a mode explicitly; otherwise the account preference decides.
   const preferredMode = useOverlayMode();
@@ -213,9 +295,20 @@ export function FormOverlay({
   const surface = useRef<HTMLDivElement>(null);
   useRightOverlayStack(mode === "drawer" && open, surface);
   const lastField = useRef<HTMLElement | null>(null);
-  const warning = !!dirty && warn > 0;
+  const unsaved = !!dirty;
   if (warn && (!open || !dirty)) setWarn(0);
+  // Flash-red window: a rejected dismiss turns the bar red for 0.5s, then it
+  // settles back to the neutral unsaved colour while staying visible.
+  const [flash, setFlash] = useState(0);
+  useEffect(() => {
+    if (!warn) return;
+    setFlash(warn);
+    const timer = window.setTimeout(() => setFlash(0), 500);
+    return () => window.clearTimeout(timer);
+  }, [warn]);
 
+  // Shake the surface and flash the unsaved bar red for 0.5s whenever a
+  // dismiss is attempted while the draft is dirty.
   useEffect(() => {
     if (!warn) return;
     const node = surface.current;
@@ -224,32 +317,129 @@ export function FormOverlay({
       !node.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
       const shake = node.animate(
-        [0, -6, 5, -4, 2, 0].map((x) => ({ translate: `${x}px 0` })),
-        { duration: 300, easing: "ease-out" },
+        [0, -8, 7, -5, 3, 0].map((x) => ({ translate: `${x}px 0` })),
+        { duration: 500, easing: "ease-out" },
       );
       return () => shake.cancel();
     }
   }, [warn]);
+
+  const keepEditing = useCallback(() => {
+    setWarn(0);
+    if (lastField.current?.isConnected) {
+      lastField.current.focus();
+    } else {
+      const fallback = surface.current?.querySelector<HTMLElement>(
+        'input,select,textarea,button:not([disabled]),[tabindex]:not([tabindex="-1"])',
+      );
+      (fallback ?? surface.current)?.focus();
+    }
+  }, []);
 
   const requestDismiss = useCallback(() => {
     if (!dirty) return onClose();
     setWarn((n) => n + 1);
   }, [dirty, onClose]);
 
+  // Discord-style: pristine forms show no cancel/save buttons (the header
+  // close is the only affordance); the actions row is rendered in the unsaved
+  // bar instead once the draft is dirty. Callers keep their `actions` prop for
+  // compatibility; the bar itself supplies Keep editing / Discard.
+
+  // The Discord-style unsaved bar: floats at the bottom of the popup surface
+  // and docks at the bottom of the drawer. One node, rendered in whichever
+  // shell is active (stable tree, so FocusTrapZone never re-focuses).
+  const bar = (floating: boolean) => (
+    <div
+      className={styles.notice}
+      role="alert"
+      style={{
+        display: unsaved ? "flex" : "none",
+        backgroundColor: flash > 0 ? tokens.colorPaletteRedBackground2 : tokens.colorNeutralBackground3,
+        borderTopColor: flash > 0 ? tokens.colorPaletteRedBorder1 : tokens.colorNeutralStroke2,
+        transition: "background-color 200ms ease, border-color 200ms ease",
+        ...(floating
+          ? {
+              position: "absolute",
+              insetInline: 0,
+              insetBlockEnd: 0,
+              margin: 0,
+              borderRadius: `0 0 ${tokens.borderRadiusXLarge} ${tokens.borderRadiusXLarge}`,
+              padding: "10px 16px",
+            }
+          : {}),
+      }}
+    >
+      <span className={styles.noticeText}>{unsaved ? strings.unsavedChanges : ""}</span>
+      <div className={styles.noticeActions}>
+        {actions ? (
+          actions(onClose)
+        ) : (
+          <>
+            <Button type="button" appearance="subtle" onClick={keepEditing}>
+              {strings.keepEditing}
+            </Button>
+            <Button type="button" appearance="primary" onClick={onClose}>
+              {strings.discardChanges}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
   if (mode !== "drawer") {
+    const surfaceWidth = `min(${Number.isFinite(width) && width > 0 ? width : 640}px, 100vw)`;
     return (
-      <Form
+      <Dialog
         open={open}
-        onClose={onClose}
-        title={title}
-        actions={actions}
-        mode={mode}
-        dirty={dirty}
-        width={width}
-        showClose={showClose}
+        onOpenChange={(_: unknown, data: { open: boolean }) => {
+          if (!data.open) requestDismiss();
+        }}
       >
-        {children}
-      </Form>
+        <Surface
+          ref={surface}
+          tabIndex={-1}
+          aria-label={title}
+          className={mergeClasses(styles.surface)}
+          style={{ width: surfaceWidth, maxWidth: "100vw", position: "relative" }}
+        >
+          <DialogBody>
+            <DialogTitle
+              action={
+                !showClose ? null : (
+                  <Button
+                    type="button"
+                    appearance="subtle"
+                    aria-label={strings.close}
+                    icon={<DismissRegular />}
+                    onClick={requestDismiss}
+                  />
+                )
+              }
+            >
+              {title}
+            </DialogTitle>
+            <DialogContent
+              onFocusCapture={(e) => {
+                lastField.current = e.target;
+              }}
+              style={{
+                flex: "1 1 auto",
+                alignSelf: "stretch",
+                width: "100%",
+                boxSizing: "border-box",
+                minWidth: 0,
+                minHeight: 0,
+                overflowY: "auto",
+              }}
+            >
+              {children}
+            </DialogContent>
+            {bar(true)}
+          </DialogBody>
+        </Surface>
+      </Dialog>
     );
   }
 
@@ -286,32 +476,7 @@ export function FormOverlay({
       >
         {children}
       </DialogContent>
-      <div className={styles.warning} style={{ display: warning ? "flex" : "none" }}>
-        <span role="alert" style={{ flex: "1 1 150px" }}>
-          {warning ? strings.unsavedChanges : ""}
-        </span>
-        <Button
-          type="button"
-          appearance="subtle"
-          onClick={() => {
-            setWarn(0);
-            if (lastField.current?.isConnected) {
-              lastField.current.focus();
-            } else {
-              const fallback = surface.current?.querySelector<HTMLElement>(
-                'input,select,textarea,button:not([disabled]),[tabindex]:not([tabindex="-1"])',
-              );
-              (fallback ?? surface.current)?.focus();
-            }
-          }}
-        >
-          {strings.keepEditing}
-        </Button>
-        <Button type="button" onClick={onClose}>
-          {strings.discardChanges}
-        </Button>
-      </div>
-      {actions && <DialogActions className={styles.actions}>{actions(onClose)}</DialogActions>}
+      {bar(false)}
     </>
   );
 

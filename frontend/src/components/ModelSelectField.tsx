@@ -1,7 +1,6 @@
 import {
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
@@ -11,7 +10,7 @@ import {
   Textarea,
   tokens,
 } from "@fluentui/react-components";
-import { PreferenceSurface as DialogSurface } from "./ui/PreferenceOverlay";
+import { PreferenceDialog, PreferenceSurface as DialogSurface } from "./ui/PreferenceOverlay";
 import { AddRegular, StackRegular } from "@fluentui/react-icons";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -180,7 +179,7 @@ function ModelPickerDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
+    <PreferenceDialog open onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface style={{ maxWidth: 760, width: "100%" }}>
         <DialogBody>
           <DialogTitle>{t("tokens.selectModelsTitle" as TK)}</DialogTitle>
@@ -261,6 +260,6 @@ function ModelPickerDialog({
           </DialogActions>
         </DialogBody>
       </DialogSurface>
-    </Dialog>
+    </PreferenceDialog>
   );
 }

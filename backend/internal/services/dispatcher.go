@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -84,6 +85,11 @@ type DispatchRequest struct {
 	Debug bool
 	// Capture is the source → level mapping from settings.
 	Capture CapturePolicy
+	// NoRequest marks a dispatch that is not tied to any downstream HTTP client
+	// (e.g. an operator-side probe). When false, a context.Canceled error is
+	// attributed to the client (the request context is the only thing that can
+	// cancel it); when true there is no client to blame, so it is "server".
+	NoRequest bool
 	// AnthropicBeta is the client's anthropic-beta header. Beta body fields such
 	// as thinking.block_binding are rejected upstream unless the matching beta
 	// is announced, so it travels with the body to Anthropic-style upstreams.
@@ -154,6 +160,10 @@ type Dispatcher struct {
 func (d *Dispatcher) LastUpstreamStatus() int { return d.lastUpstreamStatus }
 
 func NewDispatcher(req *DispatchRequest) *Dispatcher {
+	// The relaykit media resolver is process-global; register it on first use so
+	// dispatchers constructed in tests or before main() still resolve image/file
+	// content.
+	installMediaResolver()
 	return &Dispatcher{req: req}
 }
 
@@ -411,6 +421,9 @@ func (d *Dispatcher) Do() (*DispatchResult, error) {
 		// The caller went away: further upstream calls can only waste egress and
 		// burn provider quota, and each would fail with "context canceled".
 		if err := d.req.Ctx.Err(); err != nil {
+			if n := len(d.attempts); n > 0 {
+				d.markCancelSource(d.attempts[n-1], err)
+			}
 			lastErr = err
 			break
 		}
@@ -435,6 +448,65 @@ func (d *Dispatcher) Do() (*DispatchResult, error) {
 		return res, nil
 	}
 	return nil, fmt.Errorf("all upstreams failed: %v", lastErr)
+}
+
+// markCancelSource attributes a cancelled attempt when the dispatch loop itself
+// noticed the context died between attempts (so the last recorded attempt gets
+// the reason even though its HTTP call may have failed with a bare wrapped
+// context.Canceled).
+// RedactProxyURL strips userinfo from a proxy URL so a persisted attempt trail
+// never carries proxy credentials; host and port stay readable (the proxy
+// itself is the diagnostic detail, its password is not).
+func RedactProxyURL(u *string) *string {
+	if u == nil || *u == "" {
+		return nil
+	}
+	parsed, err := url.Parse(*u)
+	if err != nil || parsed.Host == "" {
+		redacted := "<REDACTED:proxy>"
+		return &redacted
+	}
+	parsed.User = nil
+	redacted := parsed.String()
+	return &redacted
+}
+
+// nodeNoteOf resolves a node's display note (the "name" shown on the Nodes
+// page) for the network attempt trail. It is a cheap primary-key lookup; a
+// missing node or empty note leaves the field unset.
+func nodeNoteOf(db *gorm.DB, nodeID int) *string {
+	if nodeID <= 0 || db == nil {
+		return nil
+	}
+	var note *string
+	_ = db.Table("nodes").Select("note").Where("id = ?", nodeID).Scan(&note).Error
+	if note == nil || strings.TrimSpace(*note) == "" {
+		return nil
+	}
+	return note
+}
+
+func (d *Dispatcher) markCancelSource(rec *AttemptRecord, err error) {
+	if rec == nil || rec.CancelSource != "" {
+		return
+	}
+	if src := d.cancelSourceOf(err); src != "" {
+		rec.CancelSource = src
+	}
+}
+
+// cancelSourceOf decides the reason a cancelled context died. The downstream
+// client's request context is the only one that can cancel on its own; when
+// NoRequest is set there is no client, so our own context (timeout, lease
+// watch, shutdown) is the cause.
+func (d *Dispatcher) cancelSourceOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	if d.req.NoRequest {
+		return classifyCancelSource(err, true)
+	}
+	return classifyCancelSource(err, false)
 }
 
 // localSendError marks a failure to even build the call; it says nothing about
@@ -562,13 +634,14 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 	var resp *http.Response
 	for i, egress := range routes {
 		d.egressNodeID = egress.NodeID
-		rec.ProxyURL = egress.ProxyURL
+		rec.ProxyURL = RedactProxyURL(egress.ProxyURL)
 		rec.LocalAddress = egress.LocalAddress
 		rec.RouteType = strPtr(routeTypeOf(egress))
 		rec.ConnectMs = nil
 		rec.NetworkAttempts = append(rec.NetworkAttempts, NetworkAttempt{
 			Attempt:   i + 1,
 			NodeID:    intPtrOrNil(egress.NodeID),
+			NodeNote:  nodeNoteOf(d.req.DB, egress.NodeID),
 			RouteType: strPtr(routeTypeOf(egress)),
 		})
 		na := &rec.NetworkAttempts[len(rec.NetworkAttempts)-1]
@@ -590,6 +663,9 @@ func (d *Dispatcher) attempt(cand Candidate) (*DispatchResult, error) {
 			return nil, fmt.Errorf("%s", msg)
 		}
 		rec.NetworkError = true
+		if src := d.cancelSourceOf(sendErr); src != "" {
+			rec.CancelSource = src
+		}
 		// The node carried the request and the upstream was merely slow: retrying
 		// would replay a request the upstream may still be processing.
 		if strings.Contains(sendErr.Error(), "timeout awaiting response headers") {

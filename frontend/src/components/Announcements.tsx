@@ -2,7 +2,6 @@ import {
   Badge,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
@@ -15,7 +14,7 @@ import {
   shorthands,
   tokens,
 } from "@fluentui/react-components";
-import { PreferenceSurface as DialogSurface } from "./ui/PreferenceOverlay";
+import { PreferenceDialog, PreferenceSurface as DialogSurface } from "./ui/PreferenceOverlay";
 import {
   AddRegular,
   DeleteRegular,
@@ -261,7 +260,7 @@ function EditorDialog({
   }
 
   return (
-    <Dialog open={state !== null} onOpenChange={(_, d) => !d.open && onClose()}>
+    <PreferenceDialog open={state !== null} onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface>
         <DialogBody>
           <DialogTitle>
@@ -342,7 +341,7 @@ function EditorDialog({
           </DialogActions>
         </DialogBody>
       </DialogSurface>
-    </Dialog>
+    </PreferenceDialog>
   );
 }
 
@@ -455,7 +454,7 @@ export function AnnouncementsPanel() {
 
       <EditorDialog state={edit} roleGroups={roleGroups} onClose={() => setEdit(null)} onSaved={load} />
 
-      <Dialog open={showAll} onOpenChange={(_, d) => !d.open && setShowAll(false)}>
+      <PreferenceDialog open={showAll} onOpenChange={(_, d) => !d.open && setShowAll(false)}>
         <DialogSurface>
           <DialogBody>
             <DialogTitle>{t("announcements.allTitle" as TK)}</DialogTitle>
@@ -489,7 +488,7 @@ export function AnnouncementsPanel() {
             </DialogActions>
           </DialogBody>
         </DialogSurface>
-      </Dialog>
+      </PreferenceDialog>
     </div>
   );
 }
@@ -582,7 +581,7 @@ export function AnnouncementsPopup() {
 
   const open = items !== null && items.length > 0;
   return (
-    <Dialog open={open} onOpenChange={(_, d) => !d.open && setItems(null)}>
+    <PreferenceDialog open={open} onOpenChange={(_, d) => !d.open && setItems(null)}>
       <DialogSurface>
         <DialogBody>
           <DialogTitle>
@@ -615,7 +614,7 @@ export function AnnouncementsPopup() {
           </DialogActions>
         </DialogBody>
       </DialogSurface>
-    </Dialog>
+    </PreferenceDialog>
   );
 }
 
