@@ -52,6 +52,8 @@ import {
   columnTableStyle,
   visibleColumns,
   useColumnReorder,
+  useRowActionsMenu,
+  type RowAction,
   type ColumnLayout,
   type LayoutColumn,
 } from "../components/ui";
@@ -629,6 +631,7 @@ export function MyToken() {
         open={creating}
         onClose={() => setCreating(false)}
         title={t("myToken.createTitle" as TK)}
+        dirty={creating && (name !== "default" || allowed.length > 0)}
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>
@@ -753,7 +756,20 @@ export function MyToken() {
                 </>,
               };
               return (
-                <TableRow key={token.id} className={!token.enabled ? rowClasses.disabled : undefined}>
+                <TableRow
+                  key={token.id}
+                  className={!token.enabled ? rowClasses.disabled : undefined}
+                  onContextMenu={(e) => {
+                    const rowActions: RowAction[] = [
+                      { id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(token) },
+                      { id: "toggle", label: token.enabled ? t("common.disable" as TK) : t("common.enable" as TK), icon: token.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => toggleEnabled(token) },
+                      { id: "rotate", label: t("myToken.rotate" as TK), icon: <ArrowSyncRegular />, onRun: () => rotate(token) },
+                      { id: "debug", label: token.debug_enabled ? t("tokens.debugDisable" as TK) : t("tokens.debugEnable" as TK), icon: <BugRegular />, onRun: () => toggleDebug(token) },
+                      { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => remove(token) },
+                    ];
+                    useRowActionsMenu(rowActions).onContextMenu(e);
+                  }}
+                >
                   {shownColumns.map((column) => (
                     <TableCell
                       key={column.id}

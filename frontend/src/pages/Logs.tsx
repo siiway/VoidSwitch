@@ -94,6 +94,8 @@ import {
   useCellClasses,
   RequestDetailDialog,
   chatLinkFor,
+  openRowActions,
+  type RowAction,
 } from "../components/ui";
 import {
   useLiveLogCap,
@@ -1607,6 +1609,18 @@ function RequestLogs({
               key={r.id}
               data-log-row={r.id}
               className={r.id === highlightId ? hl.row : undefined}
+              onContextMenu={(e) => {
+                const actions: RowAction[] = [
+                  { id: "info", label: tr("logs.viewDetail" as TK), icon: <InfoRegular />, onRun: () => openDetail(r, "info") },
+                  ...(isStaffView && r.attempts > 0
+                    ? [{ id: "debug", label: tr("logs.viewDebug" as TK), icon: <BugRegular />, onRun: () => openDetail(r, "debug") }]
+                    : []),
+                  ...(chatLinkFor(r, isOwner, user?.id)
+                    ? [{ id: "chat", label: tr("chatLink.open" as TK), icon: <ChatRegular />, onRun: () => navigate(chatLinkFor(r, isOwner, user?.id) ?? "") }]
+                    : []),
+                ];
+                openRowActions(e, actions);
+              }}
             >
               {shownColumns.map((column) => (
                 <TableCell key={column.id} data-column-id={column.id}>

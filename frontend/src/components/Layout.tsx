@@ -99,9 +99,13 @@ const useStyles = makeStyles({
   nav: {
     flex: 1,
     minHeight: 0,
-    overflowY: "auto",
     display: "flex",
     flexDirection: "column",
+  },
+  navScroll: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: "auto",
   },
   navRail: {
     padding: "6px",
@@ -522,6 +526,7 @@ function LayoutContent() {
           </button>
         )}
         {!rail && <div className={styles.searchDivider} />}
+        <div className={styles.navScroll}>
         <SideNav
           groups={
             rail
@@ -549,6 +554,7 @@ function LayoutContent() {
           label={t("nav.navigation")}
           onNavigate={() => setDrawerOpen(false)}
         />
+        </div>
       </div>
 
       <div className={mergeClasses(styles.footer, rail && styles.footerRail)}>

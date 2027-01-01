@@ -1,6 +1,7 @@
 import {
   Button,
   Dialog,
+  DialogActions,
   DialogBody,
   DialogContent,
   DialogSurface as Surface,
@@ -114,6 +115,43 @@ const useStyles = makeStyles({
     top: 0,
     zIndex: 1,
     backgroundColor: tokens.colorNeutralBackground1,
+  },
+  popupCard: {
+    display: "flex",
+    flexDirection: "column",
+    minHeight: 0,
+    maxHeight: "calc(100dvh - 200px)",
+    padding: "24px",
+    boxSizing: "border-box",
+    backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusXLarge,
+    boxShadow: tokens.shadow64,
+    overflow: "hidden",
+    flex: "1 1 auto",
+  },
+  popupSurface: {
+    padding: 0,
+    backgroundColor: "transparent",
+    border: "none",
+    boxShadow: "none",
+    overflow: "visible",
+    display: "flex",
+    flexDirection: "column",
+    gap: tokens.spacingVerticalM,
+    maxHeight: "100dvh",
+  },
+  drawerNotice: {
+    width: `calc(100% + 2 * ${tokens.spacingHorizontalXXL})`,
+    marginInline: `calc(-1 * ${tokens.spacingHorizontalXXL})`,
+    marginBlockEnd: `calc(-1 * ${tokens.spacingHorizontalXXL})`,
+    padding: `10px ${tokens.spacingHorizontalXXL}`,
+    borderRadius: 0,
+    borderLeft: "none",
+    borderRight: "none",
+    borderBottom: "none",
+    boxSizing: "border-box",
   },
 });
 
@@ -301,6 +339,10 @@ export function FormOverlay({
   const surface = useRef<HTMLDivElement>(null);
   useRightOverlayStack(mode === "drawer" && open, surface);
   const lastField = useRef<HTMLElement | null>(null);
+  // Discord-style unsaved handling only applies to dialogs that pass a `dirty`
+  // boolean (edit/create forms). Panels with a plain Close/Done action leave it
+  // undefined and keep their footer buttons always visible.
+  const managed = dirty !== undefined;
   const unsaved = !!dirty;
   if (warn && (!open || !dirty)) setWarn(0);
   // Flash-red window: a rejected dismiss turns the bar red for 0.5s, then it
@@ -343,9 +385,9 @@ export function FormOverlay({
   }, []);
 
   const requestDismiss = useCallback(() => {
-    if (!dirty) return onClose();
+    if (!managed || !dirty) return onClose();
     setWarn((n) => n + 1);
-  }, [dirty, onClose]);
+  }, [dirty, managed, onClose]);
 
   // Discord-style: pristine forms show no cancel/save buttons (the header
   // close is the only affordance); the actions row is rendered in the unsaved
@@ -357,27 +399,13 @@ export function FormOverlay({
   // between the two geometries.
   const bar = (floating: boolean) => (
     <div
-      className={styles.notice}
+      className={floating ? styles.notice : mergeClasses(styles.notice, styles.drawerNotice)}
       role="alert"
       style={{
         display: unsaved ? "flex" : "none",
         backgroundColor: flash > 0 ? tokens.colorPaletteRedBackground2 : tokens.colorNeutralBackground1,
         borderColor: flash > 0 ? tokens.colorPaletteRedBorder1 : tokens.colorNeutralStroke2,
         transition: "background-color 200ms ease, border-color 200ms ease",
-        ...(floating
-          ? {
-              // A second, smaller card as a footer of the main dialog (two
-              // stacked cards: the big dialog on top, the unsaved bar below).
-              marginBlockStart: tokens.spacingVerticalM,
-            }
-          : {
-              // Docked across the drawer's full content width.
-              width: "100%",
-              borderRadius: 0,
-              borderLeft: "none",
-              borderRight: "none",
-              borderBottom: "none",
-            }),
       }}
     >
       <span className={styles.noticeText}>{unsaved ? strings.unsavedChanges : ""}</span>
@@ -400,6 +428,46 @@ export function FormOverlay({
 
   if (mode !== "drawer") {
     const surfaceWidth = `min(${Number.isFinite(width) && width > 0 ? width : 640}px, 100vw)`;
+    const card = (
+      <div className={styles.popupCard}>
+        <DialogBody style={{ minHeight: 0, maxHeight: "100%" }}>
+          <DialogTitle
+            action={
+              !showClose ? null : (
+                <Button
+                  type="button"
+                  appearance="subtle"
+                  aria-label={strings.close}
+                  icon={<DismissRegular />}
+                  onClick={requestDismiss}
+                />
+              )
+            }
+          >
+            {title}
+          </DialogTitle>
+          <DialogContent
+            onFocusCapture={(e) => {
+              lastField.current = e.target;
+            }}
+            style={{
+              flex: "1 1 auto",
+              alignSelf: "stretch",
+              width: "100%",
+              boxSizing: "border-box",
+              minWidth: 0,
+              minHeight: 0,
+              overflowY: "auto",
+            }}
+          >
+            {children}
+          </DialogContent>
+          {actions && !managed ? (
+            <DialogActions className={styles.actions}>{actions(onClose)}</DialogActions>
+          ) : null}
+        </DialogBody>
+      </div>
+    );
     return (
       <Dialog
         open={open}
@@ -411,43 +479,11 @@ export function FormOverlay({
           ref={surface}
           tabIndex={-1}
           aria-label={title}
-          className={mergeClasses(styles.surface)}
+          className={mergeClasses(styles.popupSurface)}
           style={{ width: surfaceWidth, maxWidth: "100vw", position: "relative" }}
         >
-          <DialogBody>
-            <DialogTitle
-              action={
-                !showClose ? null : (
-                  <Button
-                    type="button"
-                    appearance="subtle"
-                    aria-label={strings.close}
-                    icon={<DismissRegular />}
-                    onClick={requestDismiss}
-                  />
-                )
-              }
-            >
-              {title}
-            </DialogTitle>
-            <DialogContent
-              onFocusCapture={(e) => {
-                lastField.current = e.target;
-              }}
-              style={{
-                flex: "1 1 auto",
-                alignSelf: "stretch",
-                width: "100%",
-                boxSizing: "border-box",
-                minWidth: 0,
-                minHeight: 0,
-                overflowY: "auto",
-              }}
-            >
-              {children}
-            </DialogContent>
-            {bar(true)}
-          </DialogBody>
+          {card}
+          {managed ? bar(true) : null}
         </Surface>
       </Dialog>
     );
@@ -487,7 +523,10 @@ export function FormOverlay({
       >
         {children}
       </DialogContent>
-      {bar(false)}
+      {actions && !managed ? (
+        <DialogActions className={styles.actions}>{actions(onClose)}</DialogActions>
+      ) : null}
+      {managed ? bar(false) : null}
     </>
   );
 
@@ -516,7 +555,9 @@ export function FormOverlay({
           setStoredWidth(next);
         }}
       />
-      {content}
+      <DialogBody style={{ display: "grid", gridTemplateRows: "auto 1fr auto auto", width: "100%", minHeight: 0, maxHeight: "100%" }}>
+        {content}
+      </DialogBody>
     </OverlayDrawer>
   );
 }

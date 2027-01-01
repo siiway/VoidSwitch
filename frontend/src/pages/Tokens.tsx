@@ -50,9 +50,19 @@ import {
   useRowClasses,
   CopyButton,
   useRowActionsMenu,
+  ColumnOptions,
+  ColumnResizeHandle,
+  columnTableStyle,
+  visibleColumns,
+  nextSort,
+  useColumnReorder,
   type RowAction,
+  type ColumnLayout,
+  type LayoutColumn,
+  type ListSort,
 } from "../components/ui";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
+import { usePreference } from "../lib/prefs";
 import { EmptyState } from "../components/ui";
 import { TokenForm, liftsRestriction } from "../components/TokenForm";
 import { KeyRevealDialog } from "../components/KeyRevealDialog";
@@ -104,6 +114,48 @@ export function Tokens() {
     }
     return result;
   }, [list.data, tokenSearch, tokenFilterStatus]);
+
+  const [layout, setLayout] = usePreference<ColumnLayout>("tokens.table.layout", {});
+  const columns = useMemo<LayoutColumn[]>(() => [
+    { id: "id", label: tr("tokens.id" as TK), width: 80, required: true },
+    { id: "name", label: tr("tokens.name" as TK), width: 160 },
+    { id: "fingerprint", label: tr("tokens.fingerprint" as TK), width: 170 },
+    { id: "user", label: tr("tokens.user" as TK), width: 170 },
+    { id: "requests", label: tr("tokens.requests" as TK), width: 110 },
+    { id: "tokens", label: tr("tokens.tokens" as TK), width: 120 },
+    { id: "status", label: tr("tokens.status" as TK), width: 110 },
+    { id: "last_used", label: tr("tokens.lastUsed" as TK), width: 170 },
+    { id: "created", label: tr("tokens.created" as TK), width: 170 },
+    { id: "actions", label: tr("tokens.actions" as TK), width: 170, required: true },
+  ], [tr]);
+  const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const reorderColumn = useColumnReorder(columns, layout, setLayout);
+  const [sort, setSort] = useState<ListSort | undefined>(undefined);
+  const sortedTokens = useMemo(() => {
+    if (!sort) return filteredTokens;
+    const dir = sort.direction === "asc" ? 1 : -1;
+    const value = (t: VoidToken): string | number => {
+      switch (sort.id) {
+        case "id": return t.id;
+        case "name": return t.name.toLowerCase();
+        case "fingerprint": return (t.token_prefix ?? "").toLowerCase();
+        case "user": return `${t.username ?? t.user_id}`.toLowerCase();
+        case "requests": return t.total_requests;
+        case "tokens": return t.total_tokens;
+        case "status": return t.enabled ? 1 : 0;
+        case "last_used": return t.last_used_at ? new Date(t.last_used_at).getTime() : 0;
+        case "created": return new Date(t.created_at).getTime();
+        default: return t.id;
+      }
+    };
+    return [...filteredTokens].sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      if (av < bv) return -dir;
+      if (av > bv) return dir;
+      return a.id - b.id;
+    });
+  }, [filteredTokens, sort]);
 
   async function create() {
     try {
@@ -284,119 +336,129 @@ export function Tokens() {
                 {tr("tokens.tokenFilterDisabled" as TK)}
               </Option>
             </Dropdown>
+            <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
           </div>
         {filteredTokens.length === 0 ? (
           <EmptyState icon={<KeyRegular />} title={tr("common.emptyResults" as TK)} description={tr("common.emptyResultsDesc" as TK)} />
-        ) : <DataTable ariaLabel={tr("tokens.title" as TK)} minWidth={1040}>
+        ) : <DataTable ariaLabel={tr("tokens.title" as TK)} style={columnTableStyle(shownColumns)}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell>{tr("tokens.id" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.name" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.fingerprint" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.user" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.requests" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.tokens" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.status" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 170 }}>{tr("tokens.lastUsed" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.created" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{tr("tokens.actions" as TK)}</TableHeaderCell>
+              {shownColumns.map((column) => (
+                <TableHeaderCell
+                  key={column.id}
+                  {...reorderColumn(column.id)}
+                  data-column-id={column.id}
+                  style={{
+                    width: column.width,
+                    position: "relative",
+                    paddingInlineEnd: 18,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: column.id === "actions" ? "end" : undefined,
+                  }}
+                >
+                  {column.id === "actions" ? (
+                    column.label
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSort(nextSort(sort, column.id))}
+                      style={{
+                        appearance: "none",
+                        border: "none",
+                        background: "none",
+                        padding: 0,
+                        maxWidth: "100%",
+                        font: "inherit",
+                        color: "inherit",
+                        cursor: "pointer",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {column.label}
+                      {sort?.id === column.id ? (sort.direction === "asc" ? " ↑" : " ↓") : null}
+                    </button>
+                  )}
+                  <ColumnResizeHandle
+                    label={column.label}
+                    width={column.width}
+                    onChange={(width) =>
+                      setLayout((current) => {
+                        const widths = { ...current.widths };
+                        if (width == null) delete widths[column.id];
+                        else widths[column.id] = width;
+                        return { ...current, widths };
+                      })
+                    }
+                  />
+                </TableHeaderCell>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredTokens.map((t) => (
-              <TableRow
-                key={t.id}
-                className={!t.enabled ? rowClasses.disabled : undefined}
-                onContextMenu={(e) => {
-                  const rowActions: RowAction[] = [
-                    { id: "edit", label: tr("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(t) },
-                    { id: "toggle", label: t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK), icon: t.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggle(t) },
-                    { id: "debug", label: t.debug_enabled ? tr("tokens.debugDisable" as TK) : tr("tokens.debugEnable" as TK), icon: <BugRegular />, onRun: () => void toggleDebug(t) },
-                    { id: "delete", label: tr("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void remove(t) },
-                  ];
-                  useRowActionsMenu(rowActions).onContextMenu(e);
-                }}
-              >
-                <TableCell
-                  style={{
-                    color: tokens.colorNeutralForeground3,
-                    fontFamily: tokens.fontFamilyMonospace,
+            {sortedTokens.map((t) => {
+              const cells: Record<string, React.ReactNode> = {
+                id: (
+                  <span style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace }}>
+                    {t.id}
+                  </span>
+                ),
+                name: <>{t.name}</>,
+                fingerprint: <span style={{ fontFamily: tokens.fontFamilyMonospace }}>{t.token_prefix}</span>,
+                user: (
+                  <UserHandle handle={t.username ?? `#${t.user_id}`} nickname={t.user_nickname} />
+                ),
+                requests: <>{fmt(t.total_requests)}</>,
+                tokens: <>{fmt(t.total_tokens)}</>,
+                status: (
+                  <Badge color={t.enabled ? "success" : "subtle"} appearance="filled">
+                    {t.enabled ? tr("common.enabled" as TK) : tr("common.disabled" as TK)}
+                  </Badge>
+                ),
+                last_used: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(t.last_used_at)}</span>,
+                created: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(t.created_at)}</span>,
+                actions: (
+                  <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
+                    <Tooltip content={tr("common.edit" as TK)} relationship="label">
+                      <Button size="small" appearance="subtle" icon={<EditRegular />} onClick={() => openEdit(t)} aria-label={tr("common.edit" as TK)} />
+                    </Tooltip>
+                    <Tooltip content={t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK)} relationship="label">
+                      <Button size="small" appearance="subtle" icon={t.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />} onClick={() => toggle(t)} aria-label={t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK)} />
+                    </Tooltip>
+                    <Tooltip content={t.debug_enabled ? tr("tokens.debugDisable" as TK) : tr("tokens.debugEnable" as TK)} relationship="label">
+                      <Button size="small" appearance={t.debug_enabled ? "primary" : "subtle"} icon={<BugRegular />} onClick={() => toggleDebug(t)} />
+                    </Tooltip>
+                    <Tooltip content={tr("common.delete" as TK)} relationship="label">
+                      <Button size="small" appearance="subtle" icon={<DeleteRegular />} onClick={() => remove(t)} aria-label={tr("common.delete" as TK)} />
+                    </Tooltip>
+                  </div>
+                ),
+              };
+              return (
+                <TableRow
+                  key={t.id}
+                  className={!t.enabled ? rowClasses.disabled : undefined}
+                  onContextMenu={(e) => {
+                    const rowActions: RowAction[] = [
+                      { id: "edit", label: tr("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(t) },
+                      { id: "toggle", label: t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK), icon: t.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggle(t) },
+                      { id: "debug", label: t.debug_enabled ? tr("tokens.debugDisable" as TK) : tr("tokens.debugEnable" as TK), icon: <BugRegular />, onRun: () => void toggleDebug(t) },
+                      { id: "delete", label: tr("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void remove(t) },
+                    ];
+                    useRowActionsMenu(rowActions).onContextMenu(e);
                   }}
                 >
-                  {t.id}
-                </TableCell>
-                <TableCell>{t.name}</TableCell>
-                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                  {t.token_prefix}
-                </TableCell>
-                <TableCell>
-                  <UserHandle
-                    handle={t.username ?? `#${t.user_id}`}
-                    nickname={t.user_nickname}
-                  />
-                </TableCell>
-                <TableCell>{fmt(t.total_requests)}</TableCell>
-                <TableCell>{fmt(t.total_tokens)}</TableCell>
-                <TableCell>
-                  <Badge
-                    color={t.enabled ? "success" : "subtle"}
-                    appearance="filled"
-                  >
-                    {t.enabled
-                      ? tr("common.enabled" as TK)
-                      : tr("common.disabled" as TK)}
-                  </Badge>
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(t.last_used_at)}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(t.created_at)}
-                </TableCell>
-                <TableCell>
-                  <div style={{ display: "flex", gap: 2 }}>
-                  <Tooltip content={tr("common.edit" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<EditRegular />}
-                      onClick={() => openEdit(t)}
-                      aria-label={tr("common.edit" as TK)}
-                    />
-                  </Tooltip>
-                  <Tooltip content={t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={t.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />}
-                      onClick={() => toggle(t)}
-                      aria-label={t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK)}
-                    />
-                  </Tooltip>
-                  <Tooltip
-                    content={t.debug_enabled ? tr("tokens.debugDisable" as TK) : tr("tokens.debugEnable" as TK)}
-                    relationship="label"
-                  >
-                    <Button
-                      size="small"
-                      appearance={t.debug_enabled ? "primary" : "subtle"}
-                      icon={<BugRegular />}
-                      onClick={() => toggleDebug(t)}
-                    />
-                  </Tooltip>
-                  <Tooltip content={tr("common.delete" as TK)} relationship="label">
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<DeleteRegular />}
-                      onClick={() => remove(t)}
-                      aria-label={tr("common.delete" as TK)}
-                    />
-                  </Tooltip>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+                  {shownColumns.map((column) => (
+                    <TableCell key={column.id} data-column-id={column.id} style={{ width: column.width, maxWidth: column.width }}>
+                      {cells[column.id]}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </DataTable>}
         </>
@@ -406,6 +468,7 @@ export function Tokens() {
         open={creating}
         onClose={() => setCreating(false)}
         title={tr("tokens.mintTitle" as TK)}
+        dirty={creating && (name !== "default" || allowed.length > 0 || userId.trim() !== "")}
         actions={(cancel) => (
           <>
             <Button appearance="secondary" onClick={cancel}>

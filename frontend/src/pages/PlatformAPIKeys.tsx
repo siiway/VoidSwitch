@@ -40,7 +40,7 @@ import type {
   PlatformAPIKeyWithSecret,
 } from "../api/types";
 import { queryEnum, useQueryState } from "../lib/queryState";
-import { useOverlayMode } from "../lib/prefs";
+import { useOverlayMode, usePreference } from "../lib/prefs";
 import {
   Field,
 DataTable,
@@ -57,6 +57,17 @@ DataTable,
   useRowClasses,
   useCopy,
   CopyButton,
+  ColumnOptions,
+  ColumnResizeHandle,
+  columnTableStyle,
+  visibleColumns,
+  nextSort,
+  useColumnReorder,
+  useRowActionsMenu,
+  type RowAction,
+  type ColumnLayout,
+  type LayoutColumn,
+  type ListSort,
 } from "../components/ui";
 
 function CodeBlock({ code }: { code: string }) {
@@ -707,6 +718,53 @@ export function PlatformAPIKeys() {
     }
   }) : k.user_id===user?.id);
 
+  const [layout, setLayout] = usePreference<ColumnLayout>("platformApiKeys.table.layout", {});
+  const columns = useMemo<LayoutColumn[]>(() => {
+    const all: LayoutColumn[] = [
+      { id: "id", label: "ID", width: 64, required: true },
+    ];
+    if (adminMode) all.push({ id: "user", label: t("platformApiKeys.user" as TK), width: 170 });
+    all.push(
+      { id: "name", label: t("platformApiKeys.name" as TK), width: 160 },
+      { id: "prefix", label: t("platformApiKeys.prefix" as TK), width: 140 },
+      { id: "scopes", label: t("platformApiKeys.scopes" as TK), width: 220 },
+      { id: "status", label: t("platformApiKeys.status" as TK), width: 120 },
+      { id: "created", label: t("platformApiKeys.created" as TK), width: 160 },
+      { id: "expires", label: t("platformApiKeys.expires" as TK), width: 140 },
+      { id: "last_used", label: t("platformApiKeys.lastUsed" as TK), width: 170 },
+      { id: "actions", label: t("platformApiKeys.actions" as TK), width: 160, required: true },
+    );
+    return all;
+  }, [t, adminMode]);
+  const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
+  const reorderColumn = useColumnReorder(columns, layout, setLayout);
+  const [sort, setSort] = useState<ListSort | undefined>(undefined);
+  const sortedKeys = useMemo(() => {
+    if (!sort) return shownKeys;
+    const dir = sort.direction === "asc" ? 1 : -1;
+    const value = (k: PlatformAPIKey): string | number => {
+      switch (sort.id) {
+        case "id": return k.id;
+        case "user": return `${k.user_name ?? k.user_id}`.toLowerCase();
+        case "name": return k.name.toLowerCase();
+        case "prefix": return (k.key_prefix ?? "").toLowerCase();
+        case "scopes": return k.scopes.join(",");
+        case "status": return k.enabled ? 1 : 0;
+        case "created": return Date.parse(k.created_at) || 0;
+        case "expires": return k.expires_at ? Date.parse(k.expires_at) : 0;
+        case "last_used": return k.last_used_at ? Date.parse(k.last_used_at) : 0;
+        default: return k.id;
+      }
+    };
+    return [...shownKeys].sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      if (av < bv) return -dir;
+      if (av > bv) return dir;
+      return a.id - b.id;
+    });
+  }, [shownKeys, sort]);
+
   return (
     <div>
       <PageHeader
@@ -827,7 +885,10 @@ export function PlatformAPIKeys() {
         ) : null}
       </div>
 
-      {adminMode && <FilterBuilder fields={fields} value={filters} onChange={setKeyFilters} />}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        {adminMode ? <FilterBuilder fields={fields} value={filters} onChange={setKeyFilters} /> : null}
+        <ColumnOptions columns={columns} value={layout} onChange={setLayout} />
+      </div>
 
       {list.loading ? (
         <Loading />
@@ -840,190 +901,169 @@ export function PlatformAPIKeys() {
           description={t(((list.data ?? []).length ? "common.emptyResultsDesc" : "platformApiKeys.emptyDesc") as TK)}
         />
       ) : (
-        <DataTable ariaLabel={t("platformApiKeys.title" as TK)} minWidth={900}>
+        <DataTable ariaLabel={t("platformApiKeys.title" as TK)} style={columnTableStyle(shownColumns)}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell style={{ width: 56 }}>ID</TableHeaderCell>
-              {adminMode ? (
-                <TableHeaderCell>{t("platformApiKeys.user" as TK)}</TableHeaderCell>
-              ) : null}
-              <TableHeaderCell>{t("platformApiKeys.name" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("platformApiKeys.prefix" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 240 }}>{t("platformApiKeys.scopes" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 120 }}>{t("platformApiKeys.status" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 150 }}>{t("platformApiKeys.created" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 130 }}>{t("platformApiKeys.expires" as TK)}</TableHeaderCell>
-              <TableHeaderCell style={{ width: 170 }}>{t("platformApiKeys.lastUsed" as TK)}</TableHeaderCell>
-              <TableHeaderCell>{t("platformApiKeys.actions" as TK)}</TableHeaderCell>
+              {shownColumns.map((column) => (
+                <TableHeaderCell
+                  key={column.id}
+                  {...reorderColumn(column.id)}
+                  data-column-id={column.id}
+                  style={{
+                    width: column.width,
+                    position: "relative",
+                    paddingInlineEnd: 18,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: column.id === "actions" ? "end" : undefined,
+                  }}
+                >
+                  {column.id === "actions" ? (
+                    column.label
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSort(nextSort(sort, column.id))}
+                      style={{
+                        appearance: "none",
+                        border: "none",
+                        background: "none",
+                        padding: 0,
+                        maxWidth: "100%",
+                        font: "inherit",
+                        color: "inherit",
+                        cursor: "pointer",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {column.label}
+                      {sort?.id === column.id ? (sort.direction === "asc" ? " ↑" : " ↓") : null}
+                    </button>
+                  )}
+                  <ColumnResizeHandle
+                    label={column.label}
+                    width={column.width}
+                    onChange={(width) =>
+                      setLayout((current) => {
+                        const widths = { ...current.widths };
+                        if (width == null) delete widths[column.id];
+                        else widths[column.id] = width;
+                        return { ...current, widths };
+                      })
+                    }
+                  />
+                </TableHeaderCell>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shownKeys.map((key) => (
-              <TableRow key={key.id} className={!key.enabled ? rowClasses.disabled : undefined}>
-                <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
-                  {key.id}
-                </TableCell>
-                {adminMode ? (
-                  <TableCell>
-                    <UserHandle
-                      handle={key.user_name ?? `#${key.user_id}`}
-                      nickname={key.user_nickname}
-                    />
-                  </TableCell>
-                ) : null}
-                <TableCell>{key.name}</TableCell>
-                <TableCell style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                  {key.key_prefix}
-                </TableCell>
-                <TableCell>
+            {sortedKeys.map((key) => {
+              const isOtherAdminMode = adminMode && key.user_id !== user?.id;
+              const rowActions: RowAction[] = isOtherAdminMode
+                ? [
+                    { id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openAdminEdit(key) },
+                    { id: "disable", label: t("platformApiKeys.disable" as TK), icon: <ProhibitedRegular />, disabled: !key.enabled, onRun: () => adminDisable(key) },
+                    { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => adminRemove(key) },
+                  ]
+                : [
+                    { id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(key) },
+                    { id: "toggle", label: key.enabled ? t("common.disable" as TK) : t("common.enable" as TK), icon: key.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => toggleEnabled(key) },
+                    { id: "rotate", label: t("platformApiKeys.rotate" as TK), icon: <ArrowSyncRegular />, onRun: () => rotate(key) },
+                    { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => remove(key) },
+                  ];
+              const cells: Record<string, React.ReactNode> = {
+                id: <span style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>{key.id}</span>,
+                user: (
+                  <UserHandle handle={key.user_name ?? `#${key.user_id}`} nickname={key.user_nickname} />
+                ),
+                name: <>{key.name}</>,
+                prefix: <span style={{ fontFamily: tokens.fontFamilyMonospace }}>{key.key_prefix}</span>,
+                scopes: (
                   <Tooltip
                     content={
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 4, maxWidth: 420 }}>
-                        {key.scopes.map((s) => (
-                          <Badge
-                            key={s}
-                            size="small"
-                            appearance={scopeActive(key, s) ? "tint" : "outline"}
-                            color={scopeActive(key, s) ? undefined : "subtle"}
-                          >
-                            {s}
-                          </Badge>
+                        {key.scopes.map((sc) => (
+                          <Badge key={sc} size="small" appearance={scopeActive(key, sc) ? "tint" : "outline"} color={scopeActive(key, sc) ? undefined : "subtle"}>{sc}</Badge>
                         ))}
                       </div>
                     }
                     relationship="description"
                   >
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                      {key.scopes.slice(0, 3).map((s) => (
-                        <Badge
-                          key={s}
-                          appearance={scopeActive(key, s) ? "tint" : "outline"}
-                          color={scopeActive(key, s) ? undefined : "subtle"}
-                          size="small"
-                        >
-                          {s}
-                        </Badge>
+                      {key.scopes.slice(0, 3).map((sc) => (
+                        <Badge key={sc} appearance={scopeActive(key, sc) ? "tint" : "outline"} color={scopeActive(key, sc) ? undefined : "subtle"} size="small">{sc}</Badge>
                       ))}
                       {key.scopes.length > 3 ? (
-                        <Badge appearance="outline" size="small">
-                          +{key.scopes.length - 3}
-                        </Badge>
+                        <Badge appearance="outline" size="small">+{key.scopes.length - 3}</Badge>
                       ) : null}
                     </div>
                   </Tooltip>
-                </TableCell>
-                <TableCell>
-                  <Badge
-                    color={key.enabled ? "success" : "subtle"}
-                    appearance="filled"
-                  >
-                    {key.enabled
-                      ? t("common.enabled" as TK)
-                      : t("common.disabled" as TK)}
-                  </Badge>
-                  {key.disabled_reason === "lost_staff" ? (
-                    <Text
-                      size={100}
-                      block
-                      style={{ color: tokens.colorPaletteRedForeground1 }}
-                    >
-                      {t("platformApiKeys.lostStaff" as TK)}
-                    </Text>
-                  ) : null}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(key.created_at)}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {key.expires_at ? formatDate(key.expires_at) : t("platformApiKeys.neverExpires" as TK)}
-                </TableCell>
-                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
-                  {formatDate(key.last_used_at)}
-                </TableCell>
-                <TableCell>
-                  {adminMode && key.user_id !== user?.id ? (
-                    <>
-                      <Tooltip content={t("common.edit" as TK)} relationship="label">
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<EditRegular />}
-                          onClick={() => openAdminEdit(key)}
-                          aria-label={t("common.edit" as TK)}
-                        />
-                      </Tooltip>
-                      <Tooltip content={t("platformApiKeys.disable" as TK)} relationship="label">
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          disabled={!key.enabled}
-                          icon={<ProhibitedRegular />}
-                          onClick={() => adminDisable(key)}
-                          aria-label={t("platformApiKeys.disable" as TK)}
-                        />
-                      </Tooltip>
-                      <Tooltip content={t("common.delete" as TK)} relationship="label">
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<DeleteRegular />}
-                          onClick={() => adminRemove(key)}
-                          aria-label={t("common.delete" as TK)}
-                        />
-                      </Tooltip>
-                    </>
-                  ) : (
-                    <>
-                      <Tooltip content={t("common.edit" as TK)} relationship="label">
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<EditRegular />}
-                          onClick={() => openEdit(key)}
-                          aria-label={t("common.edit" as TK)}
-                        />
-                      </Tooltip>
-                      <Tooltip
-                        content={
-                          key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)
-                        }
-                        relationship="label"
-                      >
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={
-                            key.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />
-                          }
-                          onClick={() => toggleEnabled(key)}
-                          aria-label={
-                            key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)
-                          }
-                        />
-                      </Tooltip>
-                      <Tooltip content={t("platformApiKeys.rotate" as TK)} relationship="label">
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<ArrowSyncRegular />}
-                          onClick={() => rotate(key)}
-                          aria-label={t("platformApiKeys.rotate" as TK)}
-                        />
-                      </Tooltip>
-                      <Tooltip content={t("common.delete" as TK)} relationship="label">
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<DeleteRegular />}
-                          onClick={() => remove(key)}
-                          aria-label={t("common.delete" as TK)}
-                        />
-                      </Tooltip>
-                    </>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
+                ),
+                status: (
+                  <>
+                    <Badge color={key.enabled ? "success" : "subtle"} appearance="filled">
+                      {key.enabled ? t("common.enabled" as TK) : t("common.disabled" as TK)}
+                    </Badge>
+                    {key.disabled_reason === "lost_staff" ? (
+                      <Text size={100} block style={{ color: tokens.colorPaletteRedForeground1 }}>
+                        {t("platformApiKeys.lostStaff" as TK)}
+                      </Text>
+                    ) : null}
+                  </>
+                ),
+                created: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(key.created_at)}</span>,
+                expires: <span style={{ color: tokens.colorNeutralForeground3 }}>{key.expires_at ? formatDate(key.expires_at) : t("platformApiKeys.neverExpires" as TK)}</span>,
+                last_used: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(key.last_used_at)}</span>,
+                actions: (
+                  <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
+                    {isOtherAdminMode ? (
+                      <>
+                        <Tooltip content={t("common.edit" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" icon={<EditRegular />} onClick={() => openAdminEdit(key)} aria-label={t("common.edit" as TK)} />
+                        </Tooltip>
+                        <Tooltip content={t("platformApiKeys.disable" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" disabled={!key.enabled} icon={<ProhibitedRegular />} onClick={() => adminDisable(key)} aria-label={t("platformApiKeys.disable" as TK)} />
+                        </Tooltip>
+                        <Tooltip content={t("common.delete" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" icon={<DeleteRegular />} onClick={() => adminRemove(key)} aria-label={t("common.delete" as TK)} />
+                        </Tooltip>
+                      </>
+                    ) : (
+                      <>
+                        <Tooltip content={t("common.edit" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" icon={<EditRegular />} onClick={() => openEdit(key)} aria-label={t("common.edit" as TK)} />
+                        </Tooltip>
+                        <Tooltip content={key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" icon={key.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />} onClick={() => toggleEnabled(key)} aria-label={key.enabled ? t("common.disable" as TK) : t("common.enable" as TK)} />
+                        </Tooltip>
+                        <Tooltip content={t("platformApiKeys.rotate" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" icon={<ArrowSyncRegular />} onClick={() => rotate(key)} aria-label={t("platformApiKeys.rotate" as TK)} />
+                        </Tooltip>
+                        <Tooltip content={t("common.delete" as TK)} relationship="label">
+                          <Button size="small" appearance="subtle" icon={<DeleteRegular />} onClick={() => remove(key)} aria-label={t("common.delete" as TK)} />
+                        </Tooltip>
+                      </>
+                    )}
+                  </div>
+                ),
+              };
+              return (
+                <TableRow
+                  key={key.id}
+                  className={!key.enabled ? rowClasses.disabled : undefined}
+                  onContextMenu={(e) => useRowActionsMenu(rowActions).onContextMenu(e)}
+                >
+                  {shownColumns.map((column) => (
+                    <TableCell key={column.id} data-column-id={column.id} style={{ width: column.width, maxWidth: column.width }}>
+                      {cells[column.id]}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </DataTable>
       )}
