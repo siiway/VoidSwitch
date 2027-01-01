@@ -1,11 +1,9 @@
 import {
   Badge,
   Button,
-  Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Input,
   MessageBar,
@@ -38,7 +36,7 @@ import {
 } from "@fluentui/react-icons";
 import type { BadgeProps } from "@fluentui/react-components";
 import { useCanvasClass } from "@siiway/ui-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
@@ -95,12 +93,12 @@ import {
   RequestDetailDialog,
   chatLinkFor,
   openRowActions,
+  PreferenceDialog,
+  PreferenceSurface,
   type RowAction,
 } from "../components/ui";
 import {
   useLiveLogCap,
-  useOverlayMode,
-  type OverlayMode,
   usePageSize,
   usePreference as useStoredPreference,
 } from "../lib/prefs";
@@ -461,11 +459,6 @@ function requestTableColumns(t: (key: string) => string): LayoutColumn[] {
  * whole window height and scrolls its content, so a long request trail reads
  * without the dialog growing past the viewport.
  */
-function overlaySurface(mode: OverlayMode, maxWidth = 640): CSSProperties {
-  return mode === "drawer"
-    ? { margin: "0 0 0 auto", height: "100dvh", maxHeight: "100dvh", maxWidth, width: "100%", borderRadius: 0 }
-    : { maxWidth, width: "100%" };
-}
 
 /** Strip credentials embedded in a proxy/egress URL ("scheme://user:pass@host"
  *  → "scheme://host"). The backend already redacts what it stores, but a legacy
@@ -1747,7 +1740,6 @@ function AuditLogs({
   const notify = useNotify();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
-  const overlayMode = useOverlayMode();
   const [layout, setLayout] = useStoredPreference<ColumnLayout>("logs.audit.columns", {}, parseColumnLayout);
   const columns = useMemo<LayoutColumn[]>(() => [
     { id: "id", label: ta("logs.id" as TK), width: 96, required: true },
@@ -2165,11 +2157,11 @@ function AuditLogs({
         </>
       )}
 
-      <Dialog
+      <PreferenceDialog
         open={revealed !== null}
-        onOpenChange={(_, d) => !d.open && setRevealed(null)}
+        onOpenChange={(_: unknown, d: { open: boolean }) => !d.open && setRevealed(null)}
       >
-        <DialogSurface style={overlaySurface(overlayMode)}>
+        <PreferenceSurface style={{ maxWidth: 640, width: "100%" }}>
           <DialogBody>
             <DialogTitle>{`${ta("logs.sensitiveTitle" as TK)} · ${revealed?.action}`}</DialogTitle>
             <DialogContent>
@@ -2195,8 +2187,8 @@ function AuditLogs({
               </Button>
             </DialogActions>
           </DialogBody>
-        </DialogSurface>
-      </Dialog>
+        </PreferenceSurface>
+      </PreferenceDialog>
     </>
   );
 }
