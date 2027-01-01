@@ -61,6 +61,7 @@ interface PaletteChat {
   id: number;
   title: string;
   model?: string;
+  last_activity_at?: string;
 }
 
 type Drill =
@@ -103,7 +104,7 @@ export function useCommandPalette() {
       })
       .catch(() => {});
     api
-      .get<{ items?: PaletteChat[] }>("/api/me/chat/conversations", { limit: 8, offset: 0, archived: false })
+      .get<{ items?: PaletteChat[] }>("/api/me/chat/conversations", { limit: 12, offset: 0, archived: false })
       .then((res) => {
         if (!cancelled && res?.items) setChats(res.items);
       })
@@ -160,7 +161,22 @@ export function useCommandPalette() {
   }, [i18n.language, themeMode?.scheme, config.docs_url]);
 
   const q = query.trim().toLowerCase();
-  const matches = (text: string) => !q || text.toLowerCase().includes(q);
+  // Fuzzy match: every query character must appear in order inside the text
+  // ("gdsk" matches "glm-5.3-flash" via g-5-s…), so a partial typing still
+  // finds the entry. A contiguous hit also counts.
+  const fuzzy = (text: string): boolean => {
+    if (!q) return true;
+    const t = text.toLowerCase();
+    if (t.includes(q)) return true;
+    let at = 0;
+    for (const ch of q) {
+      at = t.indexOf(ch, at);
+      if (at < 0) return false;
+      at++;
+    }
+    return true;
+  };
+  const matches = fuzzy;
 
   const groups = useMemo(() => {
     if (drill?.kind === "model") {
@@ -261,17 +277,29 @@ export function useCommandPalette() {
       }));
 
     const chatItems = chats
-      .filter((c) => matches(c.title))
-      .map((c) => ({
-        id: `chat:${c.id}`,
-        title: c.title || `#${c.id}`,
-        subtitle: c.model ?? "",
-        icon: <ChatRegular />,
-        onRun: () => {
-          close();
-          navigate(`/chat?conversation=${c.id}`);
-        },
-      }));
+      .filter((c) => matches(c.title) || matches(c.model ?? ""))
+      .map((c) => {
+        const lastActivity = c.last_activity_at ? new Date(c.last_activity_at) : null;
+        const when =
+          lastActivity && !Number.isNaN(lastActivity.getTime())
+            ? lastActivity.toLocaleString(undefined, {
+                month: "numeric",
+                day: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "";
+        return {
+          id: `chat:${c.id}`,
+          title: c.title || `#${c.id}`,
+          subtitle: [c.model, when].filter(Boolean).join(" · "),
+          icon: <ChatRegular />,
+          onRun: () => {
+            close();
+            navigate(`/chat?conversation=${c.id}`);
+          },
+        };
+      });
 
     const requestItems: {
       id: string;

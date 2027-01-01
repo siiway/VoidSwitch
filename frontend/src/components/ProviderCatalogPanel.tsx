@@ -59,7 +59,9 @@ import {
   type ExtraModelInput,
   type PassthroughEntry,
 } from "./providerCatalog";
-import { DataTable, ErrorText, Loading, SearchSelect, useAsync, useConfirm, useNotify } from "./ui";
+import { DataTable, ErrorText, Loading, SearchSelect, useAsync, useConfirm, useNotify, useNotifyToast } from "./ui";
+import { ApiError } from "../api/client";
+import { useNavigate } from "react-router-dom";
 
 // The settings form is seeded once per provider; a later refetch of the parent
 // payload must not clobber the operator's in-progress edit with server values.
@@ -293,8 +295,33 @@ export function ProviderCatalogPanel({ provider, overlayMode, onClose, onSaved }
   const [savingSettings, setSavingSettings] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
+  const notifyToast = useNotifyToast();
+  const navigate = useNavigate();
+
   function fail(e: unknown) {
-    notify(t("common.updateFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    // A failed sync echoes the operator-side fetch row it wrote; offer a jump
+    // straight into its diagnostics instead of sending the user to the Logs
+    // page to hunt for it.
+    const logId =
+      e instanceof ApiError && e.body && typeof e.body.request_log_id === "number"
+        ? e.body.request_log_id
+        : null;
+    notifyToast({
+      title: t("common.updateFailed" as TK),
+      body: e instanceof Error ? e.message : String(e),
+      intent: "error",
+      action: logId ? (
+        <Button
+          size="small"
+          appearance="secondary"
+          onClick={() => {
+            navigate(`/logs?detail=${logId}`);
+          }}
+        >
+          {t("providerCatalog.openFetchLog" as TK)}
+        </Button>
+      ) : undefined,
+    });
   }
 
   async function reload() {

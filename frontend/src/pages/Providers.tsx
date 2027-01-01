@@ -73,7 +73,7 @@ DataTable,
 } from "../components/ui";
 import { queryNumber, useQuerySearch, useQueryState } from "../lib/queryState";
 import { usePageSize, useOverlayMode, usePreference } from "../lib/prefs";
-import { FilterBuilder, FormOverlay, validFilter, ColumnOptions, ColumnResizeHandle, columnTableStyle, visibleColumns, nextSort, useColumnReorder, matchesWildcard, type FilterCondition, type FilterField, type ColumnLayout, type LayoutColumn, type ListSort } from "../components/ui";
+import { FilterBuilder, FormOverlay, validFilter, ColumnOptions, ColumnResizeHandle, columnTableStyle, visibleColumns, nextSort, useColumnReorder, matchesWildcard, useRowActionsMenu, type RowAction, type FilterCondition, type FilterField, type ColumnLayout, type LayoutColumn, type ListSort } from "../components/ui";
 import { ProviderCatalogPanel } from "../components/ProviderCatalogPanel";
 import {
   CATALOG_STATE_COLORS,
@@ -505,7 +505,7 @@ export function Providers() {
     {id:"added_by_name",label:t("providers.addedBy" as TK),width:150},
     {id:"catalog_state",label:t("providers.catalogState" as TK),width:175},
     {id:"enabled",label:t("providers.status" as TK),width:120},
-    {id:"actions",label:t("providers.actions" as TK),width:280,required:true},
+    {id:"actions",label:t("providers.actions" as TK),width:200,required:true},
   ];
   const visible=visibleColumns(columns,layout);
   const reorderColumn=useColumnReorder(columns,layout,setLayout);
@@ -1134,7 +1134,26 @@ export function Providers() {
                   const state: CatalogState = p.catalog_anomaly ? "anomaly" : p.catalog_state ?? "idle";
                   const isPinned = pinnedSet.has(p.id);
                   return (
-                    <TableRow key={p.id} className={!p.enabled ? rowClasses.dimmed : undefined}>
+                    <TableRow
+                      key={p.id}
+                      className={!p.enabled ? rowClasses.dimmed : undefined}
+                      onContextMenu={(e) => {
+                        const rowActions: RowAction[] = [
+                          {
+                            id: "pin", label: isPinned ? t("providers.unpin" as TK) : t("providers.pin" as TK),
+                            icon: isPinned ? <PinOffRegular /> : <PinRegular />,
+                            onRun: () => setPinnedIds(isPinned ? pinnedIds.filter((id) => id !== p.id) : [...pinnedIds, p.id]),
+                          },
+                          { id: "keys", label: t("providers.keys" as TK), icon: <KeyRegular />, onRun: () => navigate(`/providers/${p.id}/keys`) },
+                          { id: "catalog", label: t("providers.catalogManage" as TK), icon: <StackRegular />, onRun: () => setCatalogId(p.id) },
+                          { id: "sync", label: t("providers.catalogSyncNow" as TK), icon: <ArrowSyncRegular />, disabled: syncingId === p.id, onRun: () => void syncRow(p) },
+                          ...(canEdit(p) ? [{ id: "toggle", label: p.enabled ? t("common.disable" as TK) : t("common.enable" as TK), icon: p.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggleEnabled(p) }] : []),
+                          ...(canEdit(p) ? [{ id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(p) }] : []),
+                          ...(isOwner ? [{ id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void remove(p) }] : []),
+                        ];
+                        useRowActionsMenu(rowActions).onContextMenu(e);
+                      }}
+                    >
                       <TableCell>
                         <Checkbox
                           checked={checked.has(p.id)}

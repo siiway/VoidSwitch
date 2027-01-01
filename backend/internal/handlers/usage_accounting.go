@@ -69,10 +69,13 @@ func (a *App) logRequest(c *gin.Context, info requestLogInfo) {
 	pluginVersion := opencodePluginVersion(c)
 
 	// A failed dispatch passes no provider/key/upstream; fall back to the last
-	// attempt in the trail so the row still shows what was tried.
+	// attempt in the trail so the row still shows what was tried. Only an
+	// attempt the upstream actually answered (not a network error) fills the
+	// provider: "provider" on a row means who talked back, and a network-level
+	// failure has no such party.
 	if len(attempts) > 0 {
 		last := attempts[len(attempts)-1]
-		if providerName == "" && last.Provider != nil {
+		if providerName == "" && last.Provider != nil && !last.NetworkError {
 			providerName = *last.Provider
 		}
 		if keyID == 0 && last.KeyID != nil {

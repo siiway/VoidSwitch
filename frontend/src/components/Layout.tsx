@@ -50,6 +50,7 @@ import { docsUrl, visibleNav } from "./nav";
 import { AnnouncementsPopup } from "./Announcements";
 import { CommandPalette, useCommandPalette } from "./CommandPalette";
 import { ConfirmProvider, ToastProvider } from "./ui/feedback";
+import { RowActionsProvider } from "./ui/RowActionsMenu";
 import { useCopy } from "./ui/copy";
 
 const COLLAPSE_KEY = "voidswitch.nav.collapsed";
@@ -267,7 +268,9 @@ export function Layout() {
   return (
     <ToastProvider>
       <ConfirmProvider>
-        <LayoutContent />
+        <RowActionsProvider>
+          <LayoutContent />
+        </RowActionsProvider>
       </ConfirmProvider>
     </ToastProvider>
   );

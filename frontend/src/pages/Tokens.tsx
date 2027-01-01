@@ -49,6 +49,8 @@ import {
   useNotify,
   useRowClasses,
   CopyButton,
+  useRowActionsMenu,
+  type RowAction,
 } from "../components/ui";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { EmptyState } from "../components/ui";
@@ -285,7 +287,7 @@ export function Tokens() {
           </div>
         {filteredTokens.length === 0 ? (
           <EmptyState icon={<KeyRegular />} title={tr("common.emptyResults" as TK)} description={tr("common.emptyResultsDesc" as TK)} />
-        ) : <DataTable ariaLabel={tr("tokens.title" as TK)} minWidth={900}>
+        ) : <DataTable ariaLabel={tr("tokens.title" as TK)} minWidth={1040}>
           <TableHeader>
             <TableRow>
               <TableHeaderCell>{tr("tokens.id" as TK)}</TableHeaderCell>
@@ -295,13 +297,26 @@ export function Tokens() {
               <TableHeaderCell>{tr("tokens.requests" as TK)}</TableHeaderCell>
               <TableHeaderCell>{tr("tokens.tokens" as TK)}</TableHeaderCell>
               <TableHeaderCell>{tr("tokens.status" as TK)}</TableHeaderCell>
+              <TableHeaderCell style={{ width: 170 }}>{tr("tokens.lastUsed" as TK)}</TableHeaderCell>
               <TableHeaderCell>{tr("tokens.created" as TK)}</TableHeaderCell>
               <TableHeaderCell>{tr("tokens.actions" as TK)}</TableHeaderCell>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredTokens.map((t) => (
-              <TableRow key={t.id} className={!t.enabled ? rowClasses.disabled : undefined}>
+              <TableRow
+                key={t.id}
+                className={!t.enabled ? rowClasses.disabled : undefined}
+                onContextMenu={(e) => {
+                  const rowActions: RowAction[] = [
+                    { id: "edit", label: tr("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(t) },
+                    { id: "toggle", label: t.enabled ? tr("common.disable" as TK) : tr("common.enable" as TK), icon: t.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggle(t) },
+                    { id: "debug", label: t.debug_enabled ? tr("tokens.debugDisable" as TK) : tr("tokens.debugEnable" as TK), icon: <BugRegular />, onRun: () => void toggleDebug(t) },
+                    { id: "delete", label: tr("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void remove(t) },
+                  ];
+                  useRowActionsMenu(rowActions).onContextMenu(e);
+                }}
+              >
                 <TableCell
                   style={{
                     color: tokens.colorNeutralForeground3,
@@ -333,9 +348,13 @@ export function Tokens() {
                   </Badge>
                 </TableCell>
                 <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
+                  {formatDate(t.last_used_at)}
+                </TableCell>
+                <TableCell style={{ color: tokens.colorNeutralForeground3 }}>
                   {formatDate(t.created_at)}
                 </TableCell>
                 <TableCell>
+                  <div style={{ display: "flex", gap: 2 }}>
                   <Tooltip content={tr("common.edit" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -374,6 +393,7 @@ export function Tokens() {
                       aria-label={tr("common.delete" as TK)}
                     />
                   </Tooltip>
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

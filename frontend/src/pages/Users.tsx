@@ -12,19 +12,20 @@ import {
   TableHeaderCell,
   TableRow,
   Tooltip,
+  makeStyles,
   tokens,
 } from "@fluentui/react-components";
 import {
   ChatRegular,
   CheckmarkCircleRegular,
   DataUsageRegular,
-  DocumentRegular,
-  HistoryRegular,
+  DocumentBulletListRegular,
+  ShieldTaskRegular,
   PeopleListRegular,
   SignOutRegular,
   ProhibitedRegular,
 } from "@fluentui/react-icons";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
@@ -45,15 +46,38 @@ import {
   useNotify,
   useRowClasses,
   ColumnOptions,
+  ColumnResizeHandle,
+  useRowActionsMenu,
+  type RowAction,
   columnTableStyle,
+  nextSort,
   visibleColumns,
   useColumnReorder,
   type ColumnLayout,
   type LayoutColumn,
+  type ListSort,
 } from "../components/ui";
 import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
 import { ChatPolicyOverlay } from "../components/ChatPolicyOverlay";
 import { usePreference } from "../lib/prefs";
+
+const useStyles = makeStyles({
+  sortHeader: {
+    appearance: "none",
+    border: "none",
+    background: "none",
+    padding: 0,
+    maxWidth: "100%",
+    font: "inherit",
+    color: "inherit",
+    cursor: "pointer",
+    textAlign: "left",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    ":hover": { color: tokens.colorBrandForegroundLink },
+  },
+});
 
 const ASSIGNABLE_ROLES: Role[] = ["admin", "member"];
 // Owner tier reused from the shared role constants (see src/auth/constants.ts).
@@ -61,6 +85,7 @@ const OWNER_TIER = OWNER_ROLES;
 const ROLE_RANK: Record<Role, number> = { member: 1, admin: 2, "co-owner": 3, owner: 3 };
 
 export function Users() {
+  const styles = useStyles();
   const rowClasses = useRowClasses();
   const { t } = useTranslation();
   type TK = keyof Translations;
@@ -134,6 +159,42 @@ export function Users() {
     isRoleGroupAdmin,
     groupFilters,
   ]);
+
+  // Client-side column sort: the list endpoint returns every visible user
+  // ordered by id, so ordering by any column is a plain in-memory sort.
+  const [sort, setSort] = useState<ListSort | undefined>(undefined);
+  const sortedUsers = useMemo(() => {
+    if (!sort) return filteredUsers;
+    const dir = sort.direction === "asc" ? 1 : -1;
+    const byId = (u: User) => u.id;
+    const value = (u: User): string | number => {
+      switch (sort.id) {
+        case "user":
+          return `${u.username || u.sub || u.name}#${u.id}`.toLowerCase();
+        case "nickname":
+          return (u.name ?? "").toLowerCase();
+        case "email":
+          return (u.email ?? "").toLowerCase();
+        case "role":
+          return u.role;
+        case "prism_role":
+          return u.prism_role ?? "";
+        case "status":
+          return u.enabled ? 1 : 0;
+        case "last_login":
+          return u.last_login_at ? new Date(u.last_login_at).getTime() : 0;
+        default:
+          return byId(u);
+      }
+    };
+    return [...filteredUsers].sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      if (av < bv) return -dir;
+      if (av > bv) return dir;
+      return a.id - b.id;
+    });
+  }, [filteredUsers, sort]);
 
   const allRoles = useMemo(() => {
     const roles = new Set<string>();
@@ -353,13 +414,65 @@ export function Users() {
                     textAlign: column.id === "actions" ? "end" : undefined,
                   }}
                 >
-                  {column.label}
+                  {column.id === "actions" ? (
+                    column.label
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.sortHeader}
+                      style={{ maxWidth: "100%" }}
+                      onClick={() => setSort(nextSort(sort, column.id))}
+                    >
+                      {column.label}
+                      {sort?.id === column.id ? (sort.direction === "asc" ? " ↑" : " ↓") : null}
+                    </button>
+                  )}
+                  <ColumnResizeHandle
+                    label={column.label}
+                    width={column.width}
+                    onChange={(width) =>
+                      setLayout((current) => {
+                        const widths = { ...current.widths };
+                        if (width == null) delete widths[column.id];
+                        else widths[column.id] = width;
+                        return { ...current, widths };
+                      })
+                    }
+                  />
                 </TableHeaderCell>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredUsers.map((u) => {
+            {sortedUsers.map((u) => {
+              // Right-click on the row offers the same actions as the 操作
+              // column, without hunting for the icon buttons.
+              const rowActions: RowAction[] = [
+                { id: "logs", label: t("users.requestLogs" as TK), icon: <DocumentBulletListRegular />, onRun: () => navigate(`/logs?user_sub=${encodeURIComponent(u.sub)}`) },
+                { id: "audit", label: t("users.auditLogs" as TK), icon: <ShieldTaskRegular />, disabled: !isStaff, onRun: () => navigate(`/audit?actor=${encodeURIComponent(u.sub)}`) },
+                ...(isOwner ? [{ id: "chat", label: t("users.reviewChat" as TK), icon: <ChatRegular />, onRun: () => navigate(`/chat?user_id=${u.id}`) }] : []),
+                ...(isStaff ? [{ id: "policy", label: t("chatPolicy.open" as TK), icon: <DataUsageRegular />, onRun: () => setPolicyFor(u) }] : []),
+                {
+                  id: "logout",
+                  label: t("users.forceLogout" as TK),
+                  icon: <SignOutRegular />,
+                  disabled:
+                    u.id === me?.id ||
+                    !me ||
+                    (isStaff && ROLE_RANK[me.role] <= ROLE_RANK[u.role]) ||
+                    (isRoleGroupAdmin && OWNER_TIER.has(u.role)) ||
+                    (isRoleGroupAdmin && u.role === "admin"),
+                  onRun: () => void forceLogout(u),
+                },
+                {
+                  id: "toggle",
+                  label: u.enabled ? t("common.disable" as TK) : t("common.enable" as TK),
+                  icon: u.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />,
+                  disabled: u.id === me?.id || !isOwner || (u.enabled && OWNER_TIER.has(u.role)),
+                  onRun: () => void toggle(u),
+                },
+              ];
+              const { onContextMenu } = useRowActionsMenu(rowActions);
               const cells: Record<string, React.ReactNode> = {
                 user: <Tooltip content={u.name ?? u.username ?? u.sub ?? ""} relationship="description">
                   <span style={{ whiteSpace: "nowrap" }}>
@@ -461,7 +574,7 @@ export function Users() {
                     <Button
                       size="small"
                       appearance="subtle"
-                      icon={<DocumentRegular />}
+                      icon={<DocumentBulletListRegular />}
                       onClick={() => navigate(`/logs?user_sub=${encodeURIComponent(u.sub)}`)}
                       aria-label={t("users.requestLogs" as TK)}
                     />
@@ -472,7 +585,7 @@ export function Users() {
                     <Button
                       size="small"
                       appearance="subtle"
-                      icon={<HistoryRegular />}
+                      icon={<ShieldTaskRegular />}
                       disabled={!isStaff}
                       onClick={() => navigate(`/audit?actor=${encodeURIComponent(u.sub)}`)}
                       aria-label={t("users.auditLogs" as TK)}
@@ -554,7 +667,11 @@ export function Users() {
                 </>,
               };
               return (
-                <TableRow key={u.id} className={!u.enabled ? rowClasses.disabled : undefined}>
+                <TableRow
+                  key={u.id}
+                  className={!u.enabled ? rowClasses.disabled : undefined}
+                  onContextMenu={(e: ReactMouseEvent) => onContextMenu(e)}
+                >
                   {shownColumns.map((column) => (
                     <TableCell
                       key={column.id}

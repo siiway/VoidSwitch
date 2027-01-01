@@ -114,6 +114,12 @@ func (a *App) RecordInternalCall(call services.InternalCall) {
 	if call.UserSub != "" {
 		row.UserSub = &call.UserSub
 	}
+	if call.IP != "" {
+		row.ClientIP = strPtr(call.IP)
+	}
+	if call.UserAgent != "" {
+		row.UserAgent = strPtr(call.UserAgent)
+	}
 	if call.StatusCode != 0 {
 		row.StatusCode = &call.StatusCode
 	}

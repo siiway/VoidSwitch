@@ -50,6 +50,33 @@ export function useNotify(): Notify {
   }, [send]);
 }
 
+const NOTIFY_TTL: Record<string, number> = { success: 3000, info: 3500, warning: 6000, error: 10000 };
+
+/** Send a toast built from a `ToastNotice`-shaped object (an `action` button,
+ *  a longer lifetime). An unknown intent keeps the library default. */
+export function useNotifyToast() {
+  const send = useToast();
+  return useCallback(
+    (notice: {
+      title: string;
+      body?: string;
+      intent?: Intent;
+      action?: ReactNode;
+      timeout?: number;
+    }) => {
+      const intent = notice.intent ?? "info";
+      send({
+        title: notice.title,
+        body: notice.body,
+        intent,
+        action: notice.action,
+        timeout: notice.timeout ?? NOTIFY_TTL[intent] ?? 5000,
+      });
+    },
+    [send],
+  );
+}
+
 // ── confirm dialog ──────────────────────────────────────────────────────────
 
 export interface ConfirmOptions {

@@ -155,7 +155,7 @@ export function MyToken() {
     { id: "status", label: t("tokens.status" as TK), width: 110 },
     { id: "last_used", label: t("myToken.lastUsed" as TK), width: 170 },
     { id: "created", label: t("tokens.created" as TK), width: 170 },
-    { id: "actions", label: t("myToken.actions" as TK), width: 96, required: true },
+    { id: "actions", label: t("myToken.actions" as TK), width: 170, required: true },
   ], [t]);
   const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
   const reorderColumn = useColumnReorder(columns, layout, setLayout);
@@ -700,6 +700,7 @@ export function MyToken() {
                 last_used: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(token.last_used_at)}</span>,
                 created: <span style={{ color: tokens.colorNeutralForeground3 }}>{formatDate(token.created_at)}</span>,
                 actions: <>
+                  <div style={{ display: "flex", gap: 2 }}>
                   <Tooltip content={t("common.edit" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -748,6 +749,7 @@ export function MyToken() {
                       aria-label={t("common.delete" as TK)}
                     />
                   </Tooltip>
+                  </div>
                 </>,
               };
               return (

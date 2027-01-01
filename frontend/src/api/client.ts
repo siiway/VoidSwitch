@@ -30,9 +30,12 @@ export function clearToken(): void {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** The parsed error body, when the response carried JSON (e.g. `request_log_id`). */
+  body?: Record<string, unknown>;
+  constructor(status: number, message: string, body?: Record<string, unknown>) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -42,29 +45,36 @@ type Options = {
   query?: Record<string, string | number | boolean | string[] | undefined>;
 };
 
-// errorMessage reads a failed response's body once: the JSON `detail` (or
+// errorInfo reads a failed response's body once: the JSON `detail` (or
 // `error.message`) when present, otherwise a short text excerpt (an HTML error
 // page / proxy message), so the UI never shows only "Request failed (502)" and
-// hides what the server actually said.
-async function errorMessage(res: Response): Promise<string> {
+// hides what the server actually said. The parsed JSON body is returned too, so
+// callers can pick structured fields (e.g. `request_log_id`) from it.
+async function errorInfo(res: Response): Promise<{ message: string; body?: Record<string, unknown> }> {
   const fallback = `Request failed (${res.status})`;
   let text = "";
   try {
     text = await res.text();
   } catch {
-    return fallback;
+    return { message: fallback };
   }
-  if (!text) return fallback;
+  if (!text) return { message: fallback };
   try {
-    const data = JSON.parse(text) as { detail?: string; error?: { message?: string } };
-    if (typeof data.detail === "string" && data.detail) return data.detail;
-    if (typeof data.error?.message === "string" && data.error.message) return data.error.message;
+    const data = JSON.parse(text) as {
+      detail?: string;
+      error?: { message?: string };
+      [key: string]: unknown;
+    };
+    let message = fallback;
+    if (typeof data.detail === "string" && data.detail) message = data.detail;
+    else if (typeof data.error?.message === "string" && data.error.message) message = data.error.message;
+    return { message, body: data };
   } catch {
     /* not JSON */
   }
   const trimmed = text.replace(/\s+/g, " ").trim();
-  if (!trimmed) return fallback;
-  return `${fallback}: ${trimmed.length > 300 ? trimmed.slice(0, 300) + "…" : trimmed}`;
+  if (!trimmed) return { message: fallback };
+  return { message: `${fallback}: ${trimmed.length > 300 ? trimmed.slice(0, 300) + "…" : trimmed}` };
 }
 
 async function request<T>(path: string, opts: Options = {}): Promise<T> {
@@ -107,7 +117,8 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status, await errorMessage(res));
+    const info = await errorInfo(res);
+    throw new ApiError(res.status, info.message, info.body);
   }
 
   if (res.status === 204) return undefined as T;
@@ -145,7 +156,8 @@ async function stream(
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status, await errorMessage(res));
+    const info = await errorInfo(res);
+    throw new ApiError(res.status, info.message, info.body);
   }
 
   return res;

@@ -45,6 +45,8 @@ DataTable,
   Loading,
   PageHeader,
   SearchSelect,
+  useRowActionsMenu,
+  type RowAction,
   StatusBadge,
   formatDate,
   useAsync,
@@ -669,7 +671,19 @@ export function Nodes() {
           </TableHeader>
           <TableBody>
             {filteredNodes.map((n) => (
-              <TableRow key={n.id} className={!n.enabled ? rowClasses.disabled : undefined}>
+              <TableRow
+                key={n.id}
+                className={!n.enabled ? rowClasses.disabled : undefined}
+                onContextMenu={(e) => {
+                  const rowActions: RowAction[] = [
+                    { id: "probe", label: t("nodes.probe" as TK), icon: <PulseRegular />, onRun: () => void probe(n) },
+                    { id: "rename", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openRename(n) },
+                    { id: "toggle", label: n.enabled ? t("common.disable" as TK) : t("common.enable" as TK), icon: n.enabled ? <ProhibitedRegular /> : <CheckmarkCircleRegular />, onRun: () => void toggle(n) },
+                    { id: "delete", label: t("common.delete" as TK), icon: <DeleteRegular />, onRun: () => void removeNode(n) },
+                  ];
+                  useRowActionsMenu(rowActions).onContextMenu(e);
+                }}
+              >
                 <TableCell style={{ color: tokens.colorNeutralForeground3, fontVariantNumeric: "tabular-nums" }}>
                   {n.id}
                 </TableCell>

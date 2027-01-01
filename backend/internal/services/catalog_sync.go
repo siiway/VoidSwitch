@@ -36,6 +36,14 @@ var catalogRedis *redisx.Service
 // SetCatalogRedis wires the Redis service used for cross-instance sync leases.
 func SetCatalogRedis(r *redisx.Service) { catalogRedis = r }
 
+// syncKeyID dereferences an optional sync key id (0 when anonymous).
+func syncKeyID(id *int) int {
+	if id == nil {
+		return 0
+	}
+	return *id
+}
+
 // CatalogLeaseName is the per-provider mutual-exclusion key manual and scheduled
 // syncs share.
 func CatalogLeaseName(providerID int) string {
@@ -129,6 +137,17 @@ func SyncProviderCatalog(ctx context.Context, db *gorm.DB, secretKey string, pro
 	token, err := catalogCredential(db, &p, sync, secretKey, effectiveURL)
 	if err != nil {
 		return nil, err
+	}
+
+	// Attribute the operator-side fetch-models row this sync writes: the
+	// provider always, plus the triggering user's IP/UA when a dashboard user
+	// started it (scheduled syncs carry none of those).
+	if prev := scopeFrom(ctx); prev.providerID == 0 {
+		if prev.ip != "" || prev.userAgent != "" || prev.userSub != "" {
+			ctx = WithInternalScopeOperator(ctx, p.ID, p.Name, syncKeyID(sync.SyncKeyID), prev.userSub, prev.ip, prev.userAgent)
+		} else {
+			ctx = WithInternalScope(ctx, p.ID, p.Name, syncKeyID(sync.SyncKeyID), "")
+		}
 	}
 
 	// One sync at a time per provider across instances.

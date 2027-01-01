@@ -525,6 +525,7 @@ const zh: Translations = {
     noChanges: "暂无变更记录。",
     noChangesDesc: "同步目录时新增、移除或更新模型后，将在这里显示变更记录。",
     firstSnapshot: "初始快照",
+    openFetchLog: "打开请求",
     before: "之前",
     after: "之后",
     converted: "已将 {count} 个模型转为额外模型",

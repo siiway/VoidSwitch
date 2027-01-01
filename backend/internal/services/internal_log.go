@@ -38,6 +38,8 @@ type InternalCall struct {
 	ReqBody       any
 	RespBody      any
 	StatusCode    int
+	IP            string
+	UserAgent     string
 	Error         string
 	DurationMs    float64
 	Start         time.Time
@@ -55,6 +57,8 @@ type internalScope struct {
 	providerName string
 	keyID        int
 	userSub      string
+	ip           string
+	userAgent    string
 }
 
 type internalScopeKey struct{}
@@ -62,10 +66,20 @@ type internalScopeKey struct{}
 // WithInternalScope stamps the provider/key/user a later outbound call is
 // attributed to. Callers without a request context pass context.Background().
 func WithInternalScope(ctx context.Context, providerID int, providerName string, keyID int, userSub string) context.Context {
+	return WithInternalScopeOperator(ctx, providerID, providerName, keyID, userSub, "", "")
+}
+
+// WithInternalScopeOperator additionally stamps the operator's client IP and
+// user agent, so a user-triggered internal call (a manual catalog sync) is
+// logged with who and from where it was made.
+func WithInternalScopeOperator(ctx context.Context, providerID int, providerName string, keyID int, userSub, ip, userAgent string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, internalScopeKey{}, internalScope{providerID, providerName, keyID, userSub})
+	return context.WithValue(ctx, internalScopeKey{}, internalScope{
+		providerID: providerID, providerName: providerName,
+		keyID: keyID, userSub: userSub, ip: ip, userAgent: userAgent,
+	})
 }
 
 func scopeFrom(ctx context.Context) internalScope {
@@ -85,6 +99,7 @@ func recordInternal(ctx context.Context, call InternalCall) {
 	scope := scopeFrom(ctx)
 	call.ProviderID, call.ProviderName = scope.providerID, scope.providerName
 	call.KeyID, call.UserSub = scope.keyID, scope.userSub
+	call.IP, call.UserAgent = scope.ip, scope.userAgent
 	RecordInternalCall(call)
 }
 

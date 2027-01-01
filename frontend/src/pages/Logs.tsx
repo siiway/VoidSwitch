@@ -430,6 +430,7 @@ const REQUEST_COLUMNS: LayoutColumn[] = [
   { id: "time", label: "logs.time", width: 170 },
   { id: "user_model", label: "logs.user", width: 240 },
   { id: "model", label: "logs.model", width: 160 },
+  { id: "provider", label: "logs.provider", width: 140 },
   { id: "client_ip", label: "logs.colClientIp", width: 130 },
   { id: "req_status", label: "logs.colReqStatus", width: 120 },
   { id: "status_code", label: "logs.status", width: 110 },
@@ -445,6 +446,7 @@ const REQUEST_COLUMNS: LayoutColumn[] = [
 const REQUEST_SORT_FIELDS: Record<string, string> = {
   user_model: "user",
   client_ip: "client_ip",
+  provider: "provider",
   req_status: "req_status",
   status_code: "status_code",
   ttft: "ttft",
@@ -1424,6 +1426,19 @@ function RequestLogs({
           </button>
         ) : (
           "—"
+        );
+      case "provider":
+        return r.provider_name ? (
+          <button
+            type="button"
+            className={cellStyles.clickable}
+            title={`${r.provider_name} · ${tr("logs.clickToFilter" as TK)}`}
+            onClick={() => filterBy("provider", r.provider_name ?? "")}
+          >
+            {r.provider_name}
+          </button>
+        ) : (
+          <span style={{ color: tokens.colorNeutralForeground3 }}>—</span>
         );
       case "client_ip":
         return (

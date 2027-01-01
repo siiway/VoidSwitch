@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/siiway/voidswitch/internal/core"
 	"github.com/siiway/voidswitch/internal/database"
 	"github.com/siiway/voidswitch/internal/services"
 )
@@ -161,7 +163,11 @@ func (a *App) providerCatalogSync(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&in)
 
-	out, err := services.SyncProviderCatalog(c.Request.Context(), a.GDB, a.Cfg.Server.SecretKey, p.ID, in.AcceptEmpty)
+	syncStartedAt := time.Now().UTC()
+	// Stamp the operator so the operator-side fetch row records who ran the
+	// sync, from where and with which client.
+	ctx := services.WithInternalScopeOperator(c.Request.Context(), 0, "", 0, core.GetUser(c).User.Sub, clientIP(c), c.Request.UserAgent())
+	out, err := services.SyncProviderCatalog(ctx, a.GDB, a.Cfg.Server.SecretKey, p.ID, in.AcceptEmpty)
 	if err != nil {
 		status := http.StatusBadGateway
 		var fe *services.ModelsFetchError
@@ -177,6 +183,11 @@ func (a *App) providerCatalogSync(c *gin.Context) {
 		body := gin.H{"detail": err.Error()}
 		if out != nil {
 			body["status"] = out.State
+		}
+		// Point the operator at the operator-side log row the failed fetch wrote,
+		// so the error toast can deep-link into its diagnostics.
+		if logID := a.latestCatalogFetchLogID(syncStartedAt); logID > 0 {
+			body["request_log_id"] = logID
 		}
 		c.AbortWithStatusJSON(status, body)
 		return
@@ -196,6 +207,17 @@ func (a *App) providerCatalogSync(c *gin.Context) {
 		"auth_failed":           out.AuthFailed,
 		"message":               out.Message,
 	})
+}
+
+// latestCatalogFetchLogID returns the id of the operator-side fetch-models row
+// the sync attempt just wrote (0 when none is found).
+func (a *App) latestCatalogFetchLogID(after time.Time) int {
+	var row database.RequestLog
+	if err := a.GDB.Where("model = ? AND ts >= ?", services.InternalModelFetchModels, after).
+		Order("id DESC").First(&row).Error; err != nil {
+		return 0
+	}
+	return row.ID
 }
 
 // providerCatalogPreview resolves the URL a sync would request, without doing it.
@@ -500,7 +522,9 @@ func (a *App) providerCatalogAcceptEmpty(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := services.SyncProviderCatalog(c.Request.Context(), a.GDB, a.Cfg.Server.SecretKey, p.ID, true)
+	syncStartedAt := time.Now().UTC()
+	ctx := services.WithInternalScopeOperator(c.Request.Context(), 0, "", 0, core.GetUser(c).User.Sub, clientIP(c), c.Request.UserAgent())
+	out, err := services.SyncProviderCatalog(ctx, a.GDB, a.Cfg.Server.SecretKey, p.ID, true)
 	if err != nil {
 		status := http.StatusBadGateway
 		var fe *services.ModelsFetchError
@@ -510,7 +534,11 @@ func (a *App) providerCatalogAcceptEmpty(c *gin.Context) {
 				status = http.StatusBadGateway
 			}
 		}
-		a.fail(c, status, err.Error())
+		detail := gin.H{"detail": err.Error()}
+		if logID := a.latestCatalogFetchLogID(syncStartedAt); logID > 0 {
+			detail["request_log_id"] = logID
+		}
+		c.AbortWithStatusJSON(status, detail)
 		return
 	}
 	tid := strconv.Itoa(p.ID)

@@ -529,6 +529,7 @@ const en = {
     noChanges: "No changes recorded yet.",
     noChangesDesc: "Catalog changes will appear here after a sync adds, removes, or updates models.",
     firstSnapshot: "Initial snapshot",
+    openFetchLog: "Open request",
     before: "Before",
     after: "After",
     converted: "Converted {count} model(s) to extra",
