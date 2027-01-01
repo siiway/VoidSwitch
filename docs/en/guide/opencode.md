@@ -32,7 +32,7 @@ irm https://voidswitch.siiway.org/install.ps1 | iex
 :::
 
 The V2 plugin is a **directory plugin** discovered automatically (all three parts land in
-`~/.config/opencode/plugins/voidswitch/`: `index.ts`, `rpc.ts`, `tui.ts`), so you do **not** need to edit
+`~/.config/opencode/plugins/voidswitch/`, on Windows `%USERPROFILE%\.config\opencode\plugins\voidswitch\`: `index.ts`, `rpc.ts`, `tui.ts`), so you do **not** need to edit
 `opencode.json`. Restart `opencode` afterwards. The `Ctrl+P` palette commands (sync models, set gateway, configure
 MCP server) require OpenCode **≥ 2.3**; on older 2.x the plugin still works, just without the palette commands.
 

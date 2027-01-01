@@ -212,10 +212,18 @@ func TestInstallersBakeGateway(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/install.ps1", nil)
 	app.installPowerShell(c)
 	ps := w.Body.String()
-	for _, want := range []string{"INSTALL_GATEWAY", "voidswitch-install-host", "UTF8Encoding", "voidswitch-rpc.ts"} {
+	for _, want := range []string{
+		"INSTALL_GATEWAY", "voidswitch-install-host", "UTF8Encoding", "voidswitch-rpc.ts",
+		// OpenCode discovers global plugins under ~/.config/opencode/plugins on
+		// Windows too (USERPROFILE), never under %APPDATA%.
+		`$env:USERPROFILE`, `".config"`, `Join-Path $ConfigHome "opencode\plugins"`,
+	} {
 		if !strings.Contains(ps, want) {
 			t.Fatalf("ps1 must install the directory layout (missing %q):\n%s", want, ps)
 		}
+	}
+	if strings.Contains(ps, "APPDATA") {
+		t.Fatalf("ps1 must not install under APPDATA; OpenCode reads %%USERPROFILE%%\\.config\\opencode\\plugins:\n%s", ps)
 	}
 
 	c, w = newInstallCtx(t)
@@ -225,10 +233,16 @@ func TestInstallersBakeGateway(t *testing.T) {
 	if !strings.Contains(v1ps, "voidswitch.plugin.ts") {
 		t.Fatalf("v1 ps1 must target the .plugin.ts destination:\n%s", v1ps)
 	}
-	for _, want := range []string{"INSTALL_GATEWAY", "voidswitch-install-host", "UTF8Encoding"} {
+	for _, want := range []string{
+		"INSTALL_GATEWAY", "voidswitch-install-host", "UTF8Encoding",
+		`$env:USERPROFILE`, `".config"`, `Join-Path $ConfigHome "opencode\plugins"`,
+	} {
 		if !strings.Contains(v1ps, want) {
-			t.Fatalf("v1 ps1 must bake the gateway (missing %q):\n%s", want, v1ps)
+			t.Fatalf("v1 ps1 must bake the gateway and use ~/.config (missing %q):\n%s", want, v1ps)
 		}
+	}
+	if strings.Contains(v1ps, "APPDATA") {
+		t.Fatalf("v1 ps1 must not install under APPDATA:\n%s", v1ps)
 	}
 }
 

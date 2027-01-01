@@ -32,7 +32,7 @@ irm https://voidswitch.siiway.org/install.ps1 | iex
 :::
 
 V2 插件是**目录插件**，会被自动发现（三个 part 一起装进
-`~/.config/opencode/plugins/voidswitch/`：`index.ts`、`rpc.ts`、`tui.ts`），**无需**编辑
+`~/.config/opencode/plugins/voidswitch/`，Windows 上为 `%USERPROFILE%\.config\opencode\plugins\voidswitch\`：`index.ts`、`rpc.ts`、`tui.ts`），**无需**编辑
 `opencode.json`。安装后重启 `opencode` 即可。Ctrl+P 面板命令（同步模型、切换网关、配置 MCP
 服务器）要求 OpenCode **≥ 2.3**；更旧的 2.x 上插件仍可用，只是没有面板命令。
 

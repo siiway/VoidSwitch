@@ -202,7 +202,8 @@ func (a *App) installPowerShell(c *gin.Context) {
 	if version == "v2" {
 		body = "# VoidSwitch OpenCode plugin installer (v2, PowerShell)\n" +
 			"$Gateway = if ($env:VOIDSWITCH_GATEWAY) { $env:VOIDSWITCH_GATEWAY } else { \"" + gateway + "\" }\n" +
-			"$Dir = Join-Path $env:APPDATA \"opencode\\plugins\"\n" +
+			"$ConfigHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE \".config\" }\n" +
+			"$Dir = Join-Path $ConfigHome \"opencode\\plugins\"\n" +
 			"$Sub = Join-Path $Dir \"voidswitch\"\n" +
 			"New-Item -ItemType Directory -Force -Path $Sub | Out-Null\n" +
 			"Invoke-WebRequest -Uri \"$Gateway/opencode/voidswitch.ts\" -OutFile (Join-Path $Sub \"index.ts\")\n" +
@@ -222,7 +223,8 @@ func (a *App) installPowerShell(c *gin.Context) {
 	} else {
 		body = "# VoidSwitch OpenCode plugin installer (v1, PowerShell)\n" +
 			"$Gateway = if ($env:VOIDSWITCH_GATEWAY) { $env:VOIDSWITCH_GATEWAY } else { \"" + gateway + "\" }\n" +
-			"$Dir = Join-Path $env:APPDATA \"opencode\\plugins\"\n" +
+			"$ConfigHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $env:USERPROFILE \".config\" }\n" +
+			"$Dir = Join-Path $ConfigHome \"opencode\\plugins\"\n" +
 			"New-Item -ItemType Directory -Force -Path $Dir | Out-Null\n" +
 			"$File = Join-Path $Dir \"voidswitch.plugin.ts\"\n" +
 			"Invoke-WebRequest -Uri \"$Gateway/opencode/voidswitch-v1.ts\" -OutFile $File\n" +
