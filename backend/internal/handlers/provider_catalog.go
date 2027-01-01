@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -42,6 +43,7 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 		SyncMethod      *string `json:"sync_method"`
 		SyncKeyID       *int    `json:"sync_key_id"`
 		ClearKey        bool    `json:"clear_key"`
+		AutoPassthrough *bool   `json:"auto_passthrough"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
@@ -96,6 +98,9 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 		}
 		sync.IntervalSeconds = v
 	}
+	if in.AutoPassthrough != nil {
+		sync.AutoPassthrough = *in.AutoPassthrough
+	}
 	previousVersion := sync.ConfigVersion
 	if versionBumped {
 		// Clear a bound credential when the source origin changes so it cannot be
@@ -114,7 +119,7 @@ func (a *App) providerCatalogSettings(c *gin.Context) {
 		sync.AuthFailed = false
 		sync.LastError = nil
 	}
-	updates := map[string]any{"enabled": sync.Enabled, "sync_url": sync.SyncURL, "interval_seconds": sync.IntervalSeconds, "sync_method": sync.SyncMethod, "sync_key_id": sync.SyncKeyID, "config_version": previousVersion + 1}
+	updates := map[string]any{"enabled": sync.Enabled, "sync_url": sync.SyncURL, "interval_seconds": sync.IntervalSeconds, "sync_method": sync.SyncMethod, "sync_key_id": sync.SyncKeyID, "auto_passthrough": sync.AutoPassthrough, "config_version": previousVersion + 1}
 	if versionBumped {
 		updates["last_attempt_at"] = nil
 		updates["auth_failed"] = false
@@ -268,7 +273,49 @@ func (a *App) providerCatalogChanges(c *gin.Context) {
 		}
 		out = append(out, item)
 	}
-	c.JSON(http.StatusOK, gin.H{"changes": out})
+	c.JSON(http.StatusOK, gin.H{"changes": out, "diffs": a.catalogSnapshotDiffs(p.ID, limit)})
+}
+
+// catalogSnapshotDiffs renders the raw upstream model-list snapshots as
+// git-style unified diffs (previous snapshot -> this one), newest first.
+func (a *App) catalogSnapshotDiffs(providerID, limit int) []gin.H {
+	var snaps []database.ProviderCatalogSnapshot
+	if err := a.GDB.Where("provider_id = ?", providerID).
+		Order("id DESC").Limit(limit + 1).Find(&snaps).Error; err != nil {
+		return []gin.H{}
+	}
+	out := make([]gin.H, 0, len(snaps))
+	for i, snap := range snaps {
+		if i == len(snaps)-1 {
+			// The oldest stored snapshot has no predecessor to diff against; its
+			// diff is the whole payload being added.
+		}
+		cur := prettyJSON(snap.Payload)
+		prev := ""
+		if i+1 < len(snaps) {
+			prev = prettyJSON(snaps[i+1].Payload)
+		}
+		diff := services.UnifiedDiff("models.json", "models.json", prev, cur)
+		out = append(out, gin.H{
+			"id": snap.ID, "created_at": snap.CreatedAt, "diff": diff,
+			"is_first": i == len(snaps)-1,
+		})
+	}
+	return out
+}
+
+// prettyJSON renders a stored raw JSON payload in a stable 2-space indented
+// form (the text the diff runs on).
+func prettyJSON(raw database.JSON) string {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return string(raw)
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return string(raw)
+	}
+	return string(b) + "\n"
 }
 
 // extraModelPayload is the shared body for create/update.

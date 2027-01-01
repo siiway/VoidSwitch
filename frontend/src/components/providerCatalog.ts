@@ -23,6 +23,7 @@ export interface CatalogSettings {
   config_version: number;
   source_fingerprint: string;
   resolved_url: string;
+  auto_passthrough?: boolean;
 }
 
 export interface CatalogStatus {
@@ -98,6 +99,14 @@ export interface CatalogChange {
   after: unknown;
 }
 
+/** One raw upstream model-list snapshot diff (git-style unified diff). */
+export interface CatalogSnapshotDiff {
+  id: number;
+  created_at: string;
+  diff: string;
+  is_first: boolean;
+}
+
 export interface CatalogPreview {
   resolved_url: string;
   origin: string;
@@ -139,7 +148,7 @@ function modelPath(id: string): string {
 
 export const providerCatalogApi = {
   get: (id: number) => api.get<CatalogPayload>(`/api/admin/providers/${id}/catalog`),
-  settings: (id: number, body: Partial<Pick<CatalogSettings, "enabled" | "interval_seconds" | "sync_url" | "sync_method" | "sync_key_id">>) =>
+  settings: (id: number, body: Partial<Pick<CatalogSettings, "enabled" | "interval_seconds" | "sync_url" | "sync_method" | "sync_key_id" | "auto_passthrough">>) =>
     api.patch<{ settings: CatalogSettings }>(`/api/admin/providers/${id}/catalog/settings`, body),
   sync: (id: number, acceptEmpty = false) =>
     api.post<SyncResult>(`/api/admin/providers/${id}/catalog/sync`, { accept_empty: acceptEmpty }),
@@ -150,7 +159,7 @@ export const providerCatalogApi = {
       key_id: query.key_id ?? undefined,
     }),
   changes: (id: number, limit = 30) =>
-    api.get<{ changes: CatalogChange[] }>(`/api/admin/providers/${id}/catalog/changes`, { limit }),
+    api.get<{ changes: CatalogChange[]; diffs: CatalogSnapshotDiff[] }>(`/api/admin/providers/${id}/catalog/changes`, { limit }),
   addExtra: (id: number, body: ExtraModelInput) =>
     api.post<{ model: CatalogModel }>(`/api/admin/providers/${id}/catalog/extra`, body),
   updateExtra: (id: number, modelId: string, body: Partial<ExtraModelInput>) =>

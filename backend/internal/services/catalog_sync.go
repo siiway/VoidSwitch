@@ -272,6 +272,51 @@ func SyncProviderCatalog(ctx context.Context, db *gorm.DB, secretKey string, pro
 				return err
 			}
 		}
+
+		// Capture the raw upstream model-list payload for the git-style change
+		// history, pruning to the last 30 snapshots.
+		rawPayload, marshalErr := json.Marshal(res.Items)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		if err := tx.Create(&database.ProviderCatalogSnapshot{
+			ProviderID: providerID, CreatedAt: startedAt, Payload: database.JSON(rawPayload),
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`DELETE FROM provider_catalog_snapshots WHERE provider_id = ? AND id NOT IN (SELECT id FROM provider_catalog_snapshots WHERE provider_id = ? ORDER BY id DESC LIMIT 30)`, providerID, providerID).Error; err != nil {
+			return err
+		}
+
+		// Auto-passthrough: when enabled on the sync settings, every newly
+		// discovered model is added to the provider's passthrough whitelist so
+		// it is callable immediately without manual editing.
+		if fresh.AutoPassthrough && len(out.Added) > 0 {
+			var prov database.Provider
+			if err := tx.Where("id = ?", providerID).First(&prov).Error; err != nil {
+				return err
+			}
+			mappings := ReadMappings(prov.PassthroughModels)
+			have := map[string]bool{}
+			for _, m := range mappings {
+				have[m.Exposed] = true
+			}
+			for _, id := range out.Added {
+				if have[id] {
+					continue
+				}
+				mappings = append(mappings, PassthroughMapping{Exposed: id, Upstream: id})
+				have[id] = true
+			}
+			encoded, err := json.Marshal(mappings)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&database.Provider{}).Where("id = ?", providerID).Update("passthrough_models", database.JSON(encoded)).Error; err != nil {
+				return err
+			}
+		}
+
 		if len(changes) > 0 {
 			if err := tx.CreateInBatches(&changes, 200).Error; err != nil {
 				return err

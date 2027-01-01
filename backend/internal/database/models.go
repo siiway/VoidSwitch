@@ -303,6 +303,7 @@ type ProviderCatalogSync struct {
 	EmptyPending       bool       `gorm:"column:empty_pending;not null"`
 	OverlapPrompted    bool       `gorm:"column:overlap_prompted;not null"`
 	OverlapPrompt      JSON       `gorm:"column:overlap_prompt;type:json;not null"`
+	AutoPassthrough    bool       `gorm:"column:auto_passthrough;not null"`
 	CreatedAt          time.Time  `gorm:"column:created_at;autoCreateTime"`
 	UpdatedAt          time.Time  `gorm:"column:updated_at;autoUpdateTime"`
 }
@@ -330,6 +331,18 @@ type ProviderCatalogModel struct {
 }
 
 func (ProviderCatalogModel) TableName() string { return "provider_catalog_models" }
+
+// ProviderCatalogSnapshot is the raw upstream model-list response captured at
+// one successful sync, kept (capped) so the change history can diff the raw
+// upstream payload between syncs.
+type ProviderCatalogSnapshot struct {
+	ID         int       `gorm:"column:id;primaryKey;autoIncrement"`
+	ProviderID int       `gorm:"column:provider_id;not null"`
+	CreatedAt  time.Time `gorm:"column:created_at;autoCreateTime"`
+	Payload    JSON      `gorm:"column:payload;type:json;not null"`
+}
+
+func (ProviderCatalogSnapshot) TableName() string { return "provider_catalog_snapshots" }
 
 // ProviderExtraModel is an operator-entered (or migrated) upstream model id. It
 // survives a sync because discovery never removes it.

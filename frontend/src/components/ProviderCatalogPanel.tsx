@@ -84,6 +84,7 @@ function CatalogSettingsForm({
   const [syncUrl, setSyncUrl] = useState(s.sync_url);
   const [method, setMethod] = useState(s.sync_method || "GET");
   const [keyId, setKeyId] = useState<number | null>(s.sync_key_id);
+  const [autoPassthrough, setAutoPassthrough] = useState(!!s.auto_passthrough);
   const [preview, setPreview] = useState<{ url: string; warning: string | null; anonymous: boolean } | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const keys = useAsync<{ id: number; index: number; note: string; pool: string; status: string }[]>(
@@ -199,6 +200,11 @@ function CatalogSettingsForm({
           ) : null}
         </div>
       ) : null}
+      <Switch
+        label={t("providerCatalog.autoPassthrough" as TK)}
+        checked={autoPassthrough}
+        onChange={(_, d) => setAutoPassthrough(d.checked)}
+      />
       <div className={styles.pinRow}>
         <Button
           appearance="primary"
@@ -210,6 +216,7 @@ function CatalogSettingsForm({
               sync_url: syncUrl,
               sync_method: method,
               sync_key_id: keyId ?? 0,
+              auto_passthrough: autoPassthrough,
             })
           }
         >
@@ -807,28 +814,49 @@ function HistoryTab({ providerId }: { providerId: number }) {
   const changes = useAsync(() => providerCatalogApi.changes(providerId, 30), [providerId]);
   if (changes.loading) return <Loading />;
   if (changes.error) return <ErrorText error={changes.error} />;
-  const rows = changes.data?.changes ?? [];
-  if (!rows.length) return <EmptyState icon={<HistoryRegular />} title={t("providerCatalog.noChanges" as TK)} description={t("providerCatalog.noChangesDesc" as TK)} />;
-  const tone: Record<string, "success" | "danger" | "warning"> = { added: "success", removed: "danger", metadata: "warning" };
+  const diffs = changes.data?.diffs ?? [];
+  if (!diffs.length) return <EmptyState icon={<HistoryRegular />} title={t("providerCatalog.noChanges" as TK)} description={t("providerCatalog.noChangesDesc" as TK)} />;
   return (
     <div className={styles.body}>
-      {rows.map((c) => (
-        <div key={c.id} className={styles.section}>
+      {diffs.map((d) => (
+        <div key={d.id} className={styles.section}>
           <div className={styles.pinRow}>
-            <Badge appearance="filled" color={tone[c.kind] ?? "informative"} size="small">
-              {c.kind}
+            <Badge appearance="filled" color="informative" size="small">
+              {d.is_first ? t("providerCatalog.firstSnapshot" as TK) : "diff"}
             </Badge>
-            <span className={styles.mono}>{c.upstream_model_id}</span>
+            <span className={styles.mono}>models.json</span>
             <Text className={styles.muted} style={{ marginLeft: "auto" }}>
-              {fmtTime(c.created_at)}
+              {fmtTime(d.created_at)}
             </Text>
           </div>
-          <div className={styles.meta}>
-            <span>{t("providerCatalog.before" as TK)}</span>
-            <span className={styles.mono}>{JSON.stringify(c.before)}</span>
-            <span>{t("providerCatalog.after" as TK)}</span>
-            <span className={styles.mono}>{JSON.stringify(c.after)}</span>
-          </div>
+          <pre
+            className={styles.mono}
+            style={{
+              margin: 0,
+              whiteSpace: "pre",
+              overflowX: "auto",
+              maxHeight: 360,
+              overflowY: "auto",
+              padding: 8,
+              borderRadius: tokens.borderRadiusMedium,
+              background: tokens.colorNeutralBackground2,
+              fontSize: tokens.fontSizeBase100,
+              lineHeight: tokens.lineHeightBase200,
+            }}
+          >
+            {d.diff.split("\n").map((line, i) => {
+              const color = line.startsWith("+") && !line.startsWith("+++")
+                ? tokens.colorPaletteGreenForeground1
+                : line.startsWith("-") && !line.startsWith("---")
+                  ? tokens.colorPaletteRedForeground1
+                  : line.startsWith("@@")
+                    ? tokens.colorPaletteBlueForeground2
+                    : undefined;
+              return (
+                <div key={i} style={{ color }}>{line || " "}</div>
+              );
+            })}
+          </pre>
         </div>
       ))}
     </div>
@@ -885,11 +913,34 @@ function PassthroughTab({ provider, onChanged }: { provider: Provider; onChanged
     }
   }
 
+  const [ptEnabled, setPtEnabled] = useState(provider.passthrough_enabled);
+  const [toggling, setToggling] = useState(false);
+
+  async function togglePassthrough(enabled: boolean) {
+    setToggling(true);
+    try {
+      await api.patch(`/api/admin/providers/${provider.id}`, { passthrough_enabled: enabled });
+      setPtEnabled(enabled);
+      notify(t("providerCatalog.passthroughSaved" as TK), provider.name, "success");
+      onChanged();
+    } catch (e) {
+      notify(t("common.saveFailed" as TK), e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setToggling(false);
+    }
+  }
+
   return (
     <div className={styles.body}>
-      <MessageBar intent={provider.passthrough_enabled ? "success" : "warning"}>
+      <Switch
+        label={t("providers.passthroughEnabled" as TK)}
+        checked={ptEnabled}
+        disabled={toggling}
+        onChange={(_, d) => void togglePassthrough(d.checked)}
+      />
+      <MessageBar intent={ptEnabled ? "success" : "warning"}>
         <MessageBarBody>
-          {provider.passthrough_enabled
+          {ptEnabled
             ? t("providerCatalog.passthroughOn" as TK).replace("{count}", String(entries.length))
             : t("providerCatalog.passthroughOff" as TK).replace("{count}", String(entries.length))}
         </MessageBarBody>

@@ -34,7 +34,7 @@ func catalogTestApp(t *testing.T) *App {
 		&database.Provider{}, &database.ApiKey{}, &database.ExposedModel{},
 		&database.Route{}, &database.RouteUpstream{}, &database.ProviderCatalogSync{},
 		&database.ProviderCatalogModel{}, &database.ProviderExtraModel{},
-		&database.ProviderCatalogChange{}, &database.AuditLog{},
+		&database.ProviderCatalogChange{}, &database.ProviderCatalogSnapshot{}, &database.AuditLog{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

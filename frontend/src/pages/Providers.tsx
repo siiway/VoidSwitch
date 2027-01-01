@@ -531,10 +531,6 @@ export function Providers() {
   ];
   const allPhFilled = phKeys.every((k) => (placeholderVals[k] ?? "").trim());
 
-  const passthroughCount = form
-    ? (form.passthrough_models || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean).length
-    : 0;
-
   const KEY_SELECT_MODE_LABEL: Record<KeySelectMode, string> = {
     round_robin: t("providers.keyModeRoundRobin" as TK),
     random: t("providers.keyModeRandom" as TK),
@@ -1826,25 +1822,6 @@ export function Providers() {
                 <Field label={t("providerCatalog.interval" as TK)} hint={t("providerCatalog.intervalHint" as TK)}><Input type="number" min={0} value={String(form?.sync_interval_seconds??0)} onChange={(_,d)=>setForm(f=>f&&{...f,sync_interval_seconds:Math.max(0,Math.floor(Number(d.value)||0))})}/></Field>
                 <Field label={t("providerCatalog.syncUrl" as TK)} hint={t("providerCatalog.syncUrlHint" as TK)}><Input value={form?.sync_url??""} onChange={(_,d)=>setForm(f=>f&&{...f,sync_url:d.value})}/></Field>
               </div>
-              <Field
-                label={t("providers.passthroughEnabled" as TK)}
-                hint={t("providers.passthroughEditHint" as TK)}
-              >
-                <Switch
-                  checked={form?.passthrough_enabled ?? false}
-                  onChange={(_, d) =>
-                    setForm((f) =>
-                      f ? { ...f, passthrough_enabled: d.checked } : f,
-                    )
-                  }
-                />
-              </Field>
-              <Text style={{ color: tokens.colorNeutralForeground3 }}>
-                {(form?.passthrough_enabled
-                  ? t("providerCatalog.passthroughOn" as TK)
-                  : t("providerCatalog.passthroughOff" as TK)
-                ).replace("{count}", String(passthroughCount))}
-              </Text>
               {!form?.id && (
                 <>
                   <Field

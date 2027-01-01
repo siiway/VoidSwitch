@@ -34,7 +34,7 @@ func newCatalogDB(t *testing.T) *gorm.DB {
 	if err := db.AutoMigrate(&database.Provider{}, &database.ApiKey{},
 		&database.ExposedModel{}, &database.Route{}, &database.RouteUpstream{},
 		&database.ProviderCatalogSync{}, &database.ProviderCatalogModel{},
-		&database.ProviderExtraModel{}, &database.ProviderCatalogChange{}); err != nil {
+		&database.ProviderExtraModel{}, &database.ProviderCatalogChange{}, &database.ProviderCatalogSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -449,5 +449,54 @@ func TestFetchCatalogReportsRejectedResponseDetails(t *testing.T) {
 	}
 	if call.RespBody == nil || !strings.Contains(fmt.Sprint(call.RespBody), "bad key") {
 		t.Fatalf("response body = %v", call.RespBody)
+	}
+}
+
+// With auto-passthrough on, a sync that discovers new models adds them to the
+// provider's passthrough whitelist, and each successful sync stores a raw
+// upstream snapshot for the git-style history.
+func TestSyncProviderCatalogAutoPassthroughAndSnapshot(t *testing.T) {
+	db := newCatalogDB(t)
+	secret := "s"
+	var payload atomic.Value
+	payload.Store(`{"data":[{"id":"m1"},{"id":"m2"}]}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(payload.Load().(string)))
+	}))
+	defer srv.Close()
+
+	p := seedCatalogProvider(t, db, "openai", srv.URL+"/v1")
+	sync, _ := LoadCatalogSync(db, p.ID)
+	sync.AutoPassthrough = true
+	db.Save(sync)
+
+	if _, err := SyncProviderCatalog(context.Background(), db, secret, p.ID, false); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var prov database.Provider
+	db.First(&prov, p.ID)
+	mappings := ReadMappings(prov.PassthroughModels)
+	if len(mappings) != 2 || mappings[0].Exposed != "m1" || mappings[1].Exposed != "m2" {
+		t.Fatalf("passthrough mappings = %+v", mappings)
+	}
+	var snaps []database.ProviderCatalogSnapshot
+	db.Where("provider_id = ?", p.ID).Find(&snaps)
+	if len(snaps) != 1 || !strings.Contains(string(snaps[0].Payload), "m1") {
+		t.Fatalf("snapshots = %+v", snaps)
+	}
+
+	// A second sync adds m3 only; m1/m2 stay single entries.
+	payload.Store(`{"data":[{"id":"m1"},{"id":"m2"},{"id":"m3"}]}`)
+	if _, err := SyncProviderCatalog(context.Background(), db, secret, p.ID, false); err != nil {
+		t.Fatalf("sync 2: %v", err)
+	}
+	db.First(&prov, p.ID)
+	mappings = ReadMappings(prov.PassthroughModels)
+	if len(mappings) != 3 || mappings[2].Exposed != "m3" {
+		t.Fatalf("passthrough mappings after 2nd sync = %+v", mappings)
+	}
+	db.Where("provider_id = ?", p.ID).Find(&snaps)
+	if len(snaps) != 2 {
+		t.Fatalf("snapshots = %d, want 2", len(snaps))
 	}
 }

@@ -59,6 +59,7 @@ type CatalogSettingsView struct {
 	ConfigVersion           int    `json:"config_version"`
 	SourceFingerprint       string `json:"source_fingerprint"`
 	ResolvedURL             string `json:"resolved_url"`
+	AutoPassthrough         bool   `json:"auto_passthrough"`
 }
 
 // CatalogStatusView is the sync status surfaced to the UI.
@@ -208,6 +209,7 @@ func BuildCatalogView(db *gorm.DB, p *database.Provider, secretKey string) (*Cat
 			ConfigVersion:           sync.ConfigVersion,
 			SourceFingerprint:       sync.SourceFingerprint,
 			ResolvedURL:             resolvedURL,
+			AutoPassthrough:         sync.AutoPassthrough,
 		},
 		Status: CatalogStatusView{
 			State:              catalogState(p, sync),
