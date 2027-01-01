@@ -56,6 +56,12 @@ const useStyles = makeStyles({
     },
     "& img": { maxWidth: "100%", height: "auto", borderRadius: tokens.borderRadiusMedium },
   },
+  // Field hints keep the small type Fluent renders them with.
+  small: {
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase300,
+    color: tokens.colorNeutralForeground3,
+  },
 });
 
 function mdComponents(allowImages: boolean) {
@@ -84,14 +90,17 @@ export function MarkdownContent({
   children,
   className,
   allowImages = false,
+  small = false,
 }: {
   children: string;
   className?: string;
   allowImages?: boolean;
+  // Field-hint sizing: small, muted type (as Fluent renders hints).
+  small?: boolean;
 }) {
   const styles = useStyles();
   return (
-    <div className={mergeClasses(styles.root, className)}>
+    <div className={mergeClasses(styles.root, small && styles.small, className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         skipHtml

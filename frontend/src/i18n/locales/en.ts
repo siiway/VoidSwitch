@@ -314,7 +314,7 @@ const en = {
     type: "Type",
     baseUrl: "Base URL",
     baseUrlHint:
-      "Ends with /v1 for OpenAI-compatible APIs (e.g. https://api.openai.com/v1); /v1/models follows from it.",
+      "Ends with /v1 for OpenAI-compatible APIs (e.g. `https://api.openai.com/v1`); `/v1/models` follows from it.",
     keys: "Keys",
     addedBy: "Added by",
     priority: "Priority",
@@ -1415,7 +1415,7 @@ const en = {
     sectionAppearance: "Appearance",
     accentColor: "Accent colour",
     docsUrl: "Documentation URL",
-    docsUrlHint: "HTTP or HTTPS documentation root. Leave blank to use https://voidswitch.siiway.page/. English links append /en/.",
+    docsUrlHint: "HTTP or HTTPS documentation root. Leave blank to use `https://voidswitch.siiway.page/`. English links append `/en/`.",
     accentColorHint: "The brand colour of buttons, links and highlights, across the dashboard and the sign-in page.",
     modelsCardMinWidth: "Model card minimum width (px)",
     modelsCardMaxWidth: "Model card maximum width (px, 0 = stretch)",

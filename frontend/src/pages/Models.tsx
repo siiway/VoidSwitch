@@ -59,6 +59,7 @@ EmptyState,
   Loading,
   MultiSelectFilter,
   PageHeader,
+  SearchSelect,
   formatDate,
   useAsync,
   useConfirm,
@@ -454,11 +455,13 @@ export function Models() {
   useEffect(() => {
     if (!editId || edit) return;
     const target = items.find((m) => m.model_id === editId);
-    if (target) openEdit(target);
-  }, [editId, edit, items]);
-  useEffect(() => {
-    if (edit && edit.model_id !== editId) setEditId(edit.model_id);
-  }, [edit, editId, setEditId]);
+    if (target) {
+      openEdit(target);
+      // Consumed: clear the parameter so closing the form doesn't re-run this
+      // effect and pop the dialog right back open.
+      setEditId("");
+    }
+  }, [editId, edit, items, setEditId]);
   const [create, setCreate] = useState<CreateState | null>(null);
   const [saving, setSaving] = useState(false);
   const overlayMode = useOverlayMode();
@@ -1829,36 +1832,37 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
             />
           </Field>
           <Field label={t("models.category" as TK)}>
-            <Dropdown
-              value={categoryLabel(edit?.category_id ?? "")}
-              selectedOptions={[edit?.category_id ?? ""]}
-              onOptionSelect={(_, d) =>
-                setEdit((f) => (f ? { ...f, category_id: d.optionValue ?? "" } : f))
+            <SearchSelect
+              label={t("models.category" as TK)}
+              value={[edit?.category_id ?? ""]}
+              onChange={(v) =>
+                setEdit((f) => (f ? { ...f, category_id: v[0] ?? "" } : f))
               }
-            >
-              <Option value="">{t("models.filterUncategorized" as TK)}</Option>
-              {(categories.data ?? []).map((c) => (
-                <Option key={c.id} value={String(c.id)}>
-                  {c.name}
-                </Option>
-              ))}
-            </Dropdown>
+              options={[
+                { value: "", label: t("models.filterUncategorized" as TK) },
+                ...(categories.data ?? []).map((c) => ({
+                  value: String(c.id),
+                  label: c.name,
+                })),
+              ]}
+              empty={t("common.empty" as TK)}
+              noMatch={t("common.noMatch" as TK)}
+            />
           </Field>
           <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
-            <Dropdown
-              value={edit?.brand ? edit.brand : t("models.brandAuto" as TK)}
-              selectedOptions={edit?.brand ? [edit.brand] : []}
-              onOptionSelect={(_, d) =>
-                setEdit((f) => (f ? { ...f, brand: d.optionValue ?? "" } : f))
+            <SearchSelect
+              label={t("models.brand" as TK)}
+              value={[edit?.brand ?? ""]}
+              onChange={(v) =>
+                setEdit((f) => (f ? { ...f, brand: v[0] ?? "" } : f))
               }
-            >
-              <Option value="">{t("models.brandAuto" as TK)}</Option>
-              {BRAND_KEYS.map((b) => (
-                <Option key={b} value={b}>
-                  {b}
-                </Option>
-              ))}
-            </Dropdown>
+              options={[
+                { value: "", label: t("models.brandAuto" as TK) },
+                ...BRAND_KEYS.map((b) => ({ value: b, label: b })),
+              ]}
+              empty={t("common.empty" as TK)}
+              noMatch={t("common.noMatch" as TK)}
+            />
           </Field>
           <div className={styles.limits}>
             <Field label={t("models.limitContext" as TK)}>
@@ -2366,38 +2370,37 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
               />
             </Field>
             <Field label={t("models.category" as TK)}>
-              <Dropdown
-                value={categoryLabel(create?.category_id ?? "")}
-                selectedOptions={[create?.category_id ?? ""]}
-                onOptionSelect={(_, d) =>
-                  setCreate((f) =>
-                    f ? { ...f, category_id: d.optionValue ?? "" } : f,
-                  )
+              <SearchSelect
+                label={t("models.category" as TK)}
+                value={[create?.category_id ?? ""]}
+                onChange={(v) =>
+                  setCreate((f) => (f ? { ...f, category_id: v[0] ?? "" } : f))
                 }
-              >
-                <Option value="">{t("models.filterUncategorized" as TK)}</Option>
-                {(categories.data ?? []).map((c) => (
-                  <Option key={c.id} value={String(c.id)}>
-                    {c.name}
-                  </Option>
-                ))}
-              </Dropdown>
+                options={[
+                  { value: "", label: t("models.filterUncategorized" as TK) },
+                  ...(categories.data ?? []).map((c) => ({
+                    value: String(c.id),
+                    label: c.name,
+                  })),
+                ]}
+                empty={t("common.empty" as TK)}
+                noMatch={t("common.noMatch" as TK)}
+              />
             </Field>
             <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
-              <Dropdown
-                value={create?.brand || t("models.brandAuto" as TK)}
-                selectedOptions={create?.brand ? [create.brand] : []}
-                onOptionSelect={(_, d) =>
-                  setCreate((f) => (f ? { ...f, brand: d.optionValue ?? "" } : f))
+              <SearchSelect
+                label={t("models.brand" as TK)}
+                value={[create?.brand ?? ""]}
+                onChange={(v) =>
+                  setCreate((f) => (f ? { ...f, brand: v[0] ?? "" } : f))
                 }
-              >
-                <Option value="">{t("models.brandAuto" as TK)}</Option>
-                {BRAND_KEYS.map((brand) => (
-                  <Option key={brand} value={brand}>
-                    {brand}
-                  </Option>
-                ))}
-              </Dropdown>
+                options={[
+                  { value: "", label: t("models.brandAuto" as TK) },
+                  ...BRAND_KEYS.map((b) => ({ value: b, label: b })),
+                ]}
+                empty={t("common.empty" as TK)}
+                noMatch={t("common.noMatch" as TK)}
+              />
             </Field>
 
             <div className={styles.limits}>

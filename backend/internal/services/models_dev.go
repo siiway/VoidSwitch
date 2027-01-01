@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,18 +28,14 @@ type modelsDevEntry struct {
 // SyncModelsDev pulls https://models.dev/api.json and upserts the local cache.
 // Returns the number of registry entries (providers).
 func SyncModelsDev(ctx context.Context, db *gorm.DB) (int, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsDevRegistryURL, nil)
-	if err != nil {
-		return 0, err
-	}
 	start := time.Now()
-	report := func(status int, headers map[string]string, respBody any, errText string) {
+	report := func(status int, headers map[string]string, respBody any, errText string, proxyURL string) {
 		recordInternal(ctx, InternalCall{
 			Model:         InternalModelModelsDevSync,
 			UpstreamStyle: "models.dev",
 			Method:        http.MethodGet,
 			URL:           modelsDevRegistryURL,
+			ProxyURL:      proxyURL,
 			RespHeaders:   headers,
 			RespBody:      respBody,
 			StatusCode:    status,
@@ -47,25 +44,29 @@ func SyncModelsDev(ctx context.Context, db *gorm.DB) (int, error) {
 			Start:         start,
 		})
 	}
-	resp, err := client.Do(req)
+
+	// The registry pull is an operator-side call with no provider to route it:
+	// it follows the default node group like client traffic, falling back to
+	// direct when proxy switching is off or the group is empty.
+	resp, proxyUsed, err := fetchViaDefaultRoutes(ctx, db, modelsDevRegistryURL, 30*time.Second)
 	if err != nil {
 		slog.Warn("models_dev fetch failed", "err", err)
-		report(0, nil, nil, err.Error())
+		report(0, nil, nil, err.Error(), proxyUsed)
 		return 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		report(resp.StatusCode, redactedHeaders(resp.Header), map[string]any{"status": resp.StatusCode}, fmt.Sprintf("models.dev returned HTTP %d", resp.StatusCode))
+		report(resp.StatusCode, redactedHeaders(resp.Header), map[string]any{"status": resp.StatusCode}, fmt.Sprintf("models.dev returned HTTP %d", resp.StatusCode), proxyUsed)
 		return 0, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		report(resp.StatusCode, redactedHeaders(resp.Header), nil, err.Error())
+		report(resp.StatusCode, redactedHeaders(resp.Header), nil, err.Error(), proxyUsed)
 		return 0, err
 	}
 	var registry map[string]json.RawMessage
 	if err := json.Unmarshal(body, &registry); err != nil {
-		report(resp.StatusCode, redactedHeaders(resp.Header), nil, err.Error())
+		report(resp.StatusCode, redactedHeaders(resp.Header), nil, err.Error(), proxyUsed)
 		return 0, err
 	}
 	now := time.Now().UTC()
@@ -77,7 +78,7 @@ func SyncModelsDev(ctx context.Context, db *gorm.DB) (int, error) {
 		row := database.ModelsDevCache{ID: id, Data: database.JSON(raw), UpdatedAt: now}
 		db.Where("id = ?", id).Assign(database.ModelsDevCache{Data: row.Data, UpdatedAt: now}).FirstOrCreate(&row)
 	}
-	report(resp.StatusCode, redactedHeaders(resp.Header), map[string]any{"providers": len(registry)}, "")
+	report(resp.StatusCode, redactedHeaders(resp.Header), map[string]any{"providers": len(registry)}, "", proxyUsed)
 	return len(registry), nil
 }
 
@@ -246,4 +247,53 @@ func searchModelsDevEntries(rows []modelsDevEntry, query string, limit int) []ma
 		out = append(out, m.entry)
 	}
 	return out
+}
+
+// fetchViaDefaultRoutes performs a GET through the default node group's egress
+// routes (first success wins), falling back to a direct connection. Returns the
+// response, the proxy URL used ("" for direct) for the log row, and an error
+// when every route failed.
+func fetchViaDefaultRoutes(ctx context.Context, db *gorm.DB, url string, timeout time.Duration) (*http.Response, string, error) {
+	var lastErr error
+	for _, e := range ResolveDefaultGroupRoutes(db, "") {
+		var client *http.Client
+		switch e.NodeKind {
+		case "agent":
+			resp, err := SendThroughAgent(ctx, e, http.MethodGet, url, nil, nil, timeout)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			return resp, e.AgentURL, nil
+		case "direct":
+			client = &http.Client{Timeout: timeout}
+		default:
+			c, err := GetPool().Get(NewRoute(e.ProxyURL, e.LocalAddress), 15*time.Second, timeout)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			client = c
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		proxy := ""
+		if e.ProxyURL != nil {
+			proxy = *e.ProxyURL
+		}
+		return resp, proxy, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no egress route available")
+	}
+	return nil, "", lastErr
 }

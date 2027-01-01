@@ -315,7 +315,7 @@ const zh: Translations = {
     type: "类型",
     baseUrl: "基础 URL",
     baseUrlHint:
-      "OpenAI 兼容接口通常以 /v1 结尾（如 https://api.openai.com/v1），内置模型端点会基于它拼出 /v1/models。",
+      "OpenAI 兼容接口通常以 /v1 结尾（如 `https://api.openai.com/v1`），内置模型端点会基于它拼出 `/v1/models`。",
     keys: "密钥",
     addedBy: "添加者",
     priority: "优先级",
@@ -1380,7 +1380,7 @@ const zh: Translations = {
     sectionAppearance: "外观",
     accentColor: "主题色",
     docsUrl: "文档地址",
-    docsUrlHint: "填写 HTTP 或 HTTPS 文档根地址，留空恢复 https://voidswitch.siiway.page/。英文链接会追加 /en/。",
+    docsUrlHint: "填写 HTTP 或 HTTPS 文档根地址，留空恢复 `https://voidswitch.siiway.page/`。英文链接会追加 `/en/`。",
     accentColorHint: "按钮、链接和高亮的品牌色，应用于控制台与登录页。",
     modelsCardMinWidth: "模型卡片最小宽度（px）",
     modelsCardMaxWidth: "模型卡片最大宽度（px，0 = 自动撑满）",

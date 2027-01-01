@@ -192,11 +192,14 @@ export function FormOverlay({
   title,
   children,
   actions,
-  mode,
+  mode: modeProp,
   dirty,
   width = DEFAULT_DRAWER_WIDTH,
   showClose = !actions,
 }: DrawerFormOverlayProps) {
+  // Callers may pass a mode explicitly; otherwise the account preference decides.
+  const preferredMode = useOverlayMode();
+  const mode = modeProp ?? preferredMode;
   const styles = useStyles();
   const strings = useUiStrings();
   const [storedWidth, setStoredWidth] = usePreference<number>("ui.drawerWidth", DEFAULT_DRAWER_WIDTH);

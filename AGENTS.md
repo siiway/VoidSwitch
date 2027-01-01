@@ -130,6 +130,7 @@ For each new or changed operation, assess Platform API and MCP exposure in the s
 - **Primary / page-level CTAs keep their text label**: Add, Save / Save changes, Sync, Apply, Clean now, the modal confirm/cancel buttons.
 - Canonical icons: `EditRegular` (edit), `DeleteRegular` (delete), `ArrowSyncRegular` (rotate / reload), `PeopleTeamRegular` (role-group access), `PeopleListRegular` (member list), `BugRegular` (debug), `KeyRegular` (keys), `ProhibitedRegular`/`CheckmarkCircleRegular` (disable/enable), `BroomRegular` (clean), `CloudOffRegular` (proxy off). Reuse these before introducing new ones.
 - Every user-facing string is an i18next key present in **both** `locales/en.ts` and `locales/zh.ts` (zh is typed `Translations`, so missing keys fail `tsc`). Dotted keys are cast `as TK` at the call site, matching existing code.
+- Strings rendered as Markdown (announcements, `Field` hints via `MarkdownContent`) must wrap URLs in backticks (`https://example.com`) instead of leaving them bare — bare URLs auto-link in GFM and become clickable anchors in form hints. Never rely on raw HTML in these strings; `MarkdownContent` strips it (`skipHtml`), and announcement images are restricted to owner/co-owner authors.
 
 ### Shared building blocks (`components/ui/`)
 

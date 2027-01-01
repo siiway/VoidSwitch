@@ -58,11 +58,15 @@ func ResolveEgressRoutes(db *gorm.DB, provider *database.Provider, secretKey str
 		}
 		groupID = &id
 	}
+	return GroupEgressRoutes(db, *groupID, secretKey)
+}
 
+// GroupEgressRoutes expands one node group into its failover egress list.
+func GroupEgressRoutes(db *gorm.DB, groupID int, secretKey string) []Egress {
 	limit := max(GetInt("network_max_attempts", 3), 1)
 	seen := map[string]bool{}
 	var routes []Egress
-	for _, n := range ExpandGroupNodes(db, *groupID) {
+	for _, n := range ExpandGroupNodes(db, groupID) {
 		e := EgressFromNode(db, &n, secretKey)
 		key := egressKey(e)
 		if seen[key] {
@@ -78,6 +82,25 @@ func ResolveEgressRoutes(db *gorm.DB, provider *database.Provider, secretKey str
 		return []Egress{{NodeKind: "direct"}}
 	}
 	return routes
+}
+
+// ResolveDefaultGroupRoutes returns the egress routes of the default node group
+// (or direct when there is none / proxy switching is off). Operator-side
+// upstream calls that are not tied to a provider — the models.dev sync — route
+// through it like client traffic does.
+func ResolveDefaultGroupRoutes(db *gorm.DB, secretKey string) []Egress {
+	if !GetBool("proxy_switching_enabled", true) {
+		if static := GetString("static_proxy_url", ""); static != "" {
+			s := static
+			return []Egress{{NodeKind: nodeKindForURL(static), ProxyURL: &s}}
+		}
+		return []Egress{{NodeKind: "direct"}}
+	}
+	id := DefaultNodeGroupID(db)
+	if id == 0 {
+		return []Egress{{NodeKind: "direct"}}
+	}
+	return GroupEgressRoutes(db, id, secretKey)
 }
 
 func egressKey(e Egress) string {

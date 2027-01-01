@@ -21,7 +21,7 @@ export function Field({ hint, ...props }: FieldProps) {
   return (
     <FluentField
       {...props}
-      hint={hint ? <MarkdownContent className="vs-field-hint" allowImages>{hint}</MarkdownContent> : undefined}
+      hint={hint ? <MarkdownContent small allowImages>{hint}</MarkdownContent> : undefined}
     />
   );
 }
