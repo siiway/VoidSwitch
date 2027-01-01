@@ -99,6 +99,12 @@ function CatalogSettingsForm({
   ];
 
   const stateColor = CATALOG_STATE_COLORS[data.status.state] ?? "subtle";
+  const dirty =
+    enabled !== s.enabled ||
+    interval !== s.interval_seconds ||
+    syncUrl !== s.sync_url ||
+    (keyId ?? null) !== (s.sync_key_id ?? null) ||
+    autoPassthrough !== !!s.auto_passthrough;
 
   return (
     <div className={styles.section}>
@@ -122,11 +128,13 @@ function CatalogSettingsForm({
         </MessageBar>
       ) : null}
       <div className={styles.row}>
-        <Switch
-          label={t("providerCatalog.syncEnabled" as TK)}
-          checked={enabled}
-          onChange={(_, d) => setEnabled(d.checked)}
-        />
+        <div style={{ paddingTop: 22 }}>
+          <Switch
+            label={t("providerCatalog.syncEnabled" as TK)}
+            checked={enabled}
+            onChange={(_, d) => setEnabled(d.checked)}
+          />
+        </div>
         <Field label={t("providerCatalog.interval" as TK)} hint={t("providerCatalog.intervalHint" as TK)}>
           <SpinButton
             value={interval}
@@ -139,9 +147,11 @@ function CatalogSettingsForm({
           />
         </Field>
         <Field label={t("providerCatalog.effectiveInterval" as TK)}>
-          <Text className={styles.muted}>
-            {Math.round(s.effective_interval_seconds / 60)} {t("providerCatalog.minutes" as TK)}
-          </Text>
+          <div style={{ minHeight: 32, display: "flex", alignItems: "center" }}>
+            <Text className={styles.muted}>
+              {Math.round(s.effective_interval_seconds / 60)} {t("providerCatalog.minutes" as TK)}
+            </Text>
+          </div>
         </Field>
       </div>
       <div className={styles.row}>
@@ -166,21 +176,23 @@ function CatalogSettingsForm({
         onChange={(_, d) => setAutoPassthrough(d.checked)}
       />
       <div className={styles.pinRow}>
-        <Button
-          appearance="primary"
-          disabled={savingSettings}
-          onClick={() =>
-            onSaveSettings({
-              enabled,
-              interval_seconds: interval,
-              sync_url: syncUrl,
-              sync_key_id: keyId ?? 0,
-              auto_passthrough: autoPassthrough,
-            })
-          }
-        >
-          {t("common.save" as TK)}
-        </Button>
+        {dirty ? (
+          <Button
+            appearance="primary"
+            disabled={savingSettings}
+            onClick={() =>
+              onSaveSettings({
+                enabled,
+                interval_seconds: interval,
+                sync_url: syncUrl,
+                sync_key_id: keyId ?? 0,
+                auto_passthrough: autoPassthrough,
+              })
+            }
+          >
+            {t("common.save" as TK)}
+          </Button>
+        ) : null}
         <Button icon={<ArrowClockwiseRegular />} disabled={syncing} onClick={onSync}>
           {syncing ? t("providerCatalog.syncing" as TK) : t("providerCatalog.syncNow" as TK)}
         </Button>
@@ -202,7 +214,7 @@ const useStyles = makeStyles({
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     borderRadius: tokens.borderRadiusLarge,
   },
-  row: { display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "flex-end" },
+  row: { display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "flex-start" },
   grow: { flex: "1 1 220px" },
   meta: {
     display: "grid",
@@ -639,6 +651,7 @@ function ExtraTab({
   const notify = useNotify();
   const confirm = useConfirm();
   const [draft, setDraft] = useState<ExtraDraft | null>(null);
+  const [draftBase, setDraftBase] = useState<string>("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -677,14 +690,16 @@ function ExtraTab({
 
   function edit(m: CatalogModel) {
     setEditingId(m.upstream_model_id);
-    setDraft({
+    const next: ExtraDraft = {
       upstream_model_id: m.upstream_model_id,
       display_name: m.display_name ?? "",
       description: m.description ?? "",
       limit_context: m.limit_context != null ? String(m.limit_context) : "",
       limit_input: m.limit_input != null ? String(m.limit_input) : "",
       limit_output: m.limit_output != null ? String(m.limit_output) : "",
-    });
+    };
+    setDraft(next);
+    setDraftBase(JSON.stringify(next));
   }
 
   return (
@@ -695,6 +710,7 @@ function ExtraTab({
           onClick={() => {
             setEditingId(null);
             setDraft({ ...EMPTY_EXTRA });
+            setDraftBase(JSON.stringify(EMPTY_EXTRA));
           }}
         >
           {t("providerCatalog.addExtra" as TK)}
@@ -747,9 +763,11 @@ function ExtraTab({
             </Field>
           </div>
           <div className={styles.pinRow}>
-            <Button appearance="primary" disabled={saving || !draft.upstream_model_id.trim()} onClick={save}>
-              {t("common.save" as TK)}
-            </Button>
+            {JSON.stringify(draft) !== draftBase ? (
+              <Button appearance="primary" disabled={saving || !draft.upstream_model_id.trim()} onClick={save}>
+                {t("common.save" as TK)}
+              </Button>
+            ) : null}
             <Button
               appearance="secondary"
               onClick={() => {
@@ -864,6 +882,8 @@ function PassthroughTab({ provider, onChanged }: { provider: Provider; onChanged
     }) ?? (provider.passthrough_models ?? []).map(parsePassthroughEntry),
   );
   const [saving, setSaving] = useState(false);
+  const [entriesBase] = useState(() => JSON.stringify(entries));
+  const entriesDirty = JSON.stringify(entries) !== entriesBase;
 
   function update(index: number, patch: Partial<PassthroughEntry>) {
     setEntries((prev) => prev.map((e, i) => (i === index ? { ...e, ...patch } : e)));
@@ -975,9 +995,11 @@ function PassthroughTab({ provider, onChanged }: { provider: Provider; onChanged
         >
           {t("providerCatalog.addPassthrough" as TK)}
         </Button>
-        <Button appearance="primary" disabled={saving} onClick={save}>
-          {t("common.save" as TK)}
-        </Button>
+        {entriesDirty ? (
+          <Button appearance="primary" disabled={saving} onClick={save}>
+            {t("common.save" as TK)}
+          </Button>
+        ) : null}
       </div>
     </div>
   );

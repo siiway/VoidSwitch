@@ -821,6 +821,7 @@ const en = {
     accessSearch: "Search role groups…",
     accessNoGroups: "No role groups yet. Create one under Operations → Role Groups.",
     accessSaved: "Model access updated",
+    notFound: "Model not found: {id}",
     filterProvider: "Provider",
     filterAllProviders: "All providers",
     filterAvailability: "Availability",

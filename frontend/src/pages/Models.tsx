@@ -57,17 +57,20 @@ EmptyState,
   PreferenceDialog,
   PreferenceSurface as DialogSurface,
   Loading,
-  MultiSelectFilter,
   PageHeader,
   SearchSelect,
+  FilterBuilder,
+  validFilter,
   openRowActions,
   type RowAction,
+  type FilterCondition,
+  type FilterField,
   formatDate,
   useAsync,
   useConfirm,
   useNotify,
 } from "../components/ui";
-import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
+import { useQuerySearch, useQueryState } from "../lib/queryState";
 import { useOverlayMode } from "../lib/prefs";
 
 const useStyles = makeStyles({
@@ -196,10 +199,6 @@ type BatchEnabled = "unchanged" | "enabled" | "disabled";
 // The capability flags a model can declare. These drive the card badges and the
 // capability filter, so both stay in sync with the edit form.
 const MODEL_CAPABILITIES = ["text", "image", "audio", "tool"] as const;
-type ModelCapability = (typeof MODEL_CAPABILITIES)[number];
-
-// Which field(s) the catalog search box matches against.
-type SearchField = "all" | "id" | "name" | "description";
 
 function prettyJson(value: unknown): string {
   if (!value || (typeof value === "object" && Object.keys(value).length === 0)) {
@@ -424,22 +423,11 @@ export function Models() {
   );
   const providersSource = useUpstreams(isStaff);
 
-  // The search and filters are kept in the URL, so a filtered view can be
-  // reloaded and shared.
+  // The big search box and the structured filter set are kept in the URL, so a
+  // filtered view can be reloaded and shared.
   const searchState = useQuerySearch("q");
   const search = searchState.search;
-  const [searchField, setSearchField] = useQueryState(
-    "field",
-    "all",
-    queryEnum(["all", "id", "name", "description"] as const, "all"),
-  );
-  const [filterAvail, setFilterAvail] = useQueryState("avail", "all");
-  const [filterGroupsList, setFilterGroupsList] = useQueryState("group", [], queryStrings);
-  const filterGroups = useMemo(() => new Set(filterGroupsList), [filterGroupsList]);
-  const setFilterGroups = (next: Set<string>) => setFilterGroupsList([...next]);
-  const [filterCategory, setFilterCategory] = useQueryState("category", "all");
-  const [capabilityList, setCapabilityList] = useQueryState("capability", [], queryStrings);
-  const filterCapabilities = new Set(MODEL_CAPABILITIES.filter((cap) => capabilityList.includes(cap)));
+  const [encoded, setEncoded] = useQueryState("filters", "");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // The model whose details are open, by `model_id`, in the URL.
   const [detailId, setDetailId] = useQueryState("model", "");
@@ -460,14 +448,27 @@ export function Models() {
   // is loaded; closing the form clears the parameter.
   useEffect(() => {
     if (!editId || edit) return;
+    if (catalog.loading || !catalog.data) return;
     const target = items.find((m) => m.model_id === editId);
     if (target) {
       openEdit(target);
       // Consumed: clear the parameter so closing the form doesn't re-run this
       // effect and pop the dialog right back open.
       setEditId("");
+    } else {
+      notify(t("models.notFound" as TK).replace("{id}", editId), undefined, "warning");
+      setEditId("");
     }
-  }, [editId, edit, items, setEditId]);
+  }, [editId, edit, items, setEditId, catalog.loading, catalog.data, notify, t]);
+
+  // A deep link to a model that no longer exists would otherwise silently do
+  // nothing; tell the user and drop the stale parameter.
+  useEffect(() => {
+    if (!detailId || catalog.loading || !catalog.data) return;
+    if (items.some((m) => m.model_id === detailId)) return;
+    notify(t("models.notFound" as TK).replace("{id}", detailId), undefined, "warning");
+    setDetailId("");
+  }, [detailId, items, catalog.loading, catalog.data, notify, t, setDetailId]);
   const [create, setCreate] = useState<CreateState | null>(null);
   const [saving, setSaving] = useState(false);
   const overlayMode = useOverlayMode();
@@ -704,74 +705,6 @@ export function Models() {
     };
   }
 
-  const filtered = items.filter((m) => {
-    const q = search.trim().toLowerCase();
-    let match = true;
-    if (q) {
-      const modelId = m.model_id.toLowerCase();
-      const name = (m.display_name ?? "").toLowerCase();
-      const desc = (m.description ?? "").toLowerCase();
-      switch (searchField) {
-        case "id":
-          match = modelId.includes(q);
-          break;
-        case "name":
-          match = name.includes(q);
-          break;
-        case "description":
-          match = desc.includes(q);
-          break;
-        default:
-          match = modelId.includes(q) || name.includes(q) || desc.includes(q);
-      }
-    }
-    if (match && filterAvail === "available") match = m.enabled;
-    else if (match && filterAvail === "hidden") match = !m.enabled;
-    if (match && filterGroups.size > 0) {
-      // Group membership is OR across the picked groups: selecting two groups
-      // shows models reachable by either, which is what a multi-select filter
-      // means.
-      const wantsUnassigned = filterGroups.has("unassigned");
-      const ids = [...filterGroups]
-        .filter((v) => v !== "unassigned")
-        .map(Number)
-        .filter((n) => !Number.isNaN(n));
-      match =
-        (wantsUnassigned && m.allowed_role_group_ids.length === 0) ||
-        m.allowed_role_group_ids.some((gid) => ids.includes(gid));
-    }
-    if (match && filterCategory !== "all") {
-      if (filterCategory === "uncategorized")
-        match = (m.category_id == null) && !m.provider;
-      else if (filterCategory.startsWith("provider:")) {
-        const slug = filterCategory.slice("provider:".length);
-        match = !!m.provider && providerSlugOf(m) === slug;
-      } else
-        match = String(m.category_id ?? "") === filterCategory;
-    }
-    if (match && filterCapabilities.size > 0) {
-      const caps = (m.capabilities ?? {}) as Record<string, unknown>;
-      // Every selected capability must be present (AND), which narrows the
-      // catalog as the user adds filters.
-      for (const cap of filterCapabilities) {
-        if (!caps[cap]) {
-          match = false;
-          break;
-        }
-      }
-    }
-    return match;
-  });
-
-// Unserved = exposed models whose route resolves to no enabled upstream. The
-// backend computes ``unserved`` with the same logic the clean action deletes,
-// so the count shown in the confirm matches exactly what gets removed.
-const unserved = items.filter((m) => !m.provider && m.unserved === true);
-const cleanable = items.filter((m) => !m.provider && m.unserved === true);
-
-  // Model counts per group for the "manage groups" dialog: the pill answers
-  // "how much lives in here", so it is computed from the full catalog rather
-  // than the filtered view.
   const categoryCounts = useMemo(() => {
     const byCategory = new Map<number, number>();
     const byProvider = new Map<string, number>();
@@ -805,6 +738,154 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     .map(([slug, name]) => ({ slug, name }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  const filterFields = useMemo<FilterField[]>(() => {
+    const all: FilterField[] = [
+      {
+        id: "availability",
+        label: t("models.filterAvailability" as TK),
+        type: "choice",
+        options: [
+          { value: "enabled", label: t("common.enabled" as TK) },
+          { value: "hidden", label: t("models.unavailableHidden" as TK) },
+        ],
+      },
+      {
+        id: "category",
+        label: t("models.filterCategory" as TK),
+        type: "choice",
+        options: [
+          { value: "uncategorized", label: t("models.filterUncategorized" as TK) },
+          ...(categories.data ?? []).map((c) => ({ value: String(c.id), label: c.name })),
+          ...providerPassthrough.map(({ slug, name }) => ({
+            value: `provider:${slug}`,
+            label: `${name} · ${t("models.providerBadge" as TK)}`,
+          })),
+        ],
+      },
+    ];
+    if (isStaff) {
+      all.push({
+        id: "group",
+        label: t("models.filterGroup" as TK),
+        type: "set",
+        options: [
+          { value: "unassigned", label: t("models.filterUnassigned" as TK) },
+          ...(roleGroups.data ?? [])
+            .filter((g) => !g.builtin)
+            .map((g) => ({ value: String(g.id), label: g.name })),
+        ],
+      });
+    }
+    all.push({
+      id: "capability",
+      label: t("models.filterCapabilities" as TK),
+      type: "set",
+      options: MODEL_CAPABILITIES.map((cap) => ({
+        value: cap,
+        label: t(`models.capability_${cap}` as TK),
+      })),
+    });
+    return all;
+  }, [t, categories.data, providerPassthrough, isStaff, roleGroups.data]);
+
+  const conditions = useMemo<FilterCondition[]>(() => {
+    try {
+      const data: unknown = JSON.parse(encoded);
+      return Array.isArray(data)
+        ? data.filter((c): c is FilterCondition => !!c && validFilter(filterFields, c))
+        : [];
+    } catch {
+      return [];
+    }
+  }, [encoded, filterFields]);
+
+  function matchesCondition(m: ModelEntry, c: FilterCondition): boolean {
+    const unary = c.operator === "empty" || c.operator === "notEmpty";
+    const actualCategory = m.provider
+      ? `provider:${providerSlugOf(m)}`
+      : m.category_id != null
+        ? String(m.category_id)
+        : "uncategorized";
+    switch (c.field) {
+      case "availability": {
+        const actual = m.enabled ? "enabled" : "hidden";
+        if (unary) return false;
+        if (c.operator === "ne") return actual !== c.values[0];
+        if (c.operator === "notIn") return !c.values.includes(actual);
+        if (c.operator === "in") return c.values.includes(actual);
+        return actual === c.values[0];
+      }
+      case "category": {
+        if (unary) return c.operator === "empty" ? m.category_id == null && !m.provider : m.category_id != null || !!m.provider;
+        if (c.operator === "ne") return actualCategory !== c.values[0];
+        if (c.operator === "notIn") return !c.values.includes(actualCategory);
+        if (c.operator === "in") return c.values.includes(actualCategory);
+        return actualCategory === c.values[0];
+      }
+      case "group": {
+        const ids = new Set(
+          c.values.filter((v) => v !== "unassigned").map(Number).filter((n) => !Number.isNaN(n)),
+        );
+        const hasUnassigned = m.allowed_role_group_ids.length === 0;
+        const matchesSet = c.values.includes("unassigned") && hasUnassigned
+          ? true
+          : m.allowed_role_group_ids.some((gid) => ids.has(gid));
+        switch (c.operator) {
+          case "empty": return hasUnassigned;
+          case "notEmpty": return !hasUnassigned;
+          case "none": {
+            const noneUnassigned = c.values.includes("unassigned") && hasUnassigned;
+            const noneId = m.allowed_role_group_ids.some((gid) => ids.has(gid));
+            return !noneUnassigned && !noneId;
+          }
+          case "all": {
+            const wantedIds = [...ids];
+            const allIds = wantedIds.every((gid) => m.allowed_role_group_ids.includes(gid));
+            const unassignedOk = !c.values.includes("unassigned") || hasUnassigned;
+            return allIds && unassignedOk;
+          }
+          default: return matchesSet;
+        }
+      }
+      case "capability": {
+        const caps = (m.capabilities ?? {}) as Record<string, unknown>;
+        const has = (cap: string) => Boolean(caps[cap]);
+        switch (c.operator) {
+          case "empty": return c.values.every((v) => !has(v)) && c.values.length === 0;
+          case "notEmpty": return c.values.some(has);
+          case "none": return c.values.every((v) => !has(v));
+          case "all": return c.values.every(has);
+          default: return c.values.some(has);
+        }
+      }
+      default:
+        return true;
+    }
+  }
+
+  const filtered = items.filter((m) => {
+    const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length) {
+      const haystack = [m.model_id, m.display_name ?? "", m.description ?? "", m.provider_name ?? ""]
+        .join(" ")
+        .toLowerCase();
+      if (!terms.every((term) => haystack.includes(term))) return false;
+    }
+    return conditions.every((c) => matchesCondition(m, c));
+  });
+
+  // Keep the old categoryFilterLabel behavior for deleteCategory cleanup below.
+  const filterCategory = conditions.find((c) => c.field === "category")?.values[0] ?? "all";
+
+// Unserved = exposed models whose route resolves to no enabled upstream. The
+// backend computes ``unserved`` with the same logic the clean action deletes,
+// so the count shown in the confirm matches exactly what gets removed.
+const unserved = items.filter((m) => !m.provider && m.unserved === true);
+const cleanable = items.filter((m) => !m.provider && m.unserved === true);
+
+  // Model counts per group for the "manage groups" dialog: the pill answers
+  // "how much lives in here", so it is computed from the full catalog rather
+  // than the filtered view.
   // Group the filtered models by category (manual / provider passthrough /
   // uncategorized), preserving a stable order even when "all" is shown.
   interface CategoryGroup {
@@ -857,21 +938,6 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     return sorted.map((k) => map.get(k)!);
   }, [filtered, categories.data, t]);
 
-  function categoryFilterLabel(): string {
-    if (filterCategory === "all") return t("models.filterAllCategories" as TK);
-    if (filterCategory === "uncategorized")
-      return t("models.filterUncategorized" as TK);
-    if (filterCategory.startsWith("provider:")) {
-      const slug = filterCategory.slice("provider:".length);
-      const name = providerPassthrough.find((p) => p.slug === slug)?.name ?? slug;
-      return `${name} · ${t("models.providerBadge" as TK)}`;
-    }
-    const cat = (categories.data ?? []).find(
-      (c) => String(c.id) === filterCategory,
-    );
-    return cat?.name ?? filterCategory;
-  }
-
   function categoryLabel(catId: string): string {
     if (!catId) return t("models.filterUncategorized" as TK);
     const id = Number(catId);
@@ -911,7 +977,12 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     try {
       await api.del(`/api/models/categories/${category.id}`);
       notify(t("models.categoryDeleted" as TK), category.name, "success");
-      if (filterCategory === String(category.id)) setFilterCategory("uncategorized");
+      if (filterCategory === String(category.id)) {
+        const next = conditions.map((c) =>
+          c.field === "category" ? { ...c, values: ["uncategorized"] } : c,
+        );
+        setEncoded(next.length ? JSON.stringify(next) : "");
+      }
       categories.reload();
       catalog.reload();
     } catch (e) {
@@ -934,19 +1005,6 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
       providersSource.reload();
     } catch (e) {
       notify(t("common.deleteFailed" as TK), e instanceof Error ? e.message : String(e), "error");
-    }
-  }
-
-  function searchFieldLabel(field: SearchField): string {
-    switch (field) {
-      case "id":
-        return t("models.searchFieldId" as TK);
-      case "name":
-        return t("models.searchFieldName" as TK);
-      case "description":
-        return t("models.searchFieldDescription" as TK);
-      default:
-        return t("models.searchFieldAll" as TK);
     }
   }
 
@@ -1413,6 +1471,17 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         }
       />
 
+      <div style={{ marginBottom: 12 }}>
+        <Input
+          size="large"
+          className={styles.search}
+          style={{ width: "100%", fontSize: tokens.fontSizeBase400 }}
+          contentBefore={<SearchRegular />}
+          placeholder={t("models.search" as TK)}
+          {...searchState.inputProps}
+        />
+      </div>
+
       <div className={styles.toolbar}>
         {isStaff ? (
           <Checkbox
@@ -1425,27 +1494,10 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
             )}
           />
         ) : null}
-        <Dropdown
-          aria-label={t("models.searchField" as TK)}
-          style={{ minWidth: 130 }}
-          selectedOptions={[searchField]}
-          value={searchFieldLabel(searchField)}
-          onOptionSelect={(_, d) =>
-            setSearchField((d.optionValue as SearchField) ?? "all")
-          }
-        >
-          <Option value="all">{t("models.searchFieldAll" as TK)}</Option>
-          <Option value="id">{t("models.searchFieldId" as TK)}</Option>
-          <Option value="name">{t("models.searchFieldName" as TK)}</Option>
-          <Option value="description">
-            {t("models.searchFieldDescription" as TK)}
-          </Option>
-        </Dropdown>
-        <Input
-          className={styles.search}
-          contentBefore={<SearchRegular />}
-          placeholder={t("models.search" as TK)}
-          {...searchState.inputProps}
+        <FilterBuilder
+          fields={filterFields}
+          value={conditions}
+          onChange={(next) => setEncoded(next.length ? JSON.stringify(next) : "")}
         />
         <Text size={200} className={styles.dim}>
           {t("models.count" as TK)
@@ -1460,70 +1512,6 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
             )}
           </Button>
         ) : null}
-      </div>
-
-      <div className={styles.toolbar}>
-        <Dropdown
-          aria-label={t("models.filterAvailability" as TK)}
-          style={{ minWidth: 130 }}
-          selectedOptions={[filterAvail]}
-          value={
-            filterAvail === "all"
-              ? t("models.filterAllAvail" as TK)
-              : filterAvail === "available"
-                ? t("common.enabled" as TK)
-                : t("models.unavailableHidden" as TK)
-          }
-          onOptionSelect={(_, d) => setFilterAvail(d.optionValue ?? "all")}
-        >
-          <Option value="all">{t("models.filterAllAvail" as TK)}</Option>
-          <Option value="available">{t("common.enabled" as TK)}</Option>
-          <Option value="hidden">{t("models.unavailableHidden" as TK)}</Option>
-        </Dropdown>
-        <Dropdown
-          aria-label={t("models.filterCategory" as TK)}
-          style={{ minWidth: 150 }}
-          selectedOptions={[filterCategory]}
-          value={categoryFilterLabel()}
-          onOptionSelect={(_, d) => setFilterCategory(d.optionValue ?? "all")}
-        >
-          <Option value="all">{t("models.filterAllCategories" as TK)}</Option>
-          <Option value="uncategorized">{t("models.filterUncategorized" as TK)}</Option>
-          {(categories.data ?? []).map((c) => (
-            <Option key={c.id} value={String(c.id)}>{c.name}</Option>
-          ))}
-          {providerPassthrough.map(({ slug, name }) => {
-            const label = `${name} · ${t("models.providerBadge" as TK)}`;
-            return (
-              <Option key={`provider:${slug}`} value={`provider:${slug}`} text={label}>
-                {label}
-              </Option>
-            );
-          })}
-        </Dropdown>
-        {isStaff && (
-          <MultiSelectFilter
-            ariaLabel={t("models.filterGroup" as TK)}
-            placeholder={t("models.filterAllGroups" as TK)}
-            clearLabel={t("models.filterGroupsClear" as TK)}
-            options={[
-              { value: "unassigned", label: t("models.filterUnassigned" as TK) },
-              ...(roleGroups.data ?? [])
-                .filter((g) => !g.builtin)
-                .map((g) => ({ value: String(g.id), label: g.name })),
-            ]}
-            selected={filterGroups}
-            onChange={setFilterGroups}
-          />
-        )}
-        <MultiSelectFilter<ModelCapability>
-          ariaLabel={t("models.filterCapabilities" as TK)}
-          placeholder={t("models.filterCapabilities" as TK)}
-          clearLabel={t("models.filterCapabilitiesClear" as TK)}
-          options={MODEL_CAPABILITIES.map((cap) => ({ value: cap, label: t(`models.capability_${cap}` as TK) }))}
-          selected={filterCapabilities}
-          onChange={(next) => setCapabilityList([...next])}
-        />
       </div>
 
       {catalog.loading ? (

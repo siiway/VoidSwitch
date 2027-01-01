@@ -803,6 +803,7 @@ const zh: Translations = {
     accessSearch: "搜索身份组…",
     accessNoGroups: "暂无身份组。请在「运维 → 身份组」中创建。",
     accessSaved: "模型访问权限已更新",
+    notFound: "未找到模型：{id}",
     filterProvider: "提供商",
     filterAllProviders: "全部提供商",
     filterAvailability: "可用状态",
