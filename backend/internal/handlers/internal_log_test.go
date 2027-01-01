@@ -219,3 +219,27 @@ func TestAggregatesExcludeInternalRows(t *testing.T) {
 		t.Fatalf("aggregate counted %d rows, want 1", counted)
 	}
 }
+
+// Legacy operator-side rows (written before log_level=5 existed) carry level 0
+// and are recognisable only by their synthetic model name. They must not count
+// as client traffic in aggregates either.
+func TestAggregatesExcludeLegacyInternalRows(t *testing.T) {
+	app := internalLogApp(t)
+	now := time.Now().UTC()
+	rows := []database.RequestLog{
+		{TS: now, Success: true, Model: strPtr("gpt"), LogLevel: services.LogLevelNone, TotalTokens: 10},
+		{TS: now, Success: true, Model: strPtr(services.InternalModelOAuthRefresh), LogLevel: 0, TotalTokens: 99},
+		{TS: now, Success: true, Model: strPtr(services.InternalModelFetchModels), LogLevel: 0},
+	}
+	for i := range rows {
+		if err := app.GDB.Create(&rows[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var counted int64
+	app.GDB.Model(&database.RequestLog{}).
+		Where("ts >= ? AND "+services.InternalLevelExclude, now.Add(-time.Hour)).Count(&counted)
+	if counted != 1 {
+		t.Fatalf("aggregate counted %d rows, want 1", counted)
+	}
+}

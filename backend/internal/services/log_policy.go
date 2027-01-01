@@ -109,8 +109,17 @@ func CapturePolicyFromSettings() CapturePolicy {
 // InternalLevelExclude is the SQL predicate that keeps operator-side rows out of
 // client-traffic aggregates: request counts, tokens and success rates on the
 // dashboard and the Statistics page describe what clients asked for, not what the
-// gateway did on its own behalf.
-var InternalLevelExclude = fmt.Sprintf("log_level <> %d", LogLevelInternal)
+// gateway did on its own behalf. Rows written before the internal log level
+// existed (legacy imports) carry log_level 0: they are recognised by their
+// synthetic model name too, so an old model-list fetch or OAuth refresh never
+// counts as client traffic.
+var InternalLevelExclude = fmt.Sprintf(
+	"log_level <> %d AND (model IS NULL OR model NOT IN ('%s','%s','%s','%s','%s','%s'))",
+	LogLevelInternal,
+	InternalModelOAuthLogin, InternalModelOAuthRefresh,
+	InternalModelOAuthDeviceLogin, InternalModelOAuthDeviceToken,
+	InternalModelFetchModels, InternalModelModelsDevSync,
+)
 
 // LogAccessTier returns the minimum viewer tier for a capture level.
 func LogAccessTier(level int) string {
