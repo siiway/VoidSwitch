@@ -1483,9 +1483,11 @@ export default Plugin.define({
         editor.add({ info: providerInfo(), models });
       });
       // Transform updates the registry, but a picker already open holds the
-      // previous snapshot — reload so labelling and catalog changes land at
-      // once instead of after a restart. Older builds may not expose reload.
+      // previous snapshot — reload the provider and model domains so labelling
+      // and catalog changes land at once instead of after a restart. Older
+      // builds may not expose reload.
       await ctx.provider.reload?.();
+      await ctx.model?.reload?.();
     }
 
     // --------------------------------------------------------------------- //

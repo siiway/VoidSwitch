@@ -203,12 +203,36 @@ export default Plugin.define({
       await runMcp(selected);
     };
 
+    /**
+     * Drop the TUI's cached model/provider lists and re-sync them, so a
+     * catalog sync or display-settings change is visible in the model picker
+     * immediately instead of after a reload. Older builds may not expose the
+     * location collections; fall back to the server-side reload alone.
+     */
+    const refreshModelCaches = async (): Promise<void> => {
+      try {
+        const collection = context.data?.location;
+        if (!collection) return;
+        for (const domain of [collection.model, collection.provider]) {
+          if (!domain) continue;
+          domain.invalidate(context.location);
+          await domain.sync(context.location);
+        }
+      } catch {
+        // The server already reloaded its registry; a cache miss is harmless.
+      }
+    };
+
     /** Apply a labelling change; returns the settings now in effect. */
     const changeDisplay = async (
       patch: Partial<DisplaySettings>,
     ): Promise<DisplaySettings | undefined> => {
       try {
-        return (await callRpc(() => rpc.displaySet(patch))) as DisplaySettings;
+        const next = (await callRpc(
+          () => rpc.displaySet(patch),
+        )) as DisplaySettings;
+        await refreshModelCaches();
+        return next;
       } catch (e) {
         toast(
           `couldn't reach the OpenCode server: ${describeRpcError(e)}`,
@@ -338,6 +362,7 @@ export default Plugin.define({
               const result = (await callRpc(() =>
                 rpc.syncModels({}),
               )) as SyncResult;
+              if (result.ok) await refreshModelCaches();
               toast(result.note, result.ok ? "success" : "error");
               if (!result.ok || !hasMenu) return;
               for (const conflict of result.conflicts ?? []) {
@@ -402,6 +427,7 @@ export default Plugin.define({
                   url: raw.trim(),
                 }),
               )) as SyncResult;
+              if (result.ok) await refreshModelCaches();
               toast(result.note, result.ok ? "success" : "error");
             } catch (e) {
               toast(

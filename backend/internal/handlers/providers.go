@@ -250,6 +250,7 @@ func (a *App) providerUpdate(c *gin.Context) {
 	}
 	oldBase := services.ProviderBaseURL(&p)
 	oldType, oldEnabled := p.Type, p.Enabled
+	oldSlug, wasPassthrough := p.Slug, p.PassthroughEnabled
 	if in.Name != nil && *in.Name != p.Name {
 		var clash int64
 		a.GDB.Model(&database.Provider{}).Where("name = ? AND id <> ?", *in.Name, p.ID).Count(&clash)
@@ -282,6 +283,21 @@ func (a *App) providerUpdate(c *gin.Context) {
 				updates["sync_key_id"] = nil
 			}
 			if err := tx.Model(&database.ProviderCatalogSync{}).Where("provider_id = ?", p.ID).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+		// Turning passthrough off removes its provider group: any metadata rows
+		// created for "slug/exposed" passthrough ids are deleted and the
+		// whitelist is cleared, so the group disappears regardless of whether
+		// any models were listed.
+		if wasPassthrough && !p.PassthroughEnabled {
+			like := oldSlug + "/%"
+			if err := tx.Where("model_id LIKE ?", like).Delete(&database.ExposedModel{}).Error; err != nil {
+				return err
+			}
+			p.PassthroughModels = database.JSONOf([]string{})
+			if err := tx.Model(&database.Provider{}).Where("id = ?", p.ID).
+				Update("passthrough_models", p.PassthroughModels).Error; err != nil {
 				return err
 			}
 		}
