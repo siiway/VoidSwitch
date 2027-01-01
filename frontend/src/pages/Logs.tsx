@@ -362,7 +362,7 @@ function LiveCapControl({
         display: "flex",
         gap: 8,
         alignItems: "center",
-        justifyContent: "flex-end",
+        justifyContent: "flex-start",
         paddingTop: 12,
       }}
     >
@@ -1093,10 +1093,8 @@ function RequestLogs({
         next.unshift(row);
         return next.slice(0, liveLogCap);
       });
-      // Jump to page one so the freshly-arrived rows are visible.
-      if (offset !== 0) setOffset(0);
     },
-    [offset, liveLogCap, conditions],
+    [liveLogCap, conditions],
   );
 
   useLogStream({
@@ -1125,12 +1123,22 @@ function RequestLogs({
   // While live is connected, show ONLY the rows pushed since connect (newest
   // first) — the pre-existing page is stale by definition and would otherwise
   // sit under the live rows. When disconnected, fall back to the fetched page.
-  const allRows = useMemo(() => {
-    if (liveEnabled) {
-      return liveRows.filter((r) => matchesFilterSet(r, conditions));
-    }
-    return logs.data?.items ?? [];
-  }, [liveEnabled, liveRows, logs.data, conditions]);
+  const liveFiltered = useMemo(
+    () => (liveEnabled ? liveRows.filter((r) => matchesFilterSet(r, conditions)) : []),
+    [liveEnabled, liveRows, conditions],
+  );
+  const allRows = useMemo(
+    () => (liveEnabled ? liveFiltered : (logs.data?.items ?? [])),
+    [liveEnabled, liveFiltered, logs.data],
+  );
+  // Live rows are capped in memory by liveLogCap but each page shows one page
+  // of pageSize rows, the same pager as the fetched list: streaming never
+  // renders an unbounded table.
+  const pagedRows = useMemo(() => {
+    if (!liveEnabled) return allRows;
+    return liveFiltered.slice(offset, offset + pageSize);
+  }, [liveEnabled, allRows, liveFiltered, offset, pageSize]);
+  const liveTotal = liveEnabled ? liveFiltered.length : 0;
 
   // Re-render every second while the live stream is connected and any row is
   // still in progress, so the Duration column counts up live; it freezes once
@@ -1661,7 +1669,7 @@ function RequestLogs({
         </div>
       ) : null}
       <div ref={containerRef}>
-      {!allRows.length ? (
+      {!pagedRows.length ? (
         <EmptyState icon={<DocumentRegular />} title={tr((hasFilters ? "common.emptyResults" : "logs.emptyRequests") as TK)} description={tr((hasFilters ? "common.emptyResultsDesc" : "logs.emptyRequestsDesc") as TK)} />
       ) : <DataTable ariaLabel={tr("logs.requests" as TK)} style={columnTableStyle(shownColumns)} stickyHeader pinFirstColumn>
         <colgroup>{shownColumns.map((column) => <col key={column.id} style={{ width: column.width }} />)}</colgroup>
@@ -1721,7 +1729,7 @@ function RequestLogs({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {allRows.map((r) => (
+          {pagedRows.map((r) => (
             <TableRow
               key={r.id}
               data-log-row={r.id}
@@ -1737,17 +1745,38 @@ function RequestLogs({
         </TableBody>
       </DataTable>}
       </div>
-      {liveEnabled ? (
-        <LiveCapControl cap={liveLogCap} onChange={setLiveLogCap} />
-      ) : (
-        <Pager
-          total={data.total}
-          offset={offset}
-          limit={pageSize}
-          onChange={setOffset}
-          onLimitChange={setPageSizePref}
-        />
-      )}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 8,
+        }}
+      >
+        <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+          {liveEnabled ? <LiveCapControl cap={liveLogCap} onChange={setLiveLogCap} /> : null}
+        </div>
+        <div style={{ marginLeft: "auto" }}>
+          {liveEnabled ? (
+            <Pager
+              total={liveTotal}
+              offset={offset}
+              limit={pageSize}
+              onChange={setOffset}
+              onLimitChange={setPageSizePref}
+            />
+          ) : (
+            <Pager
+              total={data.total}
+              offset={offset}
+              limit={pageSize}
+              onChange={setOffset}
+              onLimitChange={setPageSizePref}
+            />
+          )}
+        </div>
+      </div>
 
       {/* Detail modal */}
       <Dialog
