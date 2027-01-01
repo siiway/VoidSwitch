@@ -188,12 +188,6 @@ function StaffDashboard() {
       ) : s ? (
         <InfoGrid>
           <InfoCard to="/providers" label={t("dashboard.providers")} value={s.providers} />
-          <InfoCard
-            to="/providers"
-            label={t("dashboard.activeKeys")}
-            value={s.active_keys}
-            suffix={`/ ${fmt(s.total_keys)}`}
-          />
           <InfoCard to="/users" label={t("dashboard.users")} value={s.users} />
           <InfoCard to="/tokens" label={t("dashboard.voidTokens")} value={fmt(s.tokens)} />
           <InfoCard to="/stats" label={t("dashboard.successRate24h")} value={s.success_rate_24h} suffix="%" />

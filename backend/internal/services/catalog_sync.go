@@ -333,7 +333,19 @@ func SyncProviderCatalog(ctx context.Context, db *gorm.DB, secretKey string, pro
 func safeCatalogError(err error) error {
 	var fe *ModelsFetchError
 	if asModelsFetchError(err, &fe) && fe.Status > 0 {
-		return &ModelsFetchError{Status: fe.Status, Reason: fmt.Sprintf("catalog request failed (HTTP %d)", fe.Status)}
+		// Keep the full diagnostic (endpoint, upstream status, redacted headers
+		// and body preview) so the operator sees why the upstream refused the
+		// sync. The body/headers were already redacted where they were read.
+		return &ModelsFetchError{
+			Endpoint:   fe.Endpoint,
+			Method:     fe.Method,
+			Status:     fe.Status,
+			StatusText: fe.StatusText,
+			Headers:    fe.Headers,
+			Body:       fe.Body,
+			Reason:     fmt.Sprintf("catalog request failed (HTTP %d)", fe.Status),
+			Err:        fe.Err,
+		}
 	}
 	return fmt.Errorf("catalog request failed or returned incomplete data")
 }

@@ -3,11 +3,13 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -398,3 +400,54 @@ func TestModelIDsRoundTripJSON(t *testing.T) {
 }
 
 func strptr(s string) *string { return &s }
+
+// A catalog request the upstream rejects (e.g. 401) must keep the diagnostic
+// detail in both the returned error and the internal request-log row: endpoint,
+// status, redacted request/response headers and a body snippet. Before, the row
+// said only "upstream rejected discovery" with nothing to debug with.
+func TestFetchCatalogReportsRejectedResponseDetails(t *testing.T) {
+	var logBody atomic.Value
+	previous := RecordInternalCall
+	RecordInternalCall = func(c InternalCall) { logBody.Store(c) }
+	t.Cleanup(func() { RecordInternalCall = previous })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Test", "yes")
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	}))
+	defer srv.Close()
+
+	_, err := FetchCatalog(context.Background(), srv.Client(), http.MethodGet, srv.URL+"/models", "sk-secret", constants.ApiStyleOpenAI)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	var fe *ModelsFetchError
+	if !errors.As(err, &fe) {
+		t.Fatalf("error type = %T", err)
+	}
+	if fe.Status != http.StatusUnauthorized || !strings.Contains(fe.Body, "bad key") {
+		t.Fatalf("ModelsFetchError = %+v", fe)
+	}
+	if _, ok := fe.Headers["X-Test"]; !ok {
+		t.Fatalf("headers missing: %v", fe.Headers)
+	}
+	if strings.Contains(err.Error(), "sk-secret") {
+		t.Fatalf("error leaked credential: %v", err)
+	}
+
+	call, ok := logBody.Load().(InternalCall)
+	if !ok {
+		t.Fatal("no internal log call recorded")
+	}
+	if call.StatusCode != http.StatusUnauthorized || call.RespHeaders["X-Test"] != "yes" {
+		t.Fatalf("internal call = %+v", call)
+	}
+	if call.ReqHeaders["authorization"] != "<redacted>" {
+		t.Fatalf("request headers = %v", call.ReqHeaders)
+	}
+	if call.RespBody == nil || !strings.Contains(fmt.Sprint(call.RespBody), "bad key") {
+		t.Fatalf("response body = %v", call.RespBody)
+	}
+}

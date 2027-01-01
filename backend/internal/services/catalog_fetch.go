@@ -63,6 +63,7 @@ func FetchCatalog(ctx context.Context, client *http.Client, method, endpoint, to
 	seen := map[string]bool{}
 	pageURL := endpoint
 	nextURL := ""
+	reqHeaders := catalogRequestHeaders(token, style)
 	for page := 0; page < maxCatalogPages; page++ {
 		if seenPages[pageURL] {
 			return nil, fmt.Errorf("repeated catalog page")
@@ -70,33 +71,40 @@ func FetchCatalog(ctx context.Context, client *http.Client, method, endpoint, to
 		seenPages[pageURL] = true
 		resp, body, headers, err := catalogDo(ctx, client, method, pageURL, token, style)
 		if err != nil {
-			reportCatalog(endpoint, method, start, 0, nil, nil, err.Error())
+			reportCatalog(endpoint, method, start, 0, reqHeaders, nil, nil, err.Error())
 			return nil, err
 		}
+		bodyText := truncateBody(redactSecrets(string(body), token))
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			reportCatalog(endpoint, method, start, resp.StatusCode, nil, nil, "upstream rejected discovery")
+			reason := fmt.Sprintf("upstream returned %d", resp.StatusCode)
+			reportCatalog(endpoint, method, start, resp.StatusCode, reqHeaders, headers,
+				modelListProjection(nil, bodyText), reason)
 			return nil, &ModelsFetchError{
 				Endpoint: pageURL, Method: method,
 				Status: resp.StatusCode, StatusText: resp.Status,
-				Reason: fmt.Sprintf("upstream returned %d", resp.StatusCode),
+				Headers: headers, Body: bodyText, Reason: reason,
 			}
 		}
 		payload := providers.TryJSON(body)
 		if payload == nil {
-			reportCatalog(endpoint, method, start, resp.StatusCode, nil, nil, "invalid catalog")
+			reason := "the response is not the expected JSON model list"
+			reportCatalog(endpoint, method, start, resp.StatusCode, reqHeaders, headers,
+				modelListProjection(nil, bodyText), reason)
 			return nil, &ModelsFetchError{
 				Endpoint: pageURL, Method: method,
 				Status: resp.StatusCode, StatusText: resp.Status,
-				Reason: "the response is not the expected JSON model list",
+				Headers: headers, Body: bodyText, Reason: reason,
 			}
 		}
 		items, ok := modelListItems(payload)
 		if !ok {
-			reportCatalog(endpoint, method, start, resp.StatusCode, headers, modelListProjection(nil, ""), "")
+			reason := "the response has no data/models/result model list"
+			reportCatalog(endpoint, method, start, resp.StatusCode, reqHeaders, headers,
+				modelListProjection(nil, bodyText), reason)
 			return nil, &ModelsFetchError{
 				Endpoint: pageURL, Method: method,
 				Status: resp.StatusCode, StatusText: resp.Status,
-				Headers: headers, Reason: "the response has no data/models/result model list",
+				Headers: headers, Body: bodyText, Reason: reason,
 			}
 		}
 		for _, it := range items {
@@ -135,7 +143,7 @@ func FetchCatalog(ctx context.Context, client *http.Client, method, endpoint, to
 	if nextURL != "" {
 		return nil, fmt.Errorf("catalog pagination limit reached")
 	}
-	reportCatalog(endpoint, method, start, http.StatusOK, nil, modelListProjection(modelIDs(all), ""), "")
+	reportCatalog(endpoint, method, start, http.StatusOK, reqHeaders, nil, modelListProjection(modelIDs(all), ""), "")
 	return &CatalogFetchResult{Items: all, Endpoint: endpoint}, nil
 }
 
@@ -287,12 +295,13 @@ func numberToInt(v any) (int, bool) {
 
 // reportCatalog records one discovery attempt in request_logs under the
 // synthetic fetch-model name so an empty catalog is explainable.
-func reportCatalog(endpoint, method string, start time.Time, status int, respHeaders map[string]string, respBody any, errText string) {
+func reportCatalog(endpoint, method string, start time.Time, status int, reqHeaders, respHeaders map[string]string, respBody any, errText string) {
 	recordInternal(context.Background(), InternalCall{
 		Model:         InternalModelFetchModels,
 		UpstreamStyle: "models",
 		Method:        method,
 		URL:           endpoint,
+		ReqHeaders:    reqHeaders,
 		RespHeaders:   respHeaders,
 		RespBody:      respBody,
 		StatusCode:    status,
@@ -300,4 +309,19 @@ func reportCatalog(endpoint, method string, start time.Time, status int, respHea
 		DurationMs:    float64(time.Since(start).Milliseconds()),
 		Start:         start,
 	})
+}
+
+// catalogRequestHeaders is the request-header projection stored in the internal
+// log: the credential is always masked, the remaining headers are safe to keep.
+func catalogRequestHeaders(token string, style constants.ApiStyle) map[string]string {
+	out := map[string]string{"accept": "application/json"}
+	if token != "" {
+		if style == constants.ApiStyleAnthropic {
+			out["x-api-key"] = "<redacted>"
+			out["anthropic-version"] = anthropicVersion
+		} else {
+			out["authorization"] = "<redacted>"
+		}
+	}
+	return out
 }

@@ -104,9 +104,10 @@ const useStyles = makeStyles({
     ...shorthands.borderBottom("1px", "solid", tokens.colorNeutralStroke2),
   },
   modelPick: {
+    display: "flex",
     minWidth: 0,
-    maxWidth: "360px",
-    flex: 1,
+    maxWidth: "min(360px, 100%)",
+    marginRight: "auto",
     "& input": { minWidth: 0, textOverflow: "ellipsis" },
   },
   mobileActions: {
@@ -887,6 +888,8 @@ function ChatPlayground() {
     <div className={styles.modelPick}>
       <SearchSelect
         clearable={false}
+        width="content"
+        maxWidth="min(360px, 100%)"
         label={t("chat.selectModel" as TK)}
         value={model ? [model] : []}
         onChange={([next]) => next && void changeSettings({ model: next })}

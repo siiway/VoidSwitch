@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { useOverlayMode, usePreference } from "../../lib/prefs";
+import { useRightOverlayStack } from "./overlayStack";
 
 const MIN_DRAWER_WIDTH = 360;
 const DEFAULT_DRAWER_WIDTH = 640;
@@ -89,6 +90,8 @@ export function PreferenceSurface({
   const styles = useStyles();
   const [storedWidth, setStoredWidth] = usePreference<number>("ui.drawerWidth", DEFAULT_DRAWER_WIDTH);
   const [liveWidth, setLiveWidth] = useState<number | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  useRightOverlayStack(mode === "drawer", surfaceRef);
   if (mode !== "drawer") return <Surface {...props} style={style}>{children}</Surface>;
   const styleMax = typeof style?.maxWidth === "number" ? style.maxWidth : undefined;
   const base =
@@ -99,6 +102,7 @@ export function PreferenceSurface({
   return (
     <Surface
       {...props}
+      ref={surfaceRef}
       className={mergeClasses(props.className, styles.drawer)}
       style={{
         ...style,
@@ -204,6 +208,7 @@ export function FormOverlay({
       : width);
   const [warn, setWarn] = useState(0);
   const surface = useRef<HTMLDivElement>(null);
+  useRightOverlayStack(mode === "drawer" && open, surface);
   const lastField = useRef<HTMLElement | null>(null);
   const warning = !!dirty && warn > 0;
   if (warn && (!open || !dirty)) setWarn(0);

@@ -42,6 +42,31 @@ type Options = {
   query?: Record<string, string | number | boolean | string[] | undefined>;
 };
 
+// errorMessage reads a failed response's body once: the JSON `detail` (or
+// `error.message`) when present, otherwise a short text excerpt (an HTML error
+// page / proxy message), so the UI never shows only "Request failed (502)" and
+// hides what the server actually said.
+async function errorMessage(res: Response): Promise<string> {
+  const fallback = `Request failed (${res.status})`;
+  let text = "";
+  try {
+    text = await res.text();
+  } catch {
+    return fallback;
+  }
+  if (!text) return fallback;
+  try {
+    const data = JSON.parse(text) as { detail?: string; error?: { message?: string } };
+    if (typeof data.detail === "string" && data.detail) return data.detail;
+    if (typeof data.error?.message === "string" && data.error.message) return data.error.message;
+  } catch {
+    /* not JSON */
+  }
+  const trimmed = text.replace(/\s+/g, " ").trim();
+  if (!trimmed) return fallback;
+  return `${fallback}: ${trimmed.length > 300 ? trimmed.slice(0, 300) + "…" : trimmed}`;
+}
+
 async function request<T>(path: string, opts: Options = {}): Promise<T> {
   const url = new URL(API_BASE + path);
   if (opts.query) {
@@ -82,14 +107,7 @@ async function request<T>(path: string, opts: Options = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const data = await res.json();
-      message = data.detail || data.error?.message || message;
-    } catch {
-      /* ignore */
-    }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, await errorMessage(res));
   }
 
   if (res.status === 204) return undefined as T;
@@ -127,14 +145,7 @@ async function stream(
   }
 
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const data = await res.json();
-      message = data.detail || data.error?.message || message;
-    } catch {
-      /* ignore */
-    }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, await errorMessage(res));
   }
 
   return res;

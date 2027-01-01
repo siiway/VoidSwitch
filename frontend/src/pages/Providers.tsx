@@ -1174,7 +1174,14 @@ export function Providers() {
                         {p.added_by_name ?? "—"}
                       </>,
                           catalog_state: <>
-                        <Tooltip content={t("providerCatalog.stateHint" as TK)} relationship="label">
+                        <Tooltip
+                          relationship="description"
+                          content={
+                            p.catalog_last_success_at
+                              ? `${t("providerCatalog.lastSuccess" as TK)}: ${new Date(p.catalog_last_success_at).toLocaleString()}`
+                              : t("providerCatalog.stateHint" as TK)
+                          }
+                        >
                           <Button
                             size="small"
                             appearance="transparent"
@@ -1191,7 +1198,6 @@ export function Providers() {
                             ) : null}
                           </Button>
                         </Tooltip>
-                        {p.catalog_last_success_at && <Text block size={200}>{new Date(p.catalog_last_success_at).toLocaleString()}</Text>}
                       </>,
                           enabled: <>
                         <Badge color={p.enabled ? "success" : "subtle"} appearance="filled">

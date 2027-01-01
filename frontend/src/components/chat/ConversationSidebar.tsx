@@ -20,12 +20,14 @@ import {
   DeleteRegular,
   EditRegular,
 } from "@fluentui/react-icons";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatConversation, ChatStorageUsage } from "../../api/types";
 import type { ChatStreamUsage } from "../../lib/chatStream";
 import type { Translations } from "../../i18n/locales/en";
 import { formatBytes } from "../../lib/formatNumber";
 import { ErrorText, Loading, Pager } from "../ui";
+import { useRightOverlayStack } from "../ui/overlayStack";
 
 const useStyles = makeStyles({
   body: {
@@ -179,9 +181,12 @@ export function ConversationSidebar({
   type TK = keyof Translations;
   const lang = i18n.language || "en";
   const close = onMobileClose;
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useRightOverlayStack(!!mobileOpen, drawerRef);
 
   return (
     <OverlayDrawer
+      ref={drawerRef}
       position="end"
       style={{ maxWidth: "calc(100vw - 32px)" }}
       open={!!mobileOpen}
