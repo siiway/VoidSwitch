@@ -12,7 +12,6 @@ import {
 import {
   AddRegular,
   ArrowDownRegular,
-  ArrowLeftRegular,
   ArrowUpRegular,
   DeleteRegular,
   SaveRegular,
@@ -34,10 +33,11 @@ import type {
 import { useAuth } from "../auth/AuthContext";
 import {
   Field,
-ErrorText, Loading, SearchSelect, useAsync, useNotify,
+ErrorText, FormOverlay, Loading, SearchSelect, useAsync, useNotify,
 } from "../components/ui";
 import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
 import type { Translations } from "../i18n/locales/en";
+import { useOverlayMode } from "../lib/prefs";
 
 type TK = keyof Translations;
 type DraftUpstream = RouteUpstream & { pk: string };
@@ -90,16 +90,25 @@ const pct = (value?: number | null) =>
   value == null ? "--" : `${(value <= 1 ? value * 100 : value).toFixed(1)}%`;
 
 export function ModelRoute() {
+  // A thin shim: the route page is gone — opening /models/:id/route now redirects
+  // to /models?route=<id> and the dialog opens there. This component is kept only
+  // so the old URL still resolves during the redirect.
+  const { modelId } = useParams<{ modelId: string }>();
+  const navigate = useNavigate();
+  useEffect(() => {
+    navigate(`/models?route=${encodeURIComponent(modelId ?? "")}`, { replace: true });
+  }, [modelId, navigate]);
+  return null;
+}
+
+/** The model-route editor, rendered as a dialog on the Models page. */
+export function ModelRouteDialog({ modelId, onClose }: { modelId: string; onClose: () => void }) {
   const { t } = useTranslation();
   const styles = useStyles();
   const notify = useNotify();
-  const navigate = useNavigate();
   const { isOwner } = useAuth();
-  const { modelId } = useParams<{ modelId: string }>();
-  // React Router has already decoded the path segment (including an encoded
-  // slash: /models/a%2Fb/route -> "a/b"). Decoding it again would throw on an
-  // id containing a literal "%".
-  const decoded = modelId ?? "";
+  const overlayMode = useOverlayMode();
+  const decoded = modelId;
   const routeData = useAsync<ModelWithRoute | null>(
     () => decoded ? api.get(`/api/models/${encodeURIComponent(decoded)}/route`) : Promise.resolve(null),
     [decoded],
@@ -148,6 +157,33 @@ export function ModelRoute() {
       .sort(([a], [b]) => a - b)
       .map(([, upstreams]) => ({ pk: nextPk(), upstreams })));
   }, [routeData.data, groups]);
+
+  // The form is dirty once any editable field differs from the route as loaded.
+  const dirty =
+    groups != null &&
+    routeData.data?.route != null &&
+    (selectMode !== routeData.data.route.upstream_select_mode ||
+      rankAlgorithm !== routeData.data.route.upstream_rank_algorithm ||
+      maxAttempts !== routeData.data.route.max_upstream_attempts ||
+      allCooled !== routeData.data.route.upstream_all_cooled_behavior ||
+      JSON.stringify(
+        (groups ?? []).map((g) =>
+          g.upstreams
+            .filter((u) => u.provider_id != null)
+            .map(({ pk: _pk, ...u }) => u),
+        ),
+      ) !==
+        JSON.stringify(
+          routeData.data.route.upstreams?.map((u) => ({
+            provider_id: u.provider_id,
+            upstream_model: u.upstream_model,
+            key_pool: u.key_pool,
+            weight: u.weight,
+            enabled: u.enabled,
+            group_position: u.group_position,
+            position: u.position,
+          })) ?? [],
+        ));
 
   const providerIds = useMemo(
     () => [...new Set((groups ?? []).flatMap((group) => group.upstreams).map((entry) => entry.provider_id).filter((id): id is number => id != null))],
@@ -209,7 +245,7 @@ export function ModelRoute() {
     try {
       await api.put(`/api/models/${encodeURIComponent(decoded)}/route`, body);
       notify(t("models.routeSaved" as TK), decoded, "success");
-      navigate("/models");
+      onClose();
     } catch (error) {
       notify(t("common.saveFailed" as TK), error instanceof Error ? error.message : String(error), "error");
     } finally { setSaving(false); }
@@ -224,22 +260,36 @@ export function ModelRoute() {
     }
   }
 
-  if (!decoded) return <ErrorText error={t("models.route" as TK)} />;
-  if (routeData.loading || providers.loading) return <Loading />;
-  if (routeData.error) return <ErrorText error={routeData.error} />;
-  if (providers.error) return <ErrorText error={providers.error} />;
+  if (!decoded) return null;
 
   return (
-    <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
-        <Button appearance="subtle" icon={<ArrowLeftRegular />} onClick={() => navigate("/models")}>{t("common.back" as TK)}</Button>
-        <Text size={600} weight="semibold" as="h1">{t("models.routeTitle" as TK).replace("{id}", decoded)}</Text>
-        <span style={{ flex: 1 }} />
-        <Button appearance="primary" icon={<SaveRegular />} disabled={saving} onClick={save}>
-          {saving ? t("models.routeSaving" as TK) : t("common.save" as TK)}
-        </Button>
-      </div>
-      <Text size={200} block style={{ color: tokens.colorNeutralForeground3, marginBottom: 16 }}>{t("models.routeHint" as TK)}</Text>
+    <FormOverlay
+      open
+      onClose={onClose}
+      title={t("models.routeTitle" as TK).replace("{id}", decoded)}
+      mode={overlayMode}
+      width={760}
+      dirty={dirty}
+      actions={(cancel) => (
+        <>
+          <Button appearance="secondary" onClick={cancel}>
+            {t("common.cancel" as TK)}
+          </Button>
+          <Button appearance="primary" icon={<SaveRegular />} disabled={saving} onClick={save} data-shortcut="save">
+            {saving ? t("models.routeSaving" as TK) : t("common.save" as TK)}
+          </Button>
+        </>
+      )}
+    >
+      {routeData.loading || providers.loading ? (
+        <Loading />
+      ) : routeData.error ? (
+        <ErrorText error={routeData.error} />
+      ) : providers.error ? (
+        <ErrorText error={providers.error} />
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Text size={200} block style={{ color: tokens.colorNeutralForeground3 }}>{t("models.routeHint" as TK)}</Text>
       <div className={styles.settings}>
         <Field label={t("models.upstreamSelectMode" as TK)}>
           <Dropdown selectedOptions={[selectMode]} value={selectMode || t("common.default" as TK)} onOptionSelect={(_, d) => setSelectMode((d.optionValue as UpstreamSelectMode) ?? "")}>
@@ -308,6 +358,8 @@ export function ModelRoute() {
         </div>)}
       </div>
       <Button style={{ marginTop: 16 }} icon={<AddRegular />} onClick={() => setGroups((current) => [...(current ?? []), { pk: nextPk(), upstreams: [] }])}>{t("models.routeAddLayer" as TK)}</Button>
-    </div>
+        </div>
+      )}
+    </FormOverlay>
   );
 }

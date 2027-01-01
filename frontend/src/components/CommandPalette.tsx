@@ -194,7 +194,7 @@ export function useCommandPalette() {
           title: t("palette.modelRoute"),
           subtitle: modelId,
           icon: <BranchRegular />,
-          onRun: () => navigate(`/models/${encodeURIComponent(modelId)}/route`),
+          onRun: () => navigate(`/models?route=${encodeURIComponent(modelId)}`),
         },
         {
           id: "model-detail",

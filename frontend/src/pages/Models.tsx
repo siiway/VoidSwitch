@@ -34,7 +34,6 @@ import {
 import JSON5 from "json5";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
@@ -49,6 +48,7 @@ import type { Translations } from "../i18n/locales/en";
 import { BRAND_KEYS, getBrandIcon, resolveBrandKey } from "../components/brand_icons";
 import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
 import type { UpstreamChoice } from "../components/UpstreamPicker";
+import { ModelRouteDialog } from "./ModelRoute";
 import {
   Field,
 EmptyState,
@@ -413,7 +413,6 @@ export function Models() {
   const styles = useStyles();
   const notify = useNotify();
   const confirm = useConfirm();
-  const navigate = useNavigate();
   const { isStaff, isOwner } = useAuth();
   const catalog = useAsync<ModelEntry[]>(() => api.get("/api/models"));
   const roleGroups = useAsync<RoleGroup[]>(() =>
@@ -445,6 +444,9 @@ export function Models() {
   // The model whose details are open, by `model_id`, in the URL.
   const [detailId, setDetailId] = useQueryState("model", "");
   const [editId, setEditId] = useQueryState("edit", "");
+  // The model whose route editor is open, by `model_id` (opened via
+  // /models?route=<id>, which /models/:id/route now redirects to).
+  const [routeId, setRouteId] = useQueryState("route", "");
   const items = catalog.data ?? [];
   const detail = useMemo(
     () => items.find((m) => m.model_id === detailId) ?? null,
@@ -1608,7 +1610,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                             if (!isStaff) return;
                             const rowActions: RowAction[] = [
                               ...(!m.provider
-                                ? [{ id: "route", label: t("models.route" as TK), icon: <ArrowRoutingRegular />, onRun: () => navigate(`/models/${encodeURIComponent(m.model_id)}/route`) }]
+                                ? [{ id: "route", label: t("models.route" as TK), icon: <ArrowRoutingRegular />, onRun: () => setRouteId(m.model_id) }]
                                 : []),
                               { id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(m) },
                               { id: "access", label: t("models.access" as TK), icon: <PeopleTeamRegular />, onRun: () => openGroupEdit(m) },
@@ -1764,7 +1766,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                                     size="small"
                                     appearance="subtle"
                                     icon={<ArrowRoutingRegular />}
-                                    onClick={() => navigate(`/models/${encodeURIComponent(m.model_id)}/route`)}
+                                    onClick={() => setRouteId(m.model_id)}
                                     aria-label={t("models.route" as TK)}
                                   />
                                 </Tooltip>
@@ -2839,12 +2841,16 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
           setDetail(null);
           openGroupEdit(m);
         }}
-        onRoute={(m) => navigate(`/models/${encodeURIComponent(m.model_id)}/route`)}
+        onRoute={(m) => setRouteId(m.model_id)}
         onDelete={(m) => {
           setDetail(null);
           void remove(m);
         }}
       />
+
+      {routeId ? (
+        <ModelRouteDialog modelId={routeId} onClose={() => setRouteId("")} />
+      ) : null}
     </div>
   );
 }
