@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chatLinkFor } from "../src/pages/Logs";
+import { chatLinkFor } from "../src/components/RequestDetailDialog";
 import type { RequestLog } from "../src/api/types";
 
 const base = {

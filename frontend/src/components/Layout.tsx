@@ -38,7 +38,7 @@ import {
   type SideNavGroup,
 } from "@siiway/ui-react";
 import { useEffect, useMemo, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
 import { useOverlayModePreference } from "../lib/prefs";
@@ -52,6 +52,7 @@ import { CommandPalette, useCommandPalette } from "./CommandPalette";
 import { ConfirmProvider, ToastProvider } from "./ui/feedback";
 import { RowActionsProvider } from "./ui/RowActionsMenu";
 import { useCopy } from "./ui/copy";
+import { RequestDetailDialog } from "./RequestDetailDialog";
 
 const COLLAPSE_KEY = "voidswitch.nav.collapsed";
 const RAIL_WIDTH = 56;
@@ -283,6 +284,25 @@ function LayoutContent() {
   const [overlayMode, setOverlayMode] = useOverlayModePreference();
   const { config } = useSiteConfig();
   const location = useLocation();
+  const navigate = useNavigate();
+  // The global request-detail dialog: any page can open it via ?request=<id>
+  // or ?debug_request=<id>. Parse both here so the Logs page and every other
+  // page share one dialog, decoupled from the Logs table.
+  const reqParams = new URLSearchParams(location.search);
+  const requestParam = reqParams.get("request");
+  const debugRequestParam = reqParams.get("debug_request");
+  const globalRequestId =
+    requestParam != null && /^\d+$/.test(requestParam) ? Number(requestParam)
+    : debugRequestParam != null && /^\d+$/.test(debugRequestParam) ? Number(debugRequestParam)
+    : null;
+  const globalRequestDebug = debugRequestParam != null && /^\d+$/.test(debugRequestParam);
+  const closeGlobalRequest = () => {
+    const next = new URLSearchParams(location.search);
+    next.delete("request");
+    next.delete("debug_request");
+    const qs = next.toString();
+    navigate({ search: qs ? `?${qs}` : "" }, { replace: true });
+  };
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useCollapsed();
@@ -597,6 +617,13 @@ function LayoutContent() {
         </AppShell>{" "}
         <AnnouncementsPopup />
         <CommandPalette {...palette} />
+        {(isStaff || isRoleGroupAdmin) && (
+          <RequestDetailDialog
+            requestId={globalRequestId}
+            debug={globalRequestDebug}
+            onClose={closeGlobalRequest}
+          />
+        )}
     </>
   );
 }

@@ -7,7 +7,6 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
-  OverlayDrawer,
   Input,
   MessageBar,
   MessageBarBody,
@@ -26,12 +25,8 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowEnterRegular,
-  ArrowDownloadRegular,
   BugRegular,
-  ChevronDownRegular,
-  ChevronRightRegular,
   ChatRegular,
-  CopyRegular,
   EyeRegular,
   HistoryRegular,
   DocumentRegular,
@@ -43,7 +38,7 @@ import {
 } from "@fluentui/react-icons";
 import type { BadgeProps } from "@fluentui/react-components";
 import { useCanvasClass } from "@siiway/ui-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
@@ -65,8 +60,6 @@ import type {
   Page,
   RequestFilterOptions,
   RequestLog,
-  RequestLogAttempt,
-  RequestLogDetail,
 } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
 import {
@@ -95,15 +88,12 @@ import {
   Pager,
   UserHandle,
   formatDate,
-  formatDateMs,
   useAsync,
   useConfirm,
   useNotify,
   useCellClasses,
-  CopyableCode,
-  CopyField,
-  CopyIdTrigger,
-  CopyButton,
+  RequestDetailDialog,
+  chatLinkFor,
 } from "../components/ui";
 import {
   useLiveLogCap,
@@ -478,10 +468,6 @@ function overlaySurface(mode: OverlayMode, maxWidth = 640): CSSProperties {
 /** Strip credentials embedded in a proxy/egress URL ("scheme://user:pass@host"
  *  → "scheme://host"). The backend already redacts what it stores, but a legacy
  *  row or an old cache can still carry userinfo; never display a password. */
-function redactProxyUrl(raw: string): string {
-  return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/\s"'@]*@/i, "$1");
-}
-
 /** A stored column layout; anything unreadable falls back to the defaults. */
 function parseColumnLayout(raw: string): ColumnLayout | undefined {
   try {
@@ -933,18 +919,7 @@ function truncateIp(ip: string): string {
   return ip.length > MAX_IP_CHARS ? `${ip.slice(0, MAX_IP_CHARS)}…` : ip;
 }
 
-export function chatLinkFor(r: RequestLog, isOwner: boolean, currentUserId?: number): string | null {
-  if (r.conversation_id == null || r.chat_available === false) return null;
-  if (!isOwner && r.chat_user_id !== currentUserId) return null;
-  const params = new URLSearchParams();
-  params.set("conversation", String(r.conversation_id));
-  if (r.message_id != null) params.set("message", String(r.message_id));
-  if (isOwner && r.chat_user_id != null && r.chat_user_id !== currentUserId) {
-    params.set("user_id", String(r.chat_user_id));
-  }
-  params.set("request_log_id", String(r.id));
-  return `/chat?${params.toString()}`;
-}
+
 
 function RequestLogs({
   refreshKey,
@@ -955,7 +930,7 @@ function RequestLogs({
 }) {
   const { t: tr } = useTranslation();
   type TK = keyof Translations;
-  const { user, isOwner, isStaff: isStaffView, isRoleGroupAdmin: isRoleGroupAdminView } = useAuth();
+  const { user, isOwner, isStaff: isStaffView } = useAuth();
   const navigate = useNavigate();
   const hl = useHighlightStyles();
   const cellStyles = useFilterStyles();
@@ -963,7 +938,6 @@ function RequestLogs({
   const notify = useNotify();
   const [liveLogCap, setLiveLogCap] = useLiveLogCap();
   const { config: site } = useSiteConfig();
-  const overlayMode = useOverlayMode();
   const canvasClass = useCanvasClass();
   const [pageSizePref, setPageSizePref] = usePageSize("logs.requests.pageSize");
   const pageSize = Math.max(1, pageSizePref ?? site.logs_page_size ?? DEFAULT_PAGE);
@@ -1033,39 +1007,6 @@ function RequestLogs({
     "info",
     queryEnum(["info", "debug"] as const, "info"),
   );
-  const [detailLog, setDetailLog] = useState<RequestLogDetail | null>(null);
-  const [detailExport, setDetailExport] = useState<{ id: number; text: string } | null>(null);
-  const [detailExportFailed, setDetailExportFailed] = useState(false);
-  const [detailExportRetry, setDetailExportRetry] = useState(0);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailMode, setDetailMode] = useState<"info" | "debug">("info");
-  // Guard against a detail fetch resolving after the dialog was closed (or a
-  // different row opened): only the latest request may populate the dialog.
-  const detailReqRef = useRef<{ id: number; mode: "info" | "debug" } | null>(null);
-
-  useEffect(() => {
-    setDetailExport(null);
-    setDetailExportFailed(false);
-    if (detailLog == null || detailLog.id !== detailId || !(isStaffView || isRoleGroupAdminView)) return;
-    const controller = new AbortController();
-    const id = detailLog.id;
-    const token = getToken();
-    void fetch(`${API_BASE}/api/admin/logs/requests/${id}/download`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      cache: "no-store",
-      signal: controller.signal,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload: unknown = await response.json();
-      if (!controller.signal.aborted) setDetailExport({ id, text: JSON.stringify(payload, null, 2) });
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) {
-        setDetailExportFailed(true);
-        notify(tr("logs.copyFailed" as TK), error instanceof Error ? error.message : String(error), "error");
-      }
-    });
-    return () => controller.abort();
-  }, [detailId, detailLog?.id, isStaffView, isRoleGroupAdminView, detailExportRetry]);
 
   // The committed filter set and the order are sent to the server, which
   // filters and sorts the whole match before cutting the page, so a page is
@@ -1242,13 +1183,10 @@ function RequestLogs({
   }
 
   function closeDetail() {
-    detailReqRef.current = null;
-    setDetailLog(null);
     setDetailId(null);
-    setDetailMode("info");
   }
 
-  async function openRequestById(mode: "info" | "debug") {
+  function openRequestById(mode: "info" | "debug") {
     const id = Number(goToId.trim());
     if (!Number.isInteger(id) || id <= 0) return;
     const next = new URLSearchParams(searchParams);
@@ -1258,110 +1196,12 @@ function RequestLogs({
     setSearchParams(next, { replace: true, preventScrollReset: true });
   }
 
-  // Loads the detail for `id` into the dialog. The URL is the source of
-  // truth for which row is open, so this is also what a shared link runs.
-  async function loadDetail(id: number, mode: "info" | "debug") {
-    const reqId = { id, mode };
-    detailReqRef.current = reqId;
-    setDetailLoading(true);
-    setDetailMode(mode);
-    try {
-      const detail = await api.get<unknown>(`/api/admin/logs/requests/${id}`);
-      if (detailReqRef.current !== reqId) return;
-      if (!isRequestLog(detail)) throw new Error("unexpected log-detail shape");
-      if (mode === "debug" && !isStaffView) {
-        notify(tr("logs.debugNotAvailable" as TK), `#${id}`, "warning");
-        return;
-      }
-      setDetailLog(detail as RequestLogDetail);
-    } catch (e) {
-      if (detailReqRef.current !== reqId) return;
-      notify(
-        tr("logs.requestNotFound" as TK),
-        e instanceof Error ? e.message : String(e),
-        "warning",
-      );
-    } finally {
-      if (detailReqRef.current === reqId) setDetailLoading(false);
-    }
-  }
-
-  async function loadRowDetail(r: RequestLog, mode: "info" | "debug") {
-    const reqId = { id: r.id, mode };
-    detailReqRef.current = reqId;
-    setDetailLoading(true);
-    setDetailMode(mode);
-    try {
-      const d = await api.get<unknown>(`/api/admin/logs/requests/${r.id}`);
-      if (detailReqRef.current !== reqId) return; // stale — dialog closed / re-opened
-      // Validate the shape at the boundary rather than trusting a blind cast, so
-      // an API change surfaces as a controlled fallback instead of a broken
-      // object rendered downstream.
-      if (!isRequestLog(d)) throw new Error("unexpected log-detail shape");
-      setDetailLog(d as RequestLogDetail);
-    } catch {
-      if (detailReqRef.current !== reqId) return;
-      // Fallback to the row we already have. RequestLogDetail only adds optional
-      // fields on top of RequestLog, so the row is a valid (if sparse) detail —
-      // no unsafe cast needed.
-      setDetailLog({ ...r });
-    } finally {
-      if (detailReqRef.current === reqId) setDetailLoading(false);
-    }
-  }
-
-  // Which dialog is open comes from the URL. When `detail` names a row
-  // that's on the page, its own data seeds the dialog at once and the full
-  // detail follows; otherwise the detail is fetched by id.
-  useEffect(() => {
-    if (detailId == null) return;
-    const mode = detailModeParam;
-    const row = (logs.data?.items ?? []).find((r) => r.id === detailId);
-    if (row) void loadRowDetail(row, mode);
-    else void loadDetail(detailId, mode);
-    // Runs when the URL's detail changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detailId, detailModeParam]);
-
   function openDetail(r: RequestLog, mode: "info" | "debug") {
-    setDetailMode(mode);
     const next = new URLSearchParams(searchParams);
     next.set("detail", String(r.id));
     if (mode === "debug") next.set("mode", "debug");
     else next.delete("mode");
     setSearchParams(next, { replace: true, preventScrollReset: true });
-  }
-
-  async function downloadDetail() {
-    if (!detailLog) return;
-    const payload = await fetchDetailExport(detailLog.id);
-    if (payload == null) return;
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `voidswitch-request-${detailLog.id}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  /**
-   * Fetch the server's redacted export for one request log. Copy and download
-   * share it so the clipboard never holds more than the file does.
-   */
-  async function fetchDetailExport(id: number): Promise<unknown | null> {
-    const token = getToken();
-    const response = await fetch(
-      `${API_BASE}/api/admin/logs/requests/${id}/download`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" },
-    );
-    if (!response.ok) {
-      notify(tr("logs.downloadFailed" as TK), `HTTP ${response.status}`, "error");
-      return null;
-    }
-    return response.json();
   }
 
   /**
@@ -1567,7 +1407,6 @@ function RequestLogs({
                 size="small"
                 appearance="subtle"
                 icon={<InfoRegular />}
-                disabled={detailLoading}
                 aria-label={tr("logs.viewDetail" as TK)}
                 onClick={() => openDetail(r, "info")}
               />
@@ -1582,7 +1421,6 @@ function RequestLogs({
                   size="small"
                   appearance="subtle"
                   icon={<BugRegular />}
-                  disabled={detailLoading}
                   aria-label={tr("logs.viewDebug" as TK)}
                   onClick={() => openDetail(r, "debug")}
                 />
@@ -1614,170 +1452,6 @@ function RequestLogs({
   if (logs.error) return <ErrorText error={logs.error} />;
   const data = logs.data;
   if (!data) return null;
-
-  const detailDialogBody = (insideDrawer: boolean) => (
-    <>
-
-            <DialogTitle>
-              <CopyIdTrigger id={`#${detailLog?.id ?? ""}`} label={tr("common.copy" as TK)}>
-                {tr("logs.requestDetailTitle" as TK).replace("{id}", String(detailLog?.id ?? ""))}
-              </CopyIdTrigger>
-              {detailMode === "debug" ? (
-                <Badge color="warning" appearance="tint" style={{ marginLeft: 8 }}>debug</Badge>
-              ) : null}
-            </DialogTitle>
-            <DialogContent style={insideDrawer ? { overflowY: "auto", flex: "1 1 auto", minHeight: 0 } : undefined}>
-              {detailLog && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12, fontFamily: tokens.fontFamilyBase }}>
-                  {/* Summary grid */}
-                  <div className={styles.detailGrid}>
-                    <DetailRow label={tr("logs.time" as TK)} value={formatDate(detailLog.ts)} />
-                    <DetailRow label={tr("logs.startedAt" as TK)} value={detailLog.started_at ? formatDateMs(detailLog.started_at) : "—"} />
-                    {detailLog.finished_at ? <DetailRow label={tr("logs.finishedAt" as TK)} value={formatDateMs(detailLog.finished_at)} /> : null}
-                    {detailLog.first_token_ms != null ? <DetailRow label={tr("logs.colTtft" as TK)} value={`${Math.round(detailLog.first_token_ms)}ms`} /> : null}
-                    <DetailRow label={tr("logs.colDuration" as TK)} value={formatDuration(requestDurationMs(detailLog, Date.now(), liveEnabled))} />
-                    {detailLog.latency_ms != null ? (
-                      <DetailRow
-                        label={tr("logs.connectTime" as TK)}
-                        value={`${Math.round(detailLog.latency_ms)}ms`}
-                      />
-                    ) : null}
-                    <DetailRow
-                      label={tr("logs.colReqStatus" as TK)}
-                      value={
-                        detailLog.req_status
-                          ? tr(REQ_STATUS_LABEL[detailLog.req_status] ?? "")
-                          : "—"
-                      }
-                    />
-                    <DetailRow label={tr("logs.colClientIp" as TK)} value={detailLog.client_ip ?? "—"} />
-                    <DetailRow
-                      label={tr("logs.user" as TK)}
-                      value={
-                        detailLog.user_nickname
-                          ? `${detailLog.user_name ?? detailLog.user_sub ?? "—"} (${detailLog.user_nickname})`
-                          : detailLog.user_name ?? detailLog.user_sub ?? "—"
-                      }
-                    />
-                    <DetailRow
-                      label={tr("logs.token" as TK)}
-                      value={
-                        detailLog.token_name ??
-                        (detailLog.token_id != null ? `#${detailLog.token_id}` : "—")
-                      }
-                    />
-                    <DetailRow label={tr("logs.model" as TK)} value={detailLog.model ?? "—"} />
-                    <DetailRow label={tr("logs.route" as TK)} value={`${detailLog.inbound_style ?? "?"}→${detailLog.upstream_style ?? "?"}`} />
-                    <DetailRow label={tr("logs.stream" as TK)} value={detailLog.stream ? "yes" : "no"} />
-                    <DetailRow label={tr("logs.tries" as TK)} value={String(detailLog.attempts)} />
-                    <DetailRow label={tr("logs.userAgent" as TK)} value={detailLog.user_agent ?? "—"} />
-                    <DetailRow label={tr("logs.opencodePlugin" as TK)} value={detailLog.opencode_plugin ?? "—"} />
-                    {detailLog.conversation_id != null ? (
-                      <DetailRow
-                        label={tr("chatLink.open" as TK)}
-                        value={
-                          chatLinkFor(detailLog, isOwner, user?.id)
-                            ? chatLinkFor(detailLog, isOwner, user?.id) ?? "—"
-                            : tr("chatLink.unavailable" as TK)
-                        }
-                      />
-                    ) : null}
-                  </div>
-                  {detailLog.conversation_id != null && chatLinkFor(detailLog, isOwner, user?.id) ? (
-                    <Button
-                      appearance="secondary"
-                      icon={<ChatRegular />}
-                      onClick={() => navigate(chatLinkFor(detailLog, isOwner, user?.id) ?? "")}
-                    >
-                      {tr("chatLink.open" as TK)}
-                    </Button>
-                  ) : null}
-
-                  {detailLog.error && (
-                    <div>
-                      <Text size={200} weight="semibold" block style={{ color: tokens.colorPaletteRedForeground1, marginBottom: 2 }}>
-                        {tr("logs.error" as TK)}
-                      </Text>
-                      <Text size={200} block style={{ color: tokens.colorPaletteRedForeground1, fontFamily: tokens.fontFamilyMonospace, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
-                        {detailLog.error}
-                      </Text>
-                    </div>
-                  )}
-
-                  {/* Exactly one attempt trail per dialog. The debug view's copy
-                      is a strict superset of the summary (chain + headers, plus
-                      bodies for owners), so rendering both only repeated the
-                      same rows. */}
-                  {(() => {
-                    const isDebug = detailMode === "debug";
-                    // A row whose debug detail is withheld (an operator-side row
-                    // an admin may see, or a level-1 client row) still has the
-                    // always-visible chain, so fall back to it rather than
-                    // claiming there is nothing.
-                    const attempts = isDebug
-                      ? (detailLog.debug_attempts ?? detailLog.attempts_summary)
-                      : detailLog.attempts_summary;
-                    if (!attempts || attempts.length === 0) {
-                      return isDebug ? (
-                        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                          {tr("logs.attemptsEmpty" as TK)}
-                        </Text>
-                      ) : null;
-                    }
-                    return (
-                      <div
-                        style={
-                          isDebug
-                            ? {
-                                borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-                                paddingTop: 8,
-                              }
-                            : undefined
-                        }
-                      >
-                        {isDebug ? (
-                          <Text size={200} weight="semibold" block style={{ marginBottom: 8 }}>
-                            {tr("logs.debugData" as TK)}
-                          </Text>
-                        ) : null}
-                        <AttemptTrail attempts={attempts} showBodies={isDebug && isOwner} />
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </DialogContent>
-            <DialogActions>
-              {(isStaffView || isRoleGroupAdminView) && detailLog ? (
-                <>
-                  <Tooltip content={tr("logs.copyJsonHint" as TK)} relationship="description">
-                    <CopyButton
-                      key={detailLog.id}
-                      appearance="subtle"
-                      icon={<CopyRegular />}
-                      text={detailExport?.id === detailLog.id ? detailExport.text : ""}
-                      disabled={detailExport?.id !== detailLog.id || detailLog.id !== detailId}
-                    >
-                      {tr("logs.copyJson" as TK)}
-                    </CopyButton>
-                  </Tooltip>
-                  <Button
-                    appearance="subtle"
-                    style={{ display: detailExportFailed ? "inline-flex" : "none" }}
-                    onClick={() => setDetailExportRetry((value) => value + 1)}
-                  >{tr("common.retry" as TK)}</Button>
-                  <Button appearance="subtle" icon={<ArrowDownloadRegular />} onClick={() => void downloadDetail()}>
-                    {tr("logs.downloadJson" as TK)}
-                  </Button>
-                </>
-              ) : null}
-              <Button appearance="primary" onClick={closeDetail}>
-                {tr("common.close" as TK)}
-              </Button>
-            </DialogActions>
-              </>
-  );
-
 
   return (
     <>
@@ -1814,7 +1488,7 @@ function RequestLogs({
             <Button
               appearance="subtle"
               icon={<InfoRegular />}
-              disabled={!goToId.trim() || detailLoading}
+              disabled={!goToId.trim()}
               onClick={() => void openRequestById("info")}
               aria-label={tr("logs.viewDetail" as TK)}
             />
@@ -1823,7 +1497,7 @@ function RequestLogs({
             <Button
               appearance="subtle"
               icon={<BugRegular />}
-              disabled={!goToId.trim() || detailLoading || !isStaffView}
+              disabled={!goToId.trim() || !isStaffView}
               onClick={() => void openRequestById("debug")}
               aria-label={tr("logs.viewDebug" as TK)}
             />
@@ -1977,318 +1651,16 @@ function RequestLogs({
         </div>
       </div>
 
-      {/* Detail modal: the same Dialog in popup mode, a right-hand OverlayDrawer
-          (slide-in) in drawer mode. */}
-      {overlayMode === "drawer" ? (
-        <OverlayDrawer
-          open={detailLog !== null}
-          onOpenChange={(_: unknown, d: { open: boolean }) => {
-            if (!d.open) closeDetail();
-          }}
-          position="end"
-          size="medium"
-          style={{ width: "min(820px, 100vw)", maxWidth: "100vw", height: "100dvh", maxHeight: "100dvh", padding: tokens.spacingHorizontalXXL, boxSizing: "border-box" } as CSSProperties}
-          backdrop={{ style: { backgroundColor: tokens.colorBackgroundOverlay } }}
-        >
-          {detailLog ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM, height: "100%", minHeight: 0 }}>
-              {detailDialogBody(true)}
-            </div>
-          ) : null}
-        </OverlayDrawer>
-      ) : (
-      <Dialog
-        open={detailLog !== null}
-        onOpenChange={(_, d) => {
-          if (!d.open) closeDetail();
-        }}
-      >
-        <DialogSurface style={overlaySurface(overlayMode, 820)}>
-          <DialogBody>{detailDialogBody(false)}</DialogBody>
-        </DialogSurface>
-      </Dialog>
-      )}
-    </>
-  );
-}
-
-// A labelled value in the dialog, copied by the button at its end.
-function DetailRow({ label, value }: { label: string; value: string }) {
-  return <CopyField label={label} value={value} copyValue={value === "—" ? "" : value} />;
-}
-
-function CodeBlock({ label, value }: { label: string; value: unknown }) {
-  if (value == null) return null;
-  const str = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  if (!str || str === "{}" || str === "null") return null;
-  return (
-    <div style={{ marginBottom: 6 }}>
-      <Text size={200} weight="semibold" block style={{ color: tokens.colorNeutralForeground3, marginBottom: 2 }}>
-        {label}
-      </Text>
-      <CopyableCode
-        text={str}
-        language={typeof value === "string" ? undefined : "JSON"}
-        maxHeight={240}
+      {/* The request-detail dialog is now a shared, page-independent component
+          (RequestDetailDialog) mounted once in Layout. The Logs page drives it
+          through the URL's `detail`/`mode` params, which it forwards to the
+          global `request`/`debug_request` params. */}
+      <RequestDetailDialog
+        requestId={detailId}
+        debug={detailModeParam === "debug"}
+        onClose={closeDetail}
       />
-    </div>
-  );
-}
-
-function AttemptTrail({
-  attempts,
-  showBodies = false,
-}: {
-  attempts: RequestLogAttempt[];
-  // Owner-only: request/response bodies inside each attempt entry. Headers
-  // are shown to staff and above; the backend strips bodies for non-owners.
-  showBodies?: boolean;
-}) {
-  const { t } = useTranslation();
-  const styles = useStyles();
-  type TK = keyof Translations;
-  // Collapsed by default. Each attempt card expands independently. The detail
-  // wrapper is display-toggled rather than conditionally mounted so a Dialog's
-  // FocusTrapZone never re-focuses when an attempt opens.
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const toggle = (key: string) =>
-    setOpen((prev) => ({ ...prev, [key]: !prev[key] }));
-  const onKey = (key: string) => (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      toggle(key);
-    }
-  };
-
-  const cardStyle = {
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: 8,
-  } as const;
-  const headerStyle = {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 8,
-    cursor: "pointer",
-  } as const;
-
-  return (
-    <div style={{ marginTop: 8 }}>
-      <Text
-        size={200}
-        weight="semibold"
-        block
-        style={{ color: tokens.colorNeutralForeground3, marginBottom: 4 }}
-      >
-        {t("logs.attempts" as TK)} ({attempts.length})
-      </Text>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {attempts.map((a, i) => {
-          const key = String(a.attempt ?? i);
-          const expanded = !!open[key];
-          const chevron = expanded ? <ChevronDownRegular /> : <ChevronRightRegular />;
-          const route = a.proxy_url
-            ? redactProxyUrl(a.proxy_url)
-            : a.local_address
-              ? redactProxyUrl(a.local_address)
-              : a.route_type;
-          const detailStyle = { display: expanded ? "block" : "none", marginTop: 6 };
-
-          if (a.skipped) {
-            return (
-              <div key={key} style={cardStyle}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => toggle(key)}
-                  onKeyDown={onKey(key)}
-                  style={headerStyle}
-                >
-                  {chevron}
-                  <Badge appearance="tint" color="informative">
-                    #{a.attempt ?? i + 1}
-                  </Badge>
-                  <Badge appearance="filled" color="warning">
-                    {t("logs.skipped" as TK)}
-                  </Badge>
-                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                    {a.provider ?? "—"}
-                    {a.upstream_model ? ` · ${a.upstream_model}` : ""}
-                    {a.pool ? ` · pool ${a.pool}` : ""}
-                  </Text>
-                </div>
-                <div style={detailStyle}>
-                  {route ? <Text size={200} block style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace }}>{route}</Text> : null}
-                  {a.error ? (
-                    <Text
-                      size={200}
-                      block
-                      style={{
-                        color: tokens.colorPaletteYellowForeground1,
-                        fontFamily: tokens.fontFamilyMonospace,
-                        marginTop: 4,
-                      }}
-                    >
-                      {a.error}
-                    </Text>
-                  ) : null}
-                </div>
-              </div>
-            );
-          }
-          const ok =
-            !a.network_error &&
-            a.status_code != null &&
-            a.status_code >= 200 &&
-            a.status_code < 300;
-          const statusLabel = a.network_error
-            ? t("logs.networkError" as TK)
-            : (a.status_code ?? "ERR");
-          const policyDetails = [
-            a.original_classification && a.final_classification
-              ? `${a.original_classification} → ${a.final_classification}`
-              : a.final_classification,
-            a.policy_action,
-            a.provenance,
-            a.matched_rule_name
-              ? `${t("logs.matchedRule" as TK)}: ${a.matched_rule_name}`
-              : null,
-          ].filter(Boolean).join(" · ");
-          return (
-            <div key={key} style={cardStyle}>
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => toggle(key)}
-                onKeyDown={onKey(key)}
-                style={headerStyle}
-              >
-                {chevron}
-                <Badge appearance="tint" color="informative">
-                  #{a.attempt ?? i + 1}
-                </Badge>
-                <Badge appearance="filled" color={ok ? "success" : "danger"}>
-                  {statusLabel}
-                </Badge>
-                {a.error_class ? (
-                  <Badge appearance="outline">{a.error_class}</Badge>
-                ) : null}
-                {a.cancel_source ? (
-                  <Badge appearance="tint" color={a.cancel_source === "client" ? "informative" : "warning"}>
-                    {a.cancel_source === "client"
-                      ? t("logs.cancelClient" as TK)
-                      : t("logs.cancelServer" as TK)}
-                  </Badge>
-                ) : null}
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {a.provider ?? "—"}
-                  {a.upstream_model ? ` · ${a.upstream_model}` : ""}
-                  {a.key_preview ? ` · ${a.key_preview}` : ""}
-                  {a.duration_ms != null ? ` · ${Math.round(a.duration_ms)}ms` : ""}
-                </Text>
-              </div>
-              <div style={detailStyle}>
-                <div className={styles.detailGrid}>
-                  <DetailRow label={t("logs.status" as TK)} value={String(statusLabel)} />
-                  <DetailRow label={t("logs.provider" as TK)} value={a.provider ?? "—"} />
-                  {a.upstream_model ? <DetailRow label={t("logs.modelRoute" as TK)} value={a.upstream_model} /> : null}
-                  {a.key_preview ? <DetailRow label={t("logs.key" as TK)} value={a.key_preview} /> : null}
-                  {route ? <DetailRow label={t("logs.proxy" as TK)} value={route} /> : null}
-                  {a.connect_ms != null ? (
-                    <DetailRow
-                      label={t("logs.connectTime" as TK)}
-                      value={`${Math.round(a.connect_ms)}ms`}
-                    />
-                  ) : null}
-                  {a.duration_ms != null ? <DetailRow label={t("logs.latency" as TK)} value={`${Math.round(a.duration_ms)}ms`} /> : null}
-                  {a.total_tokens ? (
-                    <DetailRow
-                      label={t("logs.tokens" as TK)}
-                      value={`${formatGrouped(a.prompt_tokens ?? 0, i18n.language || "en")}+${formatGrouped(a.completion_tokens ?? 0, i18n.language || "en")}=${formatGrouped(a.total_tokens, i18n.language || "en")}`}
-                    />
-                  ) : null}
-                  {a.pool ? <DetailRow label={t("logs.pool" as TK)} value={a.pool} /> : null}
-                </div>
-                {policyDetails ? (
-                  <Text size={200} block style={{ color: tokens.colorNeutralForeground3, marginBottom: 4 }}>
-                    {t("logs.policyDecision" as TK)}: {policyDetails}
-                    {a.protected_repeat_used ? ` · ${t("logs.protectedRepeat" as TK)}` : ""}
-                    {a.rule_status_matched ? ` · ${t("logs.statusMatched" as TK)}` : ""}
-                    {a.rule_body_matched ? ` · ${t("logs.bodyMatched" as TK)}` : ""}
-                  </Text>
-                ) : null}
-                {a.network_attempts && a.network_attempts.length > 0 ? (
-                  <div style={{ marginBottom: 6, paddingLeft: 12, borderLeft: `2px solid ${tokens.colorNeutralStroke2}` }}>
-                    <Text size={200} weight="semibold" block style={{ color: tokens.colorNeutralForeground3, marginBottom: 2 }}>
-                      {t("logs.networkAttempts" as TK)} ({a.network_attempts.length})
-                    </Text>
-                    {a.network_attempts.map((networkAttempt, networkIndex) => {
-                      const netRoute = networkAttempt.node_id != null
-                        ? networkAttempt.node_note
-                          ? `${t("logs.node" as TK)} #${networkAttempt.node_id} · ${networkAttempt.node_note}`
-                          : `${t("logs.node" as TK)} #${networkAttempt.node_id}`
-                        : networkAttempt.route_type;
-                      return (
-                        <Text
-                          key={`${networkAttempt.attempt}-${networkIndex}`}
-                          size={200}
-                          block
-                          style={{ color: tokens.colorNeutralForeground3, fontFamily: tokens.fontFamilyMonospace, wordBreak: "break-all" }}
-                        >
-                          #{networkAttempt.attempt}
-                          {netRoute ? ` · ${netRoute}` : ""}
-                          {networkAttempt.status_code != null ? ` · HTTP ${networkAttempt.status_code}` : ""}
-                          {networkAttempt.pool_timeout ? ` · ${t("logs.poolTimeout" as TK)}` : ""}
-                          {networkAttempt.deadline_timeout ? ` · ${t("logs.deadlineTimeout" as TK)}` : ""}
-                          {networkAttempt.duration_ms != null ? ` · ${Math.round(networkAttempt.duration_ms)}ms` : ""}
-                          {networkAttempt.error ? ` · ${networkAttempt.error}` : ""}
-                        </Text>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                <Text
-                  size={200}
-                  block
-                  style={{
-                    color: tokens.colorNeutralForeground3,
-                    fontFamily: tokens.fontFamilyMonospace,
-                    wordBreak: "break-all",
-                    marginBottom: 4,
-                  }}
-                >
-                  {`${a.method ?? "POST"} ${a.url ?? "—"}`}
-                </Text>
-                {a.error ? (
-                  <Text
-                    size={200}
-                    block
-                    style={{
-                      color: tokens.colorPaletteRedForeground1,
-                      fontFamily: tokens.fontFamilyMonospace,
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-all",
-                      marginBottom: 4,
-                    }}
-                  >
-                    {a.error}
-                  </Text>
-                ) : null}
-                <CodeBlock label={t("logs.reqHeaders" as TK)} value={a.req_headers} />
-                {showBodies ? (
-                  <CodeBlock label={t("logs.reqBody" as TK)} value={a.req_body} />
-                ) : null}
-                <CodeBlock label={t("logs.respHeaders" as TK)} value={a.resp_headers} />
-                {showBodies ? (
-                  <CodeBlock label={t("logs.respBody" as TK)} value={a.resp_body} />
-                ) : null}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    </>
   );
 }
 

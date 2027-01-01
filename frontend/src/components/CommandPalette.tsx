@@ -228,14 +228,14 @@ export function useCommandPalette() {
           title: t("palette.requestDetail"),
           subtitle: `#${id}`,
           icon: <DocumentRegular />,
-          onRun: () => navigate(`/logs?detail=${id}`),
+          onRun: () => navigate(`/logs?request=${id}`),
         },
         {
           id: "req-debug",
           title: t("palette.requestDebug"),
           subtitle: `#${id}`,
           icon: <DocumentRegular />,
-          onRun: () => navigate(`/logs?detail=${id}&mode=debug`),
+          onRun: () => navigate(`/logs?debug_request=${id}`),
         },
         {
           id: "req-jump",
@@ -267,8 +267,8 @@ export function useCommandPalette() {
       .slice(0, 20)
       .map((m) => ({
         id: `model:${m.model_id}`,
-        title: m.display_name ? `${m.display_name} · ${m.model_id}` : m.model_id,
-        subtitle: m.model_id,
+        title: m.display_name || m.model_id,
+        subtitle: m.display_name ? m.model_id : "",
         icon: <BranchRegular />,
         onRun: () => {
           setQuery("");
@@ -308,8 +308,47 @@ export function useCommandPalette() {
       icon: ReactElement;
       onRun: () => void;
     }[] = [];
-    if (/^\d+$/.test(query.trim()) && Number(query.trim()) > 0) {
-      const id = Number(query.trim());
+    // "#123" is unambiguously a request: offer its three actions directly, no
+    // second level. A bare number keeps filtering models and also offers an
+    // "open request" entry that drills into those three actions.
+    const hashMatch = /^#(\d+)$/.exec(query.trim());
+    const numMatch = /^(\d+)$/.exec(query.trim());
+    if (hashMatch && Number(hashMatch[1]) > 0) {
+      const id = Number(hashMatch[1]);
+      requestItems.push(
+        {
+          id: `request:${id}:detail`,
+          title: t("palette.requestDetail"),
+          subtitle: `#${id}`,
+          icon: <DocumentRegular />,
+          onRun: () => {
+            close();
+            navigate(`/logs?request=${id}`);
+          },
+        },
+        {
+          id: `request:${id}:debug`,
+          title: t("palette.requestDebug"),
+          subtitle: `#${id}`,
+          icon: <DocumentRegular />,
+          onRun: () => {
+            close();
+            navigate(`/logs?debug_request=${id}`);
+          },
+        },
+        {
+          id: `request:${id}:jump`,
+          title: t("palette.requestJump"),
+          subtitle: `#${id}`,
+          icon: <DocumentRegular />,
+          onRun: () => {
+            close();
+            navigate(`/logs?goto=${id}`);
+          },
+        },
+      );
+    } else if (numMatch && Number(numMatch[1]) > 0) {
+      const id = Number(numMatch[1]);
       requestItems.push({
         id: `request:${id}`,
         title: t("palette.openRequest").replace("{id}", String(id)),

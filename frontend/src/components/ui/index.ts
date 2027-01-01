@@ -64,6 +64,7 @@ export { validFilter } from "./filters";
 
 export { PageHeader } from "./PageHeader";
 export { FormOverlay, PreferenceSurface, PreferenceDialog } from "./PreferenceOverlay";
+export { RequestDetailDialog, chatLinkFor } from "../RequestDetailDialog";
 export {
   OPERATORS_BY_TYPE,
   defaultOperator,
