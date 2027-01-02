@@ -88,3 +88,8 @@ export function useOverlayModePreference(): [OverlayMode, (mode: OverlayMode) =>
 export function useOverlayMode(): OverlayMode {
   return useOverlayModePreference()[0];
 }
+
+export function useFullWidthPreference(): [boolean, (value: boolean) => void] {
+  const [value, set] = usePreference<boolean>("ui.fullWidth", false);
+  return [value === true, set];
+}

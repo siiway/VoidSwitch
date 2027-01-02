@@ -2,8 +2,6 @@ import {
   Button,
   Dropdown,
   Input,
-  MessageBar,
-  MessageBarBody,
   Option,
   SpinButton,
   Spinner,
@@ -145,9 +143,6 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
       "stream_idle_timeout_seconds",
       "max_provider_attempts",
       "network_max_attempts",
-      "provider_catalog_sync_interval_seconds",
-      "provider_catalog_sync_tick_seconds",
-      "provider_catalog_sync_concurrency",
       "max_connections",
       "max_keepalive_connections",
     ],
@@ -187,7 +182,7 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
   },
   {
     titleKey: "settings.sectionAppearance",
-    keys: ["accent_color", "docs_url"],
+    keys: ["accent_color"],
   },
   {
     titleKey: "settings.sectionLogPolicy",
@@ -205,11 +200,17 @@ const SECTIONS: { titleKey: string; keys: string[] }[] = [
   },
   {
     titleKey: "settings.sectionModels",
-    keys: ["models_dev_sync_interval_minutes"],
+    keys: [
+      "models_dev_sync_interval_minutes",
+      "provider_catalog_sync_interval_seconds",
+      "provider_catalog_sync_tick_seconds",
+      "provider_catalog_sync_concurrency",
+      "provider_catalog_sync_retries",
+    ],
   },
   {
     titleKey: "settings.sectionPlatformInfo",
-    keys: ["announcements_home_count", "chat_preset_questions"],
+    keys: ["docs_url", "announcements_home_count", "chat_preset_questions"],
   },
 ];
 
@@ -438,6 +439,7 @@ export function Settings() {
       provider_catalog_sync_interval_seconds: t("settings.catalogInterval" as TK),
       provider_catalog_sync_tick_seconds: t("settings.catalogTick" as TK),
       provider_catalog_sync_concurrency: t("settings.catalogConcurrency" as TK),
+      provider_catalog_sync_retries: t("settings.catalogRetries" as TK),
       sse_max_connections_per_user: t("settings.sseMaxConnectionsPerUser" as TK),
       models_card_min_width: t("settings.modelsCardMinWidth" as TK),
       models_card_max_width: t("settings.modelsCardMaxWidth" as TK),
@@ -496,6 +498,46 @@ export function Settings() {
         "settings.nodeRankEwmaHalfLifeHint" as TK,
       ),
       chat_max_bytes: t("settings.chatMaxBytesHint" as TK),
+      response_timeout_seconds: t("settings.responseTimeoutHint" as TK),
+      session_ttl_minutes: t("settings.sessionTtlMinutesHint" as TK),
+      rate_limit_max_cooldown_seconds: t("settings.rateLimitMaxCooldownHint" as TK),
+      max_key_failures: t("settings.maxKeyFailuresHint" as TK),
+      balance_rescan_enabled: t("settings.balanceRescanEnabledHint" as TK),
+      opencode_small_model: t("settings.opencodeSmallModelHint" as TK),
+      audit_log_retention_days: t("settings.auditLogRetentionDaysHint" as TK),
+      request_log_retention_days: t("settings.requestLogRetentionDaysHint" as TK),
+      debug_log_retention_days: t("settings.debugLogRetentionDaysHint" as TK),
+      log_body_capture_max_bytes: t("settings.logBodyCaptureMaxBytesHint" as TK),
+      heatmap_retention_days: t("settings.heatmapRetentionDaysHint" as TK),
+      logs_page_size: t("settings.logsPageSizeHint" as TK),
+      sse_max_connections_per_user: t("settings.sseMaxConnectionsPerUserHint" as TK),
+      platform_api_rate_limit_window_seconds: t("settings.platformApiRateWindowHint" as TK),
+      platform_api_rate_limit_max_requests: t("settings.platformApiRateMaxHint" as TK),
+      model_health_recent_request_count: t("settings.modelHealthRecentRequestCountHint" as TK),
+      upstream_cooldown_status_codes: t("settings.upstreamCooldownStatusCodesHint" as TK),
+      upstream_retry_after_headers: t("settings.upstreamRetryAfterHeadersHint" as TK),
+      proxy_switching_enabled: t("settings.proxySwitchingEnabledHint" as TK),
+      static_proxy_url: t("settings.staticProxyUrlHint" as TK),
+      announcements_home_count: t("settings.announcementsHomeCountHint" as TK),
+      models_dev_sync_interval_minutes: t("settings.modelsDevSyncIntervalHint" as TK),
+      models_card_max_width: t("settings.modelsCardMaxWidthHint" as TK),
+      model_tps_display_max: t("settings.modelTpsDisplayMaxHint" as TK),
+      provider_catalog_sync_retries: t("settings.catalogRetriesHint" as TK),
+      proxy_probe_interval_seconds: t("settings.proxyProbeIntervalHint" as TK),
+      balance_probe_interval_seconds: t("settings.balanceProbeIntervalHint" as TK),
+      balance_rescan_interval_seconds: t("settings.balanceRescanIntervalHint" as TK),
+      balance_scan_rate_per_second: t("settings.balanceScanRateHint" as TK),
+      request_timeout_seconds: t("settings.requestTimeoutHint" as TK),
+      connect_timeout_seconds: t("settings.connectTimeoutHint" as TK),
+      stream_idle_timeout_seconds: t("settings.streamIdleTimeoutHint" as TK),
+      rate_limit_recovery_seconds: t("settings.rateLimitRecoveryHint" as TK),
+      log_cleanup_interval_seconds: t("settings.logCleanupIntervalHint" as TK),
+      provider_catalog_sync_interval_seconds: t("settings.catalogIntervalHint" as TK),
+      provider_catalog_sync_tick_seconds: t("settings.catalogTickHint" as TK),
+      upstream_ewma_half_life_seconds: t("settings.upstreamEwmaHalfLifeHint" as TK),
+      upstream_cooldown_seconds: t("settings.upstreamCooldownSecondsHint" as TK),
+      models_card_min_width: t("settings.modelsCardMinWidthHint" as TK),
+      chat_preset_questions: t("settings.chatPresetQuestionsHint" as TK),
     }),
     [t],
   );
@@ -535,7 +577,7 @@ export function Settings() {
 
     if (key === "upstream_cooldown_status_codes" && Array.isArray(value)) {
       return (
-        <Field key={key} label={label}>
+        <Field key={key} label={label} hint={hints[key]}>
           <Textarea
             value={value.map((item) => String(item)).join(", ")}
             disabled={!isOwner}
@@ -554,7 +596,7 @@ export function Settings() {
     }
     if (key === "upstream_retry_after_headers" && Array.isArray(value)) {
       return (
-        <Field key={key} label={label}>
+        <Field key={key} label={label} hint={hints[key]}>
           <Textarea
             value={value.map((item) => String(item)).join("\n")}
             disabled={!isOwner}
@@ -576,7 +618,7 @@ export function Settings() {
         <Field
           key={key}
           label={label}
-          hint={t("settings.chatPresetQuestionsHint" as TK)}
+          hint={hints.chat_preset_questions ?? t("settings.chatPresetQuestionsHint" as TK)}
         >
           <Textarea
             value={value.map((s) => String(s)).join("\n")}
@@ -604,12 +646,15 @@ export function Settings() {
               disabled={!isOwner}
               onChange={(_, d) => set(key, d.checked)}
             />
-            <MessageBar
-              intent="warning"
-              style={{ display: value ? "block" : "none" }}
+            <Text
+              size={100}
+              style={{
+                display: value ? "block" : "none",
+                color: tokens.colorNeutralForeground3,
+              }}
             >
-              <MessageBarBody>{t("settings.chatAutoCleanupWarning" as TK)}</MessageBarBody>
-            </MessageBar>
+              {t("settings.chatAutoCleanupWarning" as TK)}
+            </Text>
           </div>
         );
       }
@@ -640,13 +685,19 @@ export function Settings() {
         );
       }
       return (
-        <Switch
-          key={key}
-          label={label}
-          checked={value}
-          disabled={!isOwner}
-          onChange={(_, d) => set(key, d.checked)}
-        />
+        <div key={key} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <Switch
+            label={label}
+            checked={value}
+            disabled={!isOwner}
+            onChange={(_, d) => set(key, d.checked)}
+          />
+          {hints[key] ? (
+            <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+              {hints[key]}
+            </Text>
+          ) : null}
+        </div>
       );
     }
     if (typeof value === "number") {
@@ -906,6 +957,7 @@ export function Settings() {
         </Text>
       ) : null}
 
+      <div className="vs-settings-host">
       <SettingsPage>
         <SettingsCard title={t("settings.sectionPersonal" as TK)}>
           <div className={styles.body}>
@@ -989,6 +1041,7 @@ export function Settings() {
           {t("common.settingsAppliedNote" as TK)}
         </Text>
       </SettingsPage>
+      </div>
     </div>
   );
 }

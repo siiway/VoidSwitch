@@ -7,12 +7,12 @@ Settings are rendered generically by type: booleans appear as toggles, numbers a
 
 The **Personal settings** card at the top holds only what belongs to you, kept per account in this browser
 and retained after signing out: the emergency login token, the **create / edit form style** (centred popup or
-right-hand drawer) and **reset view preferences**. The statistics over-time mode and the live-log row cap live on the pages they change (the
+right-hand drawer) and **reset view preferences**. The **full-width page** switch in the account menu (bottom-left) is also stored per account in this browser: when on, page content is no longer limited to the centred 1400px column but spans the available width, and table columns stretch proportionally. The statistics over-time mode and the live-log row cap live on the pages they change (the
 statistics "Over time" section and under the log table) instead of here.
 
 ## Groups
 
-Under **Appearance → Documentation URL**, enter the HTTP or HTTPS root of the documentation site, including any deployment subpath. Clear and save to restore `https://voidswitch.siiway.page/`. The account menu, command palette and OpenCode guide on My Tokens use this address. English links append `/en/`. The URL is public; omit credentials, query strings and fragments.
+Under **Platform info → Documentation URL**, enter the HTTP or HTTPS root of the documentation site, including any deployment subpath. Clear and save to restore `https://voidswitch.siiway.page/`. The account menu, command palette and OpenCode guide on My Tokens use this address. English links append `/en/`. The URL is public; omit credentials, query strings and fragments.
 
 - **Nodes & Routing** — the proxy-switching master toggle (`proxy_switching_enabled`): `true` = the node /
   node-group routing system is on; `false` = routing is off and every request goes through
@@ -87,8 +87,8 @@ Under **Appearance → Documentation URL**, enter the HTTP or HTTPS root of the 
   heatmap retention.
 - **OpenCode defaults** — the default model and small model published to the plugin.
 - **Models & catalog** — the models.dev placeholder-metadata sync interval
-  (`models_dev_sync_interval_minutes`, `0` = disabled).
-- **Platform info** — how many announcements to show on the dashboard before "View all"
+  (`models_dev_sync_interval_minutes`, `0` = disabled), plus the global provider model-catalog auto-sync settings: default sync interval (`provider_catalog_sync_interval_seconds`), scheduler interval (`provider_catalog_sync_tick_seconds`), concurrency (`provider_catalog_sync_concurrency`) and the global retry count (`provider_catalog_sync_retries`, default `2`, applied to automatic syncs only; auth failures are not retried).
+- **Platform info** — the documentation URL (`docs_url`), how many announcements to show on the dashboard before "View all"
   (`announcements_home_count`), and the **chat preset questions** (`chat_preset_questions`, one per line)
   shown in the chat page's empty state.
 - **Rate Limiting** — mutating dashboard actions are throttled at a fixed rate: at most 30 requests

@@ -60,6 +60,7 @@ import {
   type ColumnLayout,
   type LayoutColumn,
   type ListSort,
+  actionColumnWidth,
 } from "../components/ui";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
 import { usePreference } from "../lib/prefs";
@@ -126,7 +127,7 @@ export function Tokens() {
     { id: "status", label: tr("tokens.status" as TK), width: 110 },
     { id: "last_used", label: tr("tokens.lastUsed" as TK), width: 170 },
     { id: "created", label: tr("tokens.created" as TK), width: 170 },
-    { id: "actions", label: tr("tokens.actions" as TK), width: 170, required: true },
+    { id: "actions", label: tr("tokens.actions" as TK), width: actionColumnWidth(4), required: true },
   ], [tr]);
   const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
   const reorderColumn = useColumnReorder(columns, layout, setLayout);

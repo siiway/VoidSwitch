@@ -62,6 +62,7 @@ DataTable,
   useConfirm,
   useNotify,
   useRowClasses,
+  actionColumnWidth,
 } from "../components/ui";
 import { EmptyState } from "../components/ui";
 import { queryEnum, useQuerySearch, useQueryState } from "../lib/queryState";
@@ -207,7 +208,7 @@ export function Nodes() {
     { id: "health_score", label: t("nodes.healthScore" as TK), width: 110 },
     { id: "health_trend", label: t("nodes.healthTrend" as TK), width: 130 },
     { id: "checked", label: t("nodes.checked" as TK), width: 170 },
-    { id: "actions", label: t("nodes.actions" as TK), width: 160, required: true },
+    { id: "actions", label: t("nodes.actions" as TK), width: actionColumnWidth(4), required: true },
   ], [t]);
   const shownNodeColumns = useMemo(
     () => visibleColumns(nodeColumns, nodeLayout),

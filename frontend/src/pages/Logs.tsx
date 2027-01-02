@@ -42,8 +42,6 @@ import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  queryEnum,
-  queryNumber,
   queryString,
   useQueryState,
   type QueryCodec,
@@ -90,18 +88,24 @@ import {
   useConfirm,
   useNotify,
   useCellClasses,
-  RequestDetailDialog,
   chatLinkFor,
   openRowActions,
   PreferenceDialog,
   PreferenceSurface,
   type RowAction,
+  actionColumnWidth,
 } from "../components/ui";
 import {
   useLiveLogCap,
   usePageSize,
   usePreference as useStoredPreference,
 } from "../lib/prefs";
+import {
+  REQ_STATUS_LABEL,
+  formatDuration,
+  requestDurationMs,
+  tokensPerSecondOf,
+} from "../components/RequestDetailDialog";
 
 const DEFAULT_PAGE = 50;
 const ID_INPUT_STYLE = { width: 112, minWidth: 0 };
@@ -115,14 +119,6 @@ const REQ_STATUS_VALUES: string[] = [
   "error",
   "terminated",
 ];
-
-const REQ_STATUS_LABEL: Record<string, string> = {
-  pending: "logs.reqStatusPending",
-  completed: "logs.reqStatusCompleted",
-  cancelled: "logs.reqStatusCancelled",
-  error: "logs.reqStatusError",
-  terminated: "logs.reqStatusTerminated",
-};
 
 // Persistent highlight for a row the user jumped to. Unlike a brief flash this
 // stays visible (with a strong brand accent + left bar) until the user moves the
@@ -430,7 +426,7 @@ const REQUEST_COLUMNS: LayoutColumn[] = [
   { id: "tokens", label: "logs.colTokensTotal", width: 100 },
   { id: "tokens_per_sec", label: "logs.tokensPerSec", width: 90 },
   { id: "attempts", label: "logs.tries", width: 70 },
-  { id: "actions", label: "common.actions", width: 96, required: true },
+  { id: "actions", label: "common.actions", width: actionColumnWidth(3), required: true },
 ];
 
 // Columns whose heading orders the list, by the column id the server knows.
@@ -710,46 +706,6 @@ function parseLogSortParam(raw: string): { column: string; direction: "asc" | "d
 const LIVE_LOG_CAP_MIN = 50;
 const LIVE_LOG_CAP_MAX = 5000;
 
-// Backend timestamps may be tz-less (naive UTC from SQLite) — parse them as UTC
-// so durations computed against ``Date.now()`` are correct.
-function parseLogTs(value?: string | null): number {
-  if (!value) return NaN;
-  const trimmed = value.trim();
-  const hasTz = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed);
-  const d = new Date(hasTz ? trimmed : `${trimmed}Z`);
-  return d.getTime();
-}
-
-// Request duration: fixed once finished. While a request is still in progress
-// it only counts up live when the live SSE stream is connected (``liveEnabled``)
-// — without it the number would just be a client-side estimate of a stale row,
-// so we show "—" instead.
-function requestDurationMs(
-  r: RequestLog,
-  now: number,
-  liveEnabled: boolean,
-): number | null {
-  const start = parseLogTs(r.started_at ?? r.ts);
-  if (Number.isNaN(start)) return null;
-  if (r.req_status === "pending" && !liveEnabled) return null;
-  const end = r.finished_at ? parseLogTs(r.finished_at) : now;
-  return Number.isNaN(end) ? null : Math.max(0, end - start);
-}
-
-// tokensPerSecondOf is generated (output) tokens over the whole request duration.
-// Prompt tokens are excluded, and only a streamed response has a meaningful
-// duration — a non-stream request is a single round trip — so those rows show "—".
-function tokensPerSecondOf(
-  r: RequestLog,
-  now: number,
-  liveEnabled: boolean,
-): string {
-  if (!r.stream) return "—";
-  const ms = requestDurationMs(r, now, liveEnabled);
-  if (ms == null || ms <= 0 || !r.completion_tokens) return "—";
-  return (r.completion_tokens / (ms / 1000)).toFixed(2);
-}
-
 // Live request-log stream over SSE. EventSource can't attach the dashboard's
 // Authorization header, so this drives a fetch() ReadableStream and parses the
 // SSE ``data:`` frames by hand.
@@ -895,16 +851,6 @@ function useLogStream({
   return { status };
 }
 
-function formatDuration(ms: number | null): string {
-  if (ms == null) return "—";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rest = Math.round(s % 60);
-  return `${m}m ${rest}s`;
-}
-
 // IPv4 addresses are at most 15 chars ("255.255.255.255"); reserve a little more
 // and truncate anything longer (IPv6) with an ellipsis. The full value is shown
 // on hover via the wrapping Tooltip.
@@ -996,12 +942,6 @@ function RequestLogs({
     // Runs once when a `?goto=<id>` link opens the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gotoIdParam]);
-  const [detailId, setDetailId] = useQueryState("detail", null, queryNumber);
-  const [detailModeParam] = useQueryState(
-    "mode",
-    "info",
-    queryEnum(["info", "debug"] as const, "info"),
-  );
 
   // The committed filter set and the order are sent to the server, which
   // filters and sorts the whole match before cutting the page, so a page is
@@ -1177,25 +1117,29 @@ function RequestLogs({
     }
   }
 
-  function closeDetail() {
-    setDetailId(null);
+  function openDetail(r: RequestLog, mode: "info" | "debug") {
+    const next = new URLSearchParams(searchParams);
+    next.delete("debug_request");
+    if (mode === "debug") {
+      next.set("debug_request", String(r.id));
+      next.delete("request");
+    } else {
+      next.set("request", String(r.id));
+    }
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }
 
   function openRequestById(mode: "info" | "debug") {
     const id = Number(goToId.trim());
     if (!Number.isInteger(id) || id <= 0) return;
     const next = new URLSearchParams(searchParams);
-    next.set("detail", String(id));
-    if (mode === "debug") next.set("mode", "debug");
-    else next.delete("mode");
-    setSearchParams(next, { replace: true, preventScrollReset: true });
-  }
-
-  function openDetail(r: RequestLog, mode: "info" | "debug") {
-    const next = new URLSearchParams(searchParams);
-    next.set("detail", String(r.id));
-    if (mode === "debug") next.set("mode", "debug");
-    else next.delete("mode");
+    next.delete("debug_request");
+    if (mode === "debug") {
+      next.set("debug_request", String(id));
+      next.delete("request");
+    } else {
+      next.set("request", String(id));
+    }
     setSearchParams(next, { replace: true, preventScrollReset: true });
   }
 
@@ -1657,16 +1601,6 @@ function RequestLogs({
           )}
         </div>
       </div>
-
-      {/* The request-detail dialog is now a shared, page-independent component
-          (RequestDetailDialog) mounted once in Layout. The Logs page drives it
-          through the URL's `detail`/`mode` params, which it forwards to the
-          global `request`/`debug_request` params. */}
-      <RequestDetailDialog
-        requestId={detailId}
-        debug={detailModeParam === "debug"}
-        onClose={closeDetail}
-      />
     </>
   );
 }

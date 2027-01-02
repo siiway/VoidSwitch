@@ -52,6 +52,7 @@ var DefaultSettingsJSON = map[string]json.RawMessage{
 	"opencode_small_model":                   json.RawMessage("\"claude-haiku-4-5-20251001\""),
 	"provider_catalog_sync_interval_seconds": json.RawMessage("21600"),
 	"provider_catalog_sync_concurrency":      json.RawMessage("3"),
+	"provider_catalog_sync_retries":          json.RawMessage("2"),
 	"provider_catalog_sync_tick_seconds":     json.RawMessage("300"),
 	"platform_api_rate_limit_max_requests":   json.RawMessage("30"),
 	"platform_api_rate_limit_window_seconds": json.RawMessage("20"),

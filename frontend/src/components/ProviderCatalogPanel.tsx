@@ -266,11 +266,17 @@ export function ProviderCatalogPanel({ provider, overlayMode, onClose, onSaved }
 
   const notifyToast = useNotifyToast();
   const navigate = useNavigate();
+  const openRequestCard = (id: number) => {
+    const params = new URLSearchParams(window.location.search);
+    params.delete("debug_request");
+    params.set("request", String(id));
+    navigate({ pathname: window.location.pathname, search: `?${params.toString()}` }, { replace: false });
+  };
 
   function fail(e: unknown) {
-    // A failed sync echoes the operator-side fetch row it wrote; offer a jump
-    // straight into its diagnostics instead of sending the user to the Logs
-    // page to hunt for it.
+    // A failed sync echoes the operator-side fetch row it wrote; offer to open
+    // the global request card in place instead of sending the user to the
+    // Logs page to hunt for it.
     const logId =
       e instanceof ApiError && e.body && typeof e.body.request_log_id === "number"
         ? e.body.request_log_id
@@ -284,7 +290,7 @@ export function ProviderCatalogPanel({ provider, overlayMode, onClose, onSaved }
           size="small"
           appearance="secondary"
           onClick={() => {
-            navigate(`/logs?detail=${logId}`);
+            openRequestCard(logId);
           }}
         >
           {t("providerCatalog.openFetchLog" as TK)}

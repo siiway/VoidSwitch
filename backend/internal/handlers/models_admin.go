@@ -1087,6 +1087,22 @@ func (a *App) modelRoutePut(c *gin.Context) {
 		a.fail(c, http.StatusUnprocessableEntity, "invalid payload.")
 		return
 	}
+	seen := map[string]bool{}
+	for _, u := range in.Upstreams {
+		if u.ProviderID == nil || strings.TrimSpace(u.UpstreamModel) == "" {
+			continue
+		}
+		gp := 0
+		if u.GroupPosition != nil {
+			gp = *u.GroupPosition
+		}
+		key := fmt.Sprintf("%d|%d|%s|%s", gp, *u.ProviderID, strings.TrimSpace(u.UpstreamModel), strings.TrimSpace(u.KeyPool))
+		if seen[key] {
+			a.fail(c, http.StatusConflict, "duplicate upstream in the same layer.")
+			return
+		}
+		seen[key] = true
+	}
 	err := a.GDB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&m, m.ID).Error; err != nil {
 			return err
@@ -1153,6 +1169,10 @@ func (a *App) modelRoutePut(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
+		if isUniqueViolation(err, "route_upstreams") {
+			a.fail(c, http.StatusConflict, "duplicate upstream in the same layer.")
+			return
+		}
 		a.internal(c, err)
 		return
 	}

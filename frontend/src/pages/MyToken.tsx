@@ -56,6 +56,7 @@ import {
   type RowAction,
   type ColumnLayout,
   type LayoutColumn,
+  actionColumnWidth,
 } from "../components/ui";
 import { usePreference } from "../lib/prefs";
 import { buildOpencodeConfig, type ModelInfo } from "../lib/opencodeConfig";
@@ -157,7 +158,7 @@ export function MyToken() {
     { id: "status", label: t("tokens.status" as TK), width: 110 },
     { id: "last_used", label: t("myToken.lastUsed" as TK), width: 170 },
     { id: "created", label: t("tokens.created" as TK), width: 170 },
-    { id: "actions", label: t("myToken.actions" as TK), width: 170, required: true },
+    { id: "actions", label: t("myToken.actions" as TK), width: actionColumnWidth(5), required: true },
   ], [t]);
   const shownColumns = useMemo(() => visibleColumns(columns, layout), [columns, layout]);
   const reorderColumn = useColumnReorder(columns, layout, setLayout);

@@ -143,15 +143,22 @@ const useStyles = makeStyles({
     maxHeight: "100dvh",
   },
   drawerNotice: {
-    width: `calc(100% + 2 * ${tokens.spacingHorizontalXXL})`,
-    marginInline: `calc(-1 * ${tokens.spacingHorizontalXXL})`,
-    marginBlockEnd: `calc(-1 * ${tokens.spacingHorizontalXXL})`,
+    width: "100%",
     padding: `10px ${tokens.spacingHorizontalXXL}`,
     borderRadius: 0,
     borderLeft: "none",
     borderRight: "none",
     borderBottom: "none",
     boxSizing: "border-box",
+  },
+  drawerTitle: {
+    padding: `16px ${tokens.spacingHorizontalXXL} 12px`,
+  },
+  drawerContent: {
+    padding: `0 ${tokens.spacingHorizontalXXL} 16px`,
+  },
+  drawerActions: {
+    padding: `0 ${tokens.spacingHorizontalXXL} 16px`,
   },
 });
 
@@ -480,7 +487,7 @@ export function FormOverlay({
           tabIndex={-1}
           aria-label={title}
           className={mergeClasses(styles.popupSurface)}
-          style={{ width: surfaceWidth, maxWidth: "100vw", position: "relative" }}
+          style={{ width: surfaceWidth, maxWidth: "100vw" }}
         >
           {card}
           {managed ? bar(true) : null}
@@ -492,7 +499,7 @@ export function FormOverlay({
   const content: ReactNode = (
     <>
       <DialogTitle
-        className={styles.stickyTitle}
+        className={mergeClasses(styles.stickyTitle, styles.drawerTitle)}
         action={
           !showClose ? null : (
             <Button
@@ -511,6 +518,7 @@ export function FormOverlay({
         onFocusCapture={(e) => {
           lastField.current = e.target;
         }}
+        className={styles.drawerContent}
         style={{
           flex: "1 1 auto",
           alignSelf: "stretch",
@@ -524,7 +532,7 @@ export function FormOverlay({
         {children}
       </DialogContent>
       {actions && !managed ? (
-        <DialogActions className={styles.actions}>{actions(onClose)}</DialogActions>
+        <DialogActions className={mergeClasses(styles.actions, styles.drawerActions)}>{actions(onClose)}</DialogActions>
       ) : null}
       {managed ? bar(false) : null}
     </>
@@ -545,7 +553,7 @@ export function FormOverlay({
       ref={surface}
       tabIndex={-1}
       aria-label={title}
-      style={{ width: widthCss, padding: tokens.spacingHorizontalXXL, boxSizing: "border-box" }}
+      style={{ width: widthCss, padding: 0, boxSizing: "border-box" }}
     >
       <DrawerResize
         width={drawerWidth}
@@ -555,8 +563,10 @@ export function FormOverlay({
           setStoredWidth(next);
         }}
       />
-      <DialogBody style={{ display: "grid", gridTemplateRows: "auto 1fr auto auto", width: "100%", minHeight: 0, maxHeight: "100%" }}>
-        {content}
+      <DialogBody style={{ display: "grid", gridTemplateRows: "minmax(0, 1fr)", width: "100%", height: "100%", flex: "1 1 auto", minHeight: 0, maxHeight: "100%", gap: 0 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 0, gridColumn: "1 / -1", minHeight: 0, height: "100%", width: "100%" }}>
+          {content}
+        </div>
       </DialogBody>
     </OverlayDrawer>
   );

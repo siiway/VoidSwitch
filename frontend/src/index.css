@@ -30,6 +30,20 @@ html[data-scheme="dark"] .provider-icon--invert-on-dark {
   width: 100%;
 }
 
+/* Full-width mode (the account menu switch): the page spans the whole main
+   column and tables stretch their columns proportionally to fill it. */
+.vs-page.vs-page-full {
+  max-width: none;
+  margin: 0;
+}
+.vs-page-full .vs-data-table {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+.vs-page-full .vs-settings-host > div {
+  max-width: none !important;
+}
+
 /* A page that owns the whole viewport (the chat composer sits at the bottom):
    it fills the main column's height instead of growing with its content. */
 .vs-page.vs-page-fill {

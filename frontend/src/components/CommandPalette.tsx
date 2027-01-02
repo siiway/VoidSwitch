@@ -18,6 +18,7 @@ import {
   DocumentRegular,
   EditRegular,
   BranchRegular,
+  PeopleTeamRegular,
   WeatherMoonRegular,
 } from "@fluentui/react-icons";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
@@ -187,21 +188,40 @@ export function useCommandPalette() {
           title: t("palette.modelEdit"),
           subtitle: modelId,
           icon: <EditRegular />,
-          onRun: () => navigate(`/models?edit=${encodeURIComponent(modelId)}`),
+          onRun: () => {
+            close();
+            navigate(`?edit=${encodeURIComponent(modelId)}`);
+          },
         },
         {
           id: "model-route",
           title: t("palette.modelRoute"),
           subtitle: modelId,
           icon: <BranchRegular />,
-          onRun: () => navigate(`/models?route=${encodeURIComponent(modelId)}`),
+          onRun: () => {
+            close();
+            navigate(`?route=${encodeURIComponent(modelId)}`);
+          },
         },
         {
           id: "model-detail",
           title: t("palette.modelDetail"),
           subtitle: modelId,
           icon: <DocumentRegular />,
-          onRun: () => navigate(`/models?model=${encodeURIComponent(modelId)}`),
+          onRun: () => {
+            close();
+            navigate(`?model=${encodeURIComponent(modelId)}`);
+          },
+        },
+        {
+          id: "model-access",
+          title: t("palette.modelAccess"),
+          subtitle: modelId,
+          icon: <PeopleTeamRegular />,
+          onRun: () => {
+            close();
+            navigate(`?access=${encodeURIComponent(modelId)}`);
+          },
         },
         {
           id: "model-back",
@@ -228,21 +248,30 @@ export function useCommandPalette() {
           title: t("palette.requestDetail"),
           subtitle: `#${id}`,
           icon: <DocumentRegular />,
-          onRun: () => navigate(`/logs?request=${id}`),
+          onRun: () => {
+            close();
+            navigate(`?request=${id}`);
+          },
         },
         {
           id: "req-debug",
           title: t("palette.requestDebug"),
           subtitle: `#${id}`,
           icon: <DocumentRegular />,
-          onRun: () => navigate(`/logs?debug_request=${id}`),
+          onRun: () => {
+            close();
+            navigate(`?debug_request=${id}`);
+          },
         },
         {
           id: "req-jump",
           title: t("palette.requestJump"),
           subtitle: `#${id}`,
           icon: <DocumentRegular />,
-          onRun: () => navigate(`/logs?goto=${id}`),
+          onRun: () => {
+            close();
+            navigate(`/logs?goto=${id}`);
+          },
         },
         {
           id: "req-back",
@@ -323,7 +352,7 @@ export function useCommandPalette() {
           icon: <DocumentRegular />,
           onRun: () => {
             close();
-            navigate(`/logs?request=${id}`);
+            navigate(`?request=${id}`);
           },
         },
         {
@@ -333,7 +362,7 @@ export function useCommandPalette() {
           icon: <DocumentRegular />,
           onRun: () => {
             close();
-            navigate(`/logs?debug_request=${id}`);
+            navigate(`?debug_request=${id}`);
           },
         },
         {

@@ -134,7 +134,7 @@ const useStyles = makeStyles({
   },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
   muted: { color: tokens.colorNeutralForeground3 },
-  disabled: { opacity: 0.55, fontStyle: "italic" },
+  disabled: { opacity: 0.55 },
   dimmed: { opacity: 0.55 },
   // A timestamp, a model name, a status: stays on one line so the row does.
   nowrap: { whiteSpace: "nowrap" },
@@ -196,6 +196,7 @@ export function DataTable({
         aria-label={ariaLabel}
         size="small"
         className={mergeClasses(
+          "vs-data-table",
           styles.table,
           stickyHeader && styles.stickyHeader,
           pinFirstColumn && styles.pinFirst,

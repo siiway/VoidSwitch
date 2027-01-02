@@ -108,7 +108,7 @@ function mockApi(addedBy = 2) {
 }
 
 describe("disabled table records", () => {
-  test("the shared row class dims and italicizes without disabling interaction", async () => {
+  test("the shared row class dims without italicizing or disabling interaction", async () => {
     function Rows() {
       const styles = useRowClasses();
       return <DataTable ariaLabel="records"><TableBody><TableRow className={styles.disabled}>
@@ -118,7 +118,7 @@ describe("disabled table records", () => {
     const host = await render(<Rows />);
     const row = host.querySelector("tbody tr")!;
     expect(window.getComputedStyle(row).opacity).toBe("0.55");
-    expect(window.getComputedStyle(row).fontStyle).toBe("italic");
+    expect(window.getComputedStyle(row).fontStyle).not.toBe("italic");
     expect(host.querySelector("button")!.disabled).toBe(false);
   });
 

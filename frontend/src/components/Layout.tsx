@@ -11,6 +11,7 @@ import {
   Button,
   Popover,
   PopoverTrigger,
+  Switch,
   Text,
   Tooltip,
   makeStyles,
@@ -41,7 +42,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../auth/AuthContext";
-import { useOverlayModePreference } from "../lib/prefs";
+import { useFullWidthPreference, useOverlayModePreference } from "../lib/prefs";
 import { buildLabel, useSiteConfig } from "../site/SiteConfigContext";
 import { LANGUAGES } from "../i18n";
 import type { TranslationKey } from "../i18n/keys";
@@ -53,6 +54,7 @@ import { ConfirmProvider, ToastProvider } from "./ui/feedback";
 import { RowActionsProvider } from "./ui/RowActionsMenu";
 import { useCopy } from "./ui/copy";
 import { RequestDetailDialog } from "./RequestDetailDialog";
+import { ModelCards } from "./ModelCards";
 
 const COLLAPSE_KEY = "voidswitch.nav.collapsed";
 const RAIL_WIDTH = 56;
@@ -286,6 +288,7 @@ function LayoutContent() {
   const { t, i18n } = useTranslation();
   const { user, isStaff, isOwner, isRoleGroupAdmin, logout } = useAuth();
   const [overlayMode, setOverlayMode] = useOverlayModePreference();
+  const [fullWidth, setFullWidth] = useFullWidthPreference();
   const { config } = useSiteConfig();
   const location = useLocation();
   const navigate = useNavigate();
@@ -442,6 +445,13 @@ function LayoutContent() {
             <Segmented label={t("nav.formStyle")} value={overlayMode}
               options={[{ value: "popup", label: t("nav.popup") }, { value: "drawer", label: t("nav.drawer") }]}
               onChange={(mode) => setOverlayMode(mode === "drawer" ? "drawer" : "popup")} />
+          </MenuPanelRow>
+          <MenuPanelRow label={t("nav.fullWidth")}>
+            <Switch
+              aria-label={t("nav.fullWidth")}
+              checked={fullWidth}
+              onChange={(_, d) => setFullWidth(d.checked === true)}
+            />
           </MenuPanelRow>
           <MenuPanelRow label={t("nav.language")}>
             <Segmented
@@ -617,19 +627,18 @@ function LayoutContent() {
             </div>
           }
         >
-          <div className={location.pathname === "/chat" ? "vs-page vs-page-fill" : "vs-page"}>
+          <div className={location.pathname === "/chat" ? "vs-page vs-page-fill" : fullWidth ? "vs-page vs-page-full" : "vs-page"}>
             <Outlet context={chatActions} />
           </div>
         </AppShell>{" "}
         <AnnouncementsPopup />
         <CommandPalette {...palette} />
-        {(isStaff || isRoleGroupAdmin) && (
-          <RequestDetailDialog
-            requestId={globalRequestId}
-            debug={globalRequestDebug}
-            onClose={closeGlobalRequest}
-          />
-        )}
+        <RequestDetailDialog
+          requestId={globalRequestId}
+          debug={globalRequestDebug}
+          onClose={closeGlobalRequest}
+        />
+        <ModelCards />
     </>
   );
 }

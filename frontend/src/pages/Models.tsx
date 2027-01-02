@@ -2,14 +2,9 @@ import {
   Badge,
   Button,
   Checkbox,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogTitle,
   Dropdown,
   Input,
   Option,
-  Spinner,
   Switch,
   Text,
   Textarea,
@@ -21,7 +16,6 @@ import {
 import {
   AddRegular,
   ArrowRoutingRegular,
-  ArrowSyncRegular,
   ChevronDownRegular,
   ChevronRightRegular,
   DeleteRegular,
@@ -31,31 +25,42 @@ import {
   SearchRegular,
   StackRegular,
 } from "@fluentui/react-icons";
-import JSON5 from "json5";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, api } from "../api/client";
 import { useSiteConfig } from "../site/SiteConfigContext";
 import { useAuth } from "../auth/AuthContext";
 import type {
   ModelCategory,
-  ModelDetailResponse,
   ModelEntry,
-  ModelsDevSearchResult,
   RoleGroup,
 } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
-import { BRAND_KEYS, getBrandIcon, resolveBrandKey } from "../components/brand_icons";
 import { UpstreamPicker, useUpstreams } from "../components/UpstreamPicker";
 import type { UpstreamChoice } from "../components/UpstreamPicker";
-import { ModelRouteDialog } from "./ModelRoute";
+import { BRAND_KEYS } from "../components/brand_icons";
+import { useModelCards, MODEL_CATALOG_CHANGED } from "../components/ModelCards";
+import {
+  applyModelsDev,
+  BrandIcon,
+  displayNamePlaceholder,
+  intOrEmpty,
+  MODEL_CAPABILITIES,
+  ModelsDevSection,
+  parseConfig,
+  parseModalities,
+  providerNameOf,
+  providerSlugOf,
+  relativeHealthTime,
+  type BatchEnabled,
+  type CreateState,
+  type EditState,
+} from "../components/ModelFormParts";
 import {
   Field,
 EmptyState,
   ErrorText,
   FormOverlay,
-  PreferenceDialog,
-  PreferenceSurface as DialogSurface,
   Loading,
   PageHeader,
   SearchSelect,
@@ -65,7 +70,6 @@ EmptyState,
   type RowAction,
   type FilterCondition,
   type FilterField,
-  formatDate,
   useAsync,
   useConfirm,
   useNotify,
@@ -146,273 +150,13 @@ const useStyles = makeStyles({
   },
 });
 
-interface EditState {
-  model_id: string;
-  display_name: string;
-  description: string;
-  enabled: boolean;
-  config: string;
-  config_v2: string;
-  limit_context: string;
-  limit_input: string;
-  limit_output: string;
-  reasoning: boolean;
-  capabilities: {
-    text: boolean;
-    image: boolean;
-    audio: boolean;
-    tool: boolean;
-  };
-  modalities_input: string;
-  modalities_output: string;
-  models_dev_id: string;
-  category_id: string;
-  brand: string;
-}
-
-interface CreateState {
-  model_id: string;
-  display_name: string;
-  description: string;
-  enabled: boolean;
-  upstream: UpstreamChoice | null;
-  // True once the user picked an upstream or chose to skip it: the manual
-  // fields stay visible from then on, even if the upstream is later cleared.
-  formOpen: boolean;
-  upstreamSkipped: boolean;
-  category_id: string;
-  config: string;
-  config_v2: string;
-  limit_context: string;
-  limit_input: string;
-  limit_output: string;
-  reasoning: boolean;
-  capabilities: EditState["capabilities"];
-  modalities_input: string;
-  modalities_output: string;
-  models_dev_id: string;
-  brand: string;
-}
-
-type BatchEnabled = "unchanged" | "enabled" | "disabled";
-
-// The capability flags a model can declare. These drive the card badges and the
-// capability filter, so both stay in sync with the edit form.
-const MODEL_CAPABILITIES = ["text", "image", "audio", "tool"] as const;
-
-function prettyJson(value: unknown): string {
-  if (!value || (typeof value === "object" && Object.keys(value).length === 0)) {
-    return "";
-  }
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return "";
-  }
-}
-
-function parseConfig(text: string): Record<string, unknown> | "INVALID" {
-  const trimmed = text.trim();
-  if (!trimmed) return {};
-  try {
-    const parsed = JSON5.parse(trimmed);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return "INVALID";
-  } catch {
-    return "INVALID";
-  }
-}
-
-function modalityList(value: unknown): string {
-  if (Array.isArray(value)) return value.map(String).filter(Boolean).join(", ");
-  if (typeof value === "string") return value;
-  return "";
-}
-
-function parseModalities(value: string): string[] {
-  return value
-    .split(/[,，]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function intOrEmpty(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const n = Number(trimmed);
-  return Number.isNaN(n) ? null : Math.max(0, Math.floor(n));
-}
-
-function relativeHealthTime(value: string, t: (key: string) => string): string {
-  const seconds = Math.max(1, Math.round((Date.now() - new Date(value).getTime()) / 1000));
-  if (seconds < 3600) {
-    return t("models.minutes").replace("{n}", String(Math.max(1, Math.round(seconds / 60))));
-  }
-  if (seconds < 86400) {
-    return t("models.hours").replace("{n}", String(Math.max(1, Math.round(seconds / 3600))));
-  }
-  return t("models.days").replace("{n}", String(Math.max(1, Math.round(seconds / 86400))));
-}
-
-// Brand-aware title-casing for the display-name placeholder, e.g.
-// "claude-fable-5" -> "Claude Fable 5", "deepseek-v4-flash" -> "DeepSeek v4 Flash".
-const BRAND_TITLES: Record<string, string> = {
-  deepseek: "DeepSeek",
-  openai: "OpenAI",
-  gpt: "GPT",
-  claude: "Claude",
-  anthropic: "Anthropic",
-  gemini: "Gemini",
-  google: "Google",
-  qwen: "Qwen",
-  kimi: "Kimi",
-  moonshot: "Moonshot",
-  glm: "GLM",
-  zhipu: "Zhipu",
-  grok: "Grok",
-  mistral: "Mistral",
-  llama: "Llama",
-  meta: "Meta",
-  minimax: "MiniMax",
-  sensenova: "SenseNova",
-  doubao: "Doubao",
-  step: "Step",
-  yi: "Yi",
-};
-
-function titleWord(w: string): string {
-  if (!w) return w;
-  const lower = w.toLowerCase();
-  if (BRAND_TITLES[lower]) return BRAND_TITLES[lower];
-  if (/^\d+$/.test(w)) return w;
-  // version-like token (letter + digits), e.g. "v4" — keep lowercase
-  if (/^[a-z]\d+$/.test(lower) && lower.length <= 4) return lower;
-  return lower.charAt(0).toUpperCase() + lower.slice(1);
-}
-
-export function displayNamePlaceholder(modelId: string): string {
-  return modelId
-    .split(/[-_]+/)
-    .filter((part) => part.length > 0)
-    .map(titleWord)
-    .join(" ");
-}
-
-function providerSlugOf(m: ModelEntry): string {
-  // The backend names the passthrough provider explicitly; a passthrough id is
-  // also "<provider-slug>/<exposed-id>". ``category_slug`` is the model's real
-  // category and must never be read as a provider slug.
-  if (m.provider_slug) return m.provider_slug;
-  const id = m.model_id ?? "";
-  const slash = id.indexOf("/");
-  if (slash > 0) return id.slice(0, slash);
-  if (m.category_slug) return m.category_slug;
-  const u = (m.upstreams ?? [])[0];
-  if (u) {
-    const s = u.indexOf("/");
-    return s > 0 ? u.slice(0, s) : u;
-  }
-  return "";
-}
-
-function providerNameOf(m: ModelEntry): string {
-  if (m.provider_name) return m.provider_name;
-  return providerSlugOf(m);
-}
-
-// Auto-fill an edit form from a models.dev model entry (leave existing values
-// alone; only fill what's empty/unset).
-function applyModelsDev<T extends EditState | CreateState>(
-  f: T,
-  entry: Record<string, unknown>,
-): T {
-  const id = String(entry.id ?? "");
-  const provider = String(entry.provider ?? "");
-  const fullId = provider ? `${provider}/${id}` : id;
-  const name = String(entry.name ?? "");
-  const desc = String(entry.description ?? "");
-  const limit = (entry.limit ?? {}) as Record<string, unknown>;
-  const mods = (entry.modalities ?? {}) as { input?: unknown; output?: unknown };
-  const inList = Array.isArray(mods.input) ? (mods.input as string[]) : [];
-  const outList = Array.isArray(mods.output) ? (mods.output as string[]) : [];
-  const family = String(entry.family ?? "");
-  const brand = resolveBrandKey(family || provider) ?? resolveBrandKey(provider);
-
-  return {
-    ...f,
-    models_dev_id: fullId,
-    display_name: f.display_name || name,
-    description: f.description || desc,
-    limit_context: f.limit_context || (limit.context != null ? String(limit.context) : ""),
-    limit_input: f.limit_input || (limit.input != null ? String(limit.input) : ""),
-    limit_output: f.limit_output || (limit.output != null ? String(limit.output) : ""),
-    modalities_input: f.modalities_input || inList.join(", "),
-    modalities_output: f.modalities_output || outList.join(", "),
-    reasoning: f.reasoning || entry.reasoning === true,
-    capabilities: {
-      text: f.capabilities.text || outList.includes("text") || inList.includes("text"),
-      image: f.capabilities.image || outList.includes("image") || inList.includes("image"),
-      audio: f.capabilities.audio || outList.includes("audio") || inList.includes("audio"),
-      tool: f.capabilities.tool || entry.tool_call === true,
-    },
-    brand: f.brand || brand || "",
-  } as T;
-}
-
-function BrandIcon({ brand, modelId }: { brand?: string | null; modelId: string }) {
-  const icon = getBrandIcon(brand, modelId);
-  if (icon) {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        width={24}
-        height={24}
-        role="img"
-        aria-hidden="true"
-        style={{
-          flexShrink: 0,
-          fill: "currentColor",
-          color: tokens.colorNeutralForeground1,
-        }}
-      >
-        <path d={icon.path} />
-      </svg>
-    );
-  }
-  // No brand/icon: fall back to the first letter of the model name.
-  const nameToken = modelId.split(/[/-]+/).pop() ?? modelId;
-  const firstLetter = (nameToken.charAt(0) || "?").toUpperCase();
-  return (
-    <span
-      style={{
-        width: 24,
-        height: 24,
-        flexShrink: 0,
-        borderRadius: tokens.borderRadiusMedium,
-        background: tokens.colorNeutralBackground3,
-        color: tokens.colorNeutralForeground3,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontSize: 13,
-        fontWeight: 700,
-        fontFamily: "system-ui, sans-serif",
-      }}
-    >
-      {firstLetter}
-    </span>
-  );
-}
-
 export function Models() {
   const { t } = useTranslation();
   type TK = keyof Translations;
   const styles = useStyles();
   const notify = useNotify();
   const confirm = useConfirm();
-  const { isStaff, isOwner } = useAuth();
+  const { isStaff } = useAuth();
   const catalog = useAsync<ModelEntry[]>(() => api.get("/api/models"));
   const roleGroups = useAsync<RoleGroup[]>(() =>
     isStaff ? api.get("/api/admin/role-groups") : Promise.resolve([]),
@@ -422,6 +166,8 @@ export function Models() {
     [],
   );
   const providersSource = useUpstreams(isStaff);
+  const CAP_WORDS = MODEL_CAPABILITIES;
+  const customGroups = (roleGroups.data ?? []).filter((g) => !g.builtin);
 
   // The big search box and the structured filter set are kept in the URL, so a
   // filtered view can be reloaded and shared.
@@ -429,46 +175,19 @@ export function Models() {
   const search = searchState.search;
   const [encoded, setEncoded] = useQueryState("filters", "");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // The model whose details are open, by `model_id`, in the URL.
-  const [detailId, setDetailId] = useQueryState("model", "");
-  const [editId, setEditId] = useQueryState("edit", "");
-  // The model whose route editor is open, by `model_id` (opened via
-  // /models?route=<id>, which /models/:id/route now redirects to).
-  const [routeId, setRouteId] = useQueryState("route", "");
   const items = catalog.data ?? [];
-  const detail = useMemo(
-    () => items.find((m) => m.model_id === detailId) ?? null,
-    [items, detailId],
-  );
-  const setDetail = (m: ModelEntry | null) => setDetailId(m?.model_id ?? "");
-  const [edit, setEdit] = useState<EditState | null>(null);
-  // Snapshot of the saved values the edit form opened with, for the dirty check.
-  const [editBase, setEditBase] = useState<string | null>(null);
-  // A deep link (?edit=<model_id>) opens that model's edit form once the list
-  // is loaded; closing the form clears the parameter.
+  const cards = useModelCards();
+  // A global card save/delete broadcasts a refresh, so an open Models page
+  // catches changes made from another page's card.
   useEffect(() => {
-    if (!editId || edit) return;
-    if (catalog.loading || !catalog.data) return;
-    const target = items.find((m) => m.model_id === editId);
-    if (target) {
-      openEdit(target);
-      // Consumed: clear the parameter so closing the form doesn't re-run this
-      // effect and pop the dialog right back open.
-      setEditId("");
-    } else {
-      notify(t("models.notFound" as TK).replace("{id}", editId), undefined, "warning");
-      setEditId("");
-    }
-  }, [editId, edit, items, setEditId, catalog.loading, catalog.data, notify, t]);
-
-  // A deep link to a model that no longer exists would otherwise silently do
-  // nothing; tell the user and drop the stale parameter.
-  useEffect(() => {
-    if (!detailId || catalog.loading || !catalog.data) return;
-    if (items.some((m) => m.model_id === detailId)) return;
-    notify(t("models.notFound" as TK).replace("{id}", detailId), undefined, "warning");
-    setDetailId("");
-  }, [detailId, items, catalog.loading, catalog.data, notify, t, setDetailId]);
+    const onChanged = () => catalog.reload();
+    window.addEventListener(MODEL_CATALOG_CHANGED, onChanged);
+    return () => window.removeEventListener(MODEL_CATALOG_CHANGED, onChanged);
+  }, [catalog]);
+  const openDetail = (m: ModelEntry) => cards.open("model", m.model_id);
+  const openEdit = (m: ModelEntry) => cards.open("edit", m.model_id);
+  const openGroupEdit = (m: ModelEntry) => cards.open("access", m.model_id);
+  const openRoute = (m: ModelEntry) => cards.open("route", m.model_id);
   const [create, setCreate] = useState<CreateState | null>(null);
   const [saving, setSaving] = useState(false);
   const overlayMode = useOverlayMode();
@@ -511,89 +230,6 @@ export function Models() {
     });
   }
 
-  const [groupEdit, setGroupEdit] = useState<{
-    model_id: string;
-    ids: Set<number>;
-  } | null>(null);
-  // Sorted ids the access dialog opened with, for the dirty check.
-  const [groupEditBase, setGroupEditBase] = useState<string | null>(null);
-  const [groupSearch, setGroupSearch] = useState("");
-  // Inline "create role group" form, so the access dialog does not dead-end
-  // when the group the user needs does not exist yet.
-  const [newGroup, setNewGroup] = useState<{ name: string; description: string } | null>(
-    null,
-  );
-  const customGroups = (roleGroups.data ?? []).filter((g) => !g.builtin);
-
-  function openNewGroup() {
-    setNewGroup({ name: "", description: "" });
-  }
-
-  async function saveNewGroup() {
-    if (!newGroup) return;
-    const name = newGroup.name.trim();
-    if (!name) {
-      notify(t("common.saveFailed" as TK), t("roleGroups.nameRequired" as TK), "error");
-      return;
-    }
-    try {
-      const created = await api.post<RoleGroup>("/api/admin/role-groups", {
-        name,
-        description: newGroup.description.trim() || null,
-        mappings: [],
-      });
-      // Pre-select the group we just created for the model being edited.
-      if (groupEdit && created?.id != null) toggleGroup(created.id);
-      setNewGroup(null);
-      roleGroups.reload();
-      notify(t("roleGroups.saved" as TK), name, "success");
-    } catch (e) {
-      notify(
-        t("common.saveFailed" as TK),
-        e instanceof Error ? e.message : String(e),
-        "error",
-      );
-    }
-  }
-
-  function openGroupEdit(m: ModelEntry) {
-    setGroupSearch("");
-    const ids = new Set(m.allowed_role_group_ids);
-    setGroupEdit({ model_id: m.model_id, ids });
-    setGroupEditBase(JSON.stringify([...ids].sort()));
-  }
-
-  function toggleGroup(id: number) {
-    setGroupEdit((g) => {
-      if (!g) return g;
-      const ids = new Set(g.ids);
-      if (ids.has(id)) ids.delete(id);
-      else ids.add(id);
-      return { ...g, ids };
-    });
-  }
-
-  async function saveGroups() {
-    if (!groupEdit) return;
-    setSaving(true);
-    try {
-      await api.put("/api/models", {
-        model_id: groupEdit.model_id,
-        allowed_role_group_ids: [...groupEdit.ids],
-      });
-      notify(t("models.accessSaved" as TK), groupEdit.model_id, "success");
-      setGroupEdit(null);
-      catalog.reload();
-    } catch (e) {
-      notify(
-        t("common.saveFailed" as TK),
-        e instanceof Error ? e.message : String(e),
-        "error",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
   const [cleaning, setCleaning] = useState(false);
 
   const [batchOpen, setBatchOpen] = useState(false);
@@ -1081,103 +717,6 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
     }
   }
 
-  const CAP_WORDS = MODEL_CAPABILITIES;
-
-  function openEdit(m: ModelEntry) {
-    const caps = (m.capabilities ?? {}) as Record<string, unknown>;
-    const mods = (m.modalities ?? {}) as Record<string, unknown>;
-    const draft: EditState = {
-      model_id: m.model_id,
-      display_name: m.display_name ?? "",
-      description: m.description ?? "",
-      enabled: m.enabled,
-      config: prettyJson(m.opencode_config),
-      config_v2: prettyJson(m.opencode_config_v2),
-      limit_context: m.limit_context != null ? String(m.limit_context) : "",
-      limit_input: m.limit_input != null ? String(m.limit_input) : "",
-      limit_output: m.limit_output != null ? String(m.limit_output) : "",
-      reasoning: !!m.reasoning,
-      capabilities: {
-        text: !!caps.text,
-        image: !!caps.image,
-        audio: !!caps.audio,
-        tool: !!caps.tool,
-      },
-      modalities_input: modalityList(mods?.input),
-      modalities_output: modalityList(mods?.output),
-      models_dev_id: m.models_dev_id ?? "",
-      category_id: m.category_id != null ? String(m.category_id) : "",
-      brand: m.brand ?? "",
-    };
-    setEdit(draft);
-    setEditBase(JSON.stringify(draft));
-  }
-
-  async function saveEdit() {
-    if (!edit) return;
-    const config = parseConfig(edit.config);
-    if (config === "INVALID") {
-      notify(
-        t("models.invalidConfig" as TK),
-        t("models.invalidConfigMsg" as TK),
-        "error",
-      );
-      return;
-    }
-    const configV2 = parseConfig(edit.config_v2);
-    if (configV2 === "INVALID") {
-      notify(
-        t("models.invalidConfig" as TK),
-        t("models.invalidConfigMsg" as TK),
-        "error",
-      );
-      return;
-    }
-    const payload: Record<string, unknown> = {
-      model_id: edit.model_id,
-      display_name: edit.display_name.trim(),
-      description: edit.description,
-      opencode_config: config,
-      opencode_config_v2: configV2,
-      enabled: edit.enabled,
-      reasoning: edit.reasoning,
-      capabilities: {},
-      modalities: {},
-    };
-    for (const w of CAP_WORDS) {
-      if (edit.capabilities[w]) (payload.capabilities as Record<string, unknown>)[w] = true;
-    }
-    const mi = parseModalities(edit.modalities_input);
-    const mo = parseModalities(edit.modalities_output);
-    if (mi.length) (payload.modalities as Record<string, unknown>).input = mi;
-    if (mo.length) (payload.modalities as Record<string, unknown>).output = mo;
-    const lc = intOrEmpty(edit.limit_context);
-    const li = intOrEmpty(edit.limit_input);
-    const lo = intOrEmpty(edit.limit_output);
-    if (lc != null) payload.limit_context = lc;
-    if (li != null) payload.limit_input = li;
-    if (lo != null) payload.limit_output = lo;
-    if (edit.models_dev_id.trim()) payload.models_dev_id = edit.models_dev_id.trim();
-    if (edit.category_id) payload.category_id = intOrEmpty(edit.category_id);
-    payload.brand = edit.brand.trim() || null;
-    setSaving(true);
-    try {
-      await api.put("/api/models", payload);
-      notify(t("models.saved" as TK), edit.model_id, "success");
-      setEdit(null);
-      setEditId("");
-      catalog.reload();
-    } catch (e) {
-      notify(
-        t("common.saveFailed" as TK),
-        e instanceof Error ? e.message : String(e),
-        "error",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function saveCreate() {
     if (!create) return;
     const modelId = create.model_id.trim();
@@ -1584,12 +1123,12 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                               toggle(m.model_id);
                               return;
                             }
-                            setDetail(m);
+                            openDetail(m);
                           }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
-                              setDetail(m);
+                              openDetail(m);
                             }
                           }}
                           aria-label={t("models.viewDetail" as TK).replace("{id}", m.model_id)}
@@ -1598,7 +1137,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                             if (!isStaff) return;
                             const rowActions: RowAction[] = [
                               ...(!m.provider
-                                ? [{ id: "route", label: t("models.route" as TK), icon: <ArrowRoutingRegular />, onRun: () => setRouteId(m.model_id) }]
+                                ? [{ id: "route", label: t("models.route" as TK), icon: <ArrowRoutingRegular />, onRun: () => openRoute(m) }]
                                 : []),
                               { id: "edit", label: t("common.edit" as TK), icon: <EditRegular />, onRun: () => openEdit(m) },
                               { id: "access", label: t("models.access" as TK), icon: <PeopleTeamRegular />, onRun: () => openGroupEdit(m) },
@@ -1754,7 +1293,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
                                     size="small"
                                     appearance="subtle"
                                     icon={<ArrowRoutingRegular />}
-                                    onClick={() => setRouteId(m.model_id)}
+                                    onClick={() => openRoute(m)}
                                     aria-label={t("models.route" as TK)}
                                   />
                                 </Tooltip>
@@ -1810,207 +1349,6 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
           })}
         </div>
       )}
-
-      <FormOverlay
-        open={edit !== null}
-        onClose={() => {
-          setEdit(null);
-          setEditId("");
-        }}
-        title={t("models.editModel" as TK)}
-        mode={overlayMode}
-        dirty={edit !== null && editBase !== null && JSON.stringify(edit) !== editBase}
-        actions={(cancel) => (
-          <>
-            <Button appearance="secondary" onClick={cancel}>
-              {t("common.cancel" as TK)}
-            </Button>
-            <Button
-              appearance="primary"
-              disabled={saving}
-              onClick={saveEdit}
-              data-shortcut="save"
-            >
-              {t("common.save" as TK)}
-            </Button>
-          </>
-        )}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <Field label={t("models.modelId" as TK)}>
-            <Input value={edit?.model_id ?? ""} disabled />
-          </Field>
-          <Field
-            label={t("models.displayName" as TK)}
-            hint={t("models.displayNameHint" as TK)}
-          >
-            <Input
-              value={edit?.display_name ?? ""}
-              placeholder={displayNamePlaceholder(edit?.model_id ?? "")}
-              onChange={(_, d) =>
-                setEdit((f) => (f ? { ...f, display_name: d.value } : f))
-              }
-            />
-          </Field>
-          <Field label={t("models.description" as TK)}>
-            <Textarea
-              value={edit?.description ?? ""}
-              rows={3}
-              onChange={(_, d) =>
-                setEdit((f) => (f ? { ...f, description: d.value } : f))
-              }
-            />
-          </Field>
-          <Field label={t("models.category" as TK)}>
-            <SearchSelect
-              label={t("models.category" as TK)}
-              value={[edit?.category_id ?? ""]}
-              onChange={(v) =>
-                setEdit((f) => (f ? { ...f, category_id: v[0] ?? "" } : f))
-              }
-              options={[
-                { value: "", label: t("models.filterUncategorized" as TK) },
-                ...(categories.data ?? []).map((c) => ({
-                  value: String(c.id),
-                  label: c.name,
-                })),
-              ]}
-              empty={t("common.empty" as TK)}
-              noMatch={t("common.noMatch" as TK)}
-            />
-          </Field>
-          <Field label={t("models.brand" as TK)} hint={t("models.brandHint" as TK)}>
-            <SearchSelect
-              label={t("models.brand" as TK)}
-              value={[edit?.brand ?? ""]}
-              onChange={(v) =>
-                setEdit((f) => (f ? { ...f, brand: v[0] ?? "" } : f))
-              }
-              options={[
-                { value: "", label: t("models.brandAuto" as TK) },
-                ...BRAND_KEYS.map((b) => ({ value: b, label: b })),
-              ]}
-              empty={t("common.empty" as TK)}
-              noMatch={t("common.noMatch" as TK)}
-            />
-          </Field>
-          <div className={styles.limits}>
-            <Field label={t("models.limitContext" as TK)}>
-              <Input
-                type="number"
-                value={edit?.limit_context ?? ""}
-                placeholder="200000"
-                onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, limit_context: d.value } : f))
-                }
-              />
-            </Field>
-            <Field label={t("models.limitInput" as TK)}>
-              <Input
-                type="number"
-                value={edit?.limit_input ?? ""}
-                onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, limit_input: d.value } : f))
-                }
-              />
-            </Field>
-            <Field label={t("models.limitOutput" as TK)}>
-              <Input
-                type="number"
-                value={edit?.limit_output ?? ""}
-                onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, limit_output: d.value } : f))
-                }
-              />
-            </Field>
-          </div>
-          <Switch
-            label={t("models.reasoning" as TK)}
-            checked={edit?.reasoning ?? false}
-            onChange={(_, d) =>
-              setEdit((f) => (f ? { ...f, reasoning: d.checked } : f))
-            }
-          />
-          <Field label={t("models.capabilities" as TK)}>
-            <SearchSelect
-              label={t("models.capabilities" as TK)}
-              multiple
-              value={CAP_WORDS.filter((w) => edit?.capabilities[w])}
-              onChange={(next) =>
-                setEdit((f) =>
-                  f
-                    ? {
-                        ...f,
-                        capabilities: CAP_WORDS.reduce(
-                          (acc, w) => ({ ...acc, [w]: next.includes(w) }),
-                          {} as EditState["capabilities"],
-                        ),
-                      }
-                    : f,
-                )
-              }
-              options={CAP_WORDS.map((w) => ({
-                value: w,
-                label: t(`models.capability_${w}` as TK),
-              }))}
-              empty={t("common.empty" as TK)}
-              noMatch={t("common.noMatch" as TK)}
-            />
-          </Field>
-          <div className={styles.limits}>
-            <Field label={t("models.modalitiesInput" as TK)} hint={t("models.modalitiesHint" as TK)}>
-              <Input
-                type="text"
-                value={edit?.modalities_input ?? ""}
-                placeholder="text, image"
-                onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, modalities_input: d.value } : f))
-                }
-              />
-            </Field>
-            <Field label={t("models.modalitiesOutput" as TK)} hint={t("models.modalitiesHint" as TK)}>
-              <Input
-                type="text"
-                value={edit?.modalities_output ?? ""}
-                placeholder="text"
-                onChange={(_, d) =>
-                  setEdit((f) => (f ? { ...f, modalities_output: d.value } : f))
-                }
-              />
-            </Field>
-          </div>
-          <Field label={t("models.configLabel" as TK)} hint={t("models.configHint" as TK)}>
-            <Textarea
-              value={edit?.config ?? ""}
-              rows={6}
-              placeholder={t("models.configPlaceholder" as TK)}
-              style={{ fontFamily: tokens.fontFamilyMonospace }}
-              onChange={(_, d) => setEdit((f) => (f ? { ...f, config: d.value } : f))}
-            />
-          </Field>
-          <Field label={t("models.configV2Label" as TK)} hint={t("models.configV2Hint" as TK)}>
-            <Textarea
-              value={edit?.config_v2 ?? ""}
-              rows={6}
-              placeholder={t("models.configV2Placeholder" as TK)}
-              style={{ fontFamily: tokens.fontFamilyMonospace }}
-              onChange={(_, d) => setEdit((f) => (f ? { ...f, config_v2: d.value } : f))}
-            />
-          </Field>
-          <Switch
-            label={t("models.availableLabel" as TK)}
-            checked={edit?.enabled ?? true}
-            onChange={(_, d) =>
-              setEdit((f) => (f ? { ...f, enabled: d.checked } : f))
-            }
-          />
-          <ModelsDevSection
-            modelsDevId={edit?.models_dev_id ?? ""}
-            autoSearchQuery={edit?.model_id ?? ""}
-            onPick={(entry) => setEdit((f) => (f ? applyModelsDev(f, entry) : f))}
-          />
-        </div>
-      </FormOverlay>
 
       <FormOverlay
         open={batchOpen}
@@ -2594,141 +1932,6 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
       </FormOverlay>
 
       <FormOverlay
-        open={groupEdit !== null}
-        onClose={() => setGroupEdit(null)}
-        title={t("models.accessTitle" as TK)}
-        mode={overlayMode}
-        dirty={groupEdit !== null && groupEditBase !== null && JSON.stringify([...groupEdit.ids].sort()) !== groupEditBase}
-        actions={(cancel) => (
-          <>
-            {isOwner ? (
-              <Button
-                appearance="subtle"
-                icon={<AddRegular />}
-                onClick={openNewGroup}
-                style={{ whiteSpace: "nowrap", flexShrink: 0, marginInlineEnd: "auto" }}
-              >
-                {t("models.createGroup" as TK)}
-              </Button>
-            ) : null}
-            <Button appearance="secondary" onClick={cancel}>
-              {t("common.cancel" as TK)}
-            </Button>
-            <Button appearance="primary" disabled={saving} onClick={saveGroups} data-shortcut="save">
-              {t("common.save" as TK)}
-            </Button>
-          </>
-        )}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-              <Text size={200} className={styles.dim}>
-                {t("models.accessHelp" as TK).replace(
-                  "{id}",
-                  groupEdit?.model_id ?? "",
-                )}
-              </Text>
-              <Input
-                contentBefore={<SearchRegular />}
-                placeholder={t("models.accessSearch" as TK)}
-                value={groupSearch}
-                onChange={(_, d) => setGroupSearch(d.value)}
-              />
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                  maxHeight: 280,
-                  overflowY: "auto",
-                }}
-              >
-                {customGroups.length === 0 ? (
-                  <Text size={200} className={styles.dim}>
-                    {t("models.accessNoGroups" as TK)}
-                  </Text>
-                ) : (
-                  customGroups
-                    .filter((g) => {
-                      const q = groupSearch.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        g.name.toLowerCase().includes(q) ||
-                        (g.description ?? "").toLowerCase().includes(q)
-                      );
-                    })
-                    .map((g) => (
-                      <div
-                        key={g.id}
-                        style={{ display: "flex", alignItems: "center", gap: 8 }}
-                      >
-                        <Checkbox
-                          checked={groupEdit?.ids.has(g.id) ?? false}
-                          onChange={() => toggleGroup(g.id)}
-                          label={g.name}
-                        />
-                        <Tooltip
-                          content={t("models.groupModelCountTooltip" as TK)}
-                          relationship="description"
-                        >
-                          <Badge appearance="outline" color="informative" size="small">
-                            {t("roleGroups.modelCount" as TK).replace(
-                              "{count}",
-                              String(g.model_count),
-                            )}
-                          </Badge>
-                        </Tooltip>
-                      </div>
-                    ))
-                )}
-              </div>
-        </div>
-      </FormOverlay>
-
-      <FormOverlay
-        open={newGroup !== null}
-        onClose={() => setNewGroup(null)}
-        title={t("models.createGroup" as TK)}
-        mode={overlayMode}
-        dirty={newGroup !== null && (newGroup.name.trim() !== "" || newGroup.description.trim() !== "")}
-        actions={(cancel) => (
-          <>
-            <Button appearance="secondary" onClick={cancel}>
-              {t("common.cancel" as TK)}
-            </Button>
-            <Button appearance="primary" onClick={() => void saveNewGroup()}>
-              {t("common.create" as TK)}
-            </Button>
-          </>
-        )}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-              <Field label={t("roleGroups.name" as TK)}>
-                <Input
-                  value={newGroup?.name ?? ""}
-                  autoFocus
-                  onChange={(_, d) =>
-                    setNewGroup((g) => (g ? { ...g, name: d.value } : g))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void saveNewGroup();
-                  }}
-                />
-              </Field>
-              <Field label={t("roleGroups.description" as TK)}>
-                <Input
-                  value={newGroup?.description ?? ""}
-                  onChange={(_, d) =>
-                    setNewGroup((g) => (g ? { ...g, description: d.value } : g))
-                  }
-                />
-              </Field>
-              <Text size={200} className={styles.dim}>
-                {t("models.createGroupNote" as TK)}
-              </Text>
-        </div>
-      </FormOverlay>
-
-      <FormOverlay
         open={categoryOpen}
         onClose={() => setCategoryOpen(false)}
         title={t("models.createCategory" as TK)}
@@ -2817,637 +2020,7 @@ const cleanable = items.filter((m) => !m.provider && m.unserved === true);
         </div>
       </FormOverlay>
 
-      <ModelDetailDialog
-        model={detail}
-        roleGroups={roleGroups.data ?? []}
-        onClose={() => setDetail(null)}
-        onEdit={(m) => {
-          setDetail(null);
-          openEdit(m);
-        }}
-        onAccess={(m) => {
-          setDetail(null);
-          openGroupEdit(m);
-        }}
-        onRoute={(m) => setRouteId(m.model_id)}
-        onDelete={(m) => {
-          setDetail(null);
-          void remove(m);
-        }}
-      />
-
-      {routeId ? (
-        <ModelRouteDialog modelId={routeId} onClose={() => setRouteId("")} />
-      ) : null}
     </div>
   );
 }
 
-// ModelDetailDialog is the click-through for a model card: the card's metadata
-// plus the recent-traffic health summary and — staff only — every route
-// candidate's own figures. The standalone Health page was folded into Models /
-// Nodes, so this is where its per-model half now lives.
-function ModelDetailDialog({
-  model,
-  roleGroups,
-  onClose,
-  onEdit,
-  onAccess,
-  onRoute,
-  onDelete,
-}: {
-  model: ModelEntry | null;
-  roleGroups: RoleGroup[];
-  onClose: () => void;
-  onEdit: (m: ModelEntry) => void;
-  onAccess: (m: ModelEntry) => void;
-  onRoute: (m: ModelEntry) => void;
-  onDelete: (m: ModelEntry) => void;
-}) {
-  const { t } = useTranslation();
-  type TK = keyof Translations;
-  const styles = useStyles();
-  const { isStaff } = useAuth();
-  const detail = useAsync<ModelDetailResponse>(
-    () =>
-      model
-        ? api.get("/api/health/model", { model_id: model.model_id })
-        : Promise.resolve({ model_id: "", health: null, upstreams: [] }),
-    [model?.model_id],
-  );
-
-  const overlayMode = useOverlayMode();
-  if (!model) return null;
-  // The drawer (PreferenceSurface) fills the viewport height; in drawer mode
-  // Dialog drops its centred scale motion so the panel slides in from the
-  // right instead of scaling in place.
-  const health = detail.data?.health ?? model.health ?? null;
-  // Members never receive the upstream list, but gate the render too so a stale
-  // payload cannot surface provider names.
-  const upstreams = isStaff ? detail.data?.upstreams ?? [] : [];
-  const caps = MODEL_CAPABILITIES.filter((c) =>
-    Boolean((model.capabilities as Record<string, unknown>)[c]),
-  );
-  const mods = (model.modalities ?? {}) as Record<string, unknown>;
-  const groupNames = isStaff
-    ? model.allowed_role_group_ids
-        .map((id) => roleGroups.find((g) => g.id === id)?.name)
-        .filter((name): name is string => Boolean(name))
-    : [];
-  const isPassthrough = !!model.provider;
-
-  return (
-    <PreferenceDialog open onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface
-        style={
-          overlayMode === "drawer"
-            ? {
-                margin: "0 0 0 auto",
-                height: "100dvh",
-                maxHeight: "100dvh",
-                maxWidth: 720,
-                width: "100%",
-                borderRadius: 0,
-              }
-            : { maxWidth: 720, width: "100%" }
-        }
-      >
-        <DialogBody>
-          <DialogTitle>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <BrandIcon brand={model.brand} modelId={model.model_id} />
-              <span>{model.display_name || model.model_id}</span>
-            </span>
-          </DialogTitle>
-          <DialogContent
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-              ...(overlayMode === "drawer"
-                ? { overflowY: "auto", flex: "1 1 auto", minHeight: 0 }
-                : {}),
-            }}
-          >
-            {model.description ? (
-              <Text size={200} style={{ whiteSpace: "pre-line" }}>
-                {model.description}
-              </Text>
-            ) : (
-              <Text size={200} className={styles.dim}>
-                {t("models.noDescription" as TK)}
-              </Text>
-            )}
-
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              <Badge appearance="tint" color={isPassthrough ? "informative" : "brand"}>
-                {isPassthrough
-                  ? t("models.kindPassthrough" as TK)
-                  : t("models.kindRegular" as TK)}
-              </Badge>
-              {!model.enabled ? (
-                <Badge appearance="filled" color="subtle">
-                  {t("models.unavailableHidden" as TK)}
-                </Badge>
-              ) : null}
-              {model.reasoning ? (
-                <Badge appearance="tint" color="brand">
-                  {t("models.reasoningBadge" as TK)}
-                </Badge>
-              ) : null}
-              {caps.map((c) => (
-                <Badge key={c} appearance="outline" color="informative" style={{ borderStyle: "dashed" }}>
-                  {t(`models.capability_${c}` as TK)}
-                </Badge>
-              ))}
-              {model.category_name && !model.provider ? (
-                <Badge appearance="outline" color="brand">
-                  {model.category_name}
-                </Badge>
-              ) : null}
-              {model.provider_name ? (
-                <Badge appearance="tint" color="informative">
-                  {model.provider_name}
-                </Badge>
-              ) : null}
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 16px", fontSize: tokens.fontSizeBase200 }}>
-              <DetailRow label={t("models.modelId" as TK)} value={model.model_id} />
-              <DetailRow
-                label={t("models.brand" as TK)}
-                value={model.brand ? model.brand : t("models.brandAuto" as TK)}
-              />
-              <DetailRow
-                label={t("models.limitContext" as TK)}
-                value={model.limit_context != null ? String(model.limit_context) : "—"}
-              />
-              <DetailRow
-                label={t("models.limitOutput" as TK)}
-                value={model.limit_output != null ? String(model.limit_output) : "—"}
-              />
-              <DetailRow
-                label={t("models.modalitiesInput" as TK)}
-                value={modalityList(mods.input) || "—"}
-              />
-              <DetailRow
-                label={t("models.modalitiesOutput" as TK)}
-                value={modalityList(mods.output) || "—"}
-              />
-            </div>
-
-            <div>
-              <Text size={200} weight="semibold" block style={{ marginBottom: 4 }}>
-                {t("models.access" as TK)}
-              </Text>
-              {!isStaff ? (
-                <Text size={200} className={styles.dim}>
-                  {model.allowed_role_group_ids.length === 0
-                    ? t("models.accessStaffOnly" as TK)
-                    : t("models.accessCount" as TK).replace(
-                        "{count}",
-                        String(model.allowed_role_group_ids.length),
-                      )}
-                </Text>
-              ) : groupNames.length > 0 ? (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {groupNames.map((name) => (
-                    <Badge key={name} appearance="tint" color="informative">
-                      {name}
-                    </Badge>
-                  ))}
-                </div>
-              ) : (
-                <Text size={200} className={styles.dim}>
-                  {t("models.accessStaffOnly" as TK)}
-                </Text>
-              )}
-            </div>
-
-            {health ? (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                  padding: "10px 12px",
-                  borderRadius: tokens.borderRadiusLarge,
-                  borderLeft: `3px solid ${health.status === "healthy" ? tokens.colorPaletteGreenBorderActive : tokens.colorPaletteDarkOrangeBorderActive}`,
-                  background: tokens.colorNeutralBackground2,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <Badge appearance="tint" color={health.status === "healthy" ? "success" : "warning"}>
-                    {t(`models.health.${health.status}` as TK)}
-                  </Badge>
-                  <Text size={200}>
-                    {t("models.detailHealthLine" as TK)
-                      .replace(
-                        "{rate}",
-                        health.recent_success_rate == null
-                          ? "--"
-                          : (health.recent_success_rate * 100).toFixed(1),
-                      )
-                      .replace(
-                        "{ttft}",
-                        health.recent_avg_ttft_ms == null
-                          ? "--"
-                          : String(Math.round(health.recent_avg_ttft_ms)),
-                      )
-                      .replace(
-                        "{tps}",
-                        health.tokens_per_second == null
-                          ? "--"
-                          : String(health.tokens_per_second),
-                      )
-                      .replace("{samples}", String(health.recent_request_count))}
-                  </Text>
-                </div>
-                {health.recent_since ? (
-                  <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                    {t("models.detailWindow" as TK).replace(
-                      "{time}",
-                      relativeHealthTime(health.recent_since, t),
-                    )}
-                  </Text>
-                ) : null}
-              </div>
-            ) : null}
-
-            {upstreams.length > 0 ? (
-              <div>
-                <Text size={200} weight="semibold" block style={{ marginBottom: 4 }}>
-                  {t("models.detailUpstreams" as TK)} ({upstreams.length})
-                </Text>
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                  {upstreams.map((u) => (
-                    <div
-                      key={u.upstream_id}
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "6px 8px",
-                        borderRadius: tokens.borderRadiusMedium,
-                        background: tokens.colorNeutralBackground3,
-                        fontSize: tokens.fontSizeBase200,
-                      }}
-                    >
-                      <Badge appearance="outline" color="informative" size="small">
-                        {u.provider_name ?? "—"}
-                      </Badge>
-                      <Text size={200} style={{ fontFamily: tokens.fontFamilyMonospace }}>
-                        {u.upstream_model}
-                      </Text>
-                      <Badge
-                        appearance="tint"
-                        color={u.status === "healthy" ? "success" : u.status === "unavailable" ? "danger" : "warning"}
-                        size="small"
-                      >
-                        {t(`models.health.${u.status}` as TK)}
-                      </Badge>
-                      <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                        {t("models.detailUpstreamLine" as TK)
-                          .replace(
-                            "{rate}",
-                            u.success_rate == null ? "--" : (u.success_rate * 100).toFixed(1),
-                          )
-                          .replace(
-                            "{ttft}",
-                            u.ttft_ms == null ? "--" : String(Math.round(u.ttft_ms)),
-                          )
-                          .replace("{samples}", String(u.samples ?? 0))}
-                      </Text>
-                      {u.cooled_until ? (
-                        <Badge appearance="outline" color="warning" size="small">
-                          {t("models.cooledUntil" as TK).replace(
-                            "{time}",
-                            formatDate(u.cooled_until),
-                          )}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </DialogContent>
-          <DialogActions>
-            {isStaff && (
-              <div style={{ display: "flex", gap: 8, marginRight: "auto", flexWrap: "nowrap" }}>
-                {!model.provider && (
-                  <Button
-                    appearance="subtle"
-                    style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                    icon={<ArrowRoutingRegular />}
-                    onClick={() => onRoute(model)}
-                  >
-                    {t("models.route" as TK)}
-                  </Button>
-                )}
-                <Button
-                  appearance="subtle"
-                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                  icon={<EditRegular />}
-                  onClick={() => onEdit(model)}
-                >
-                  {t("common.edit" as TK)}
-                </Button>
-                <Button
-                  appearance="subtle"
-                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                  icon={<PeopleTeamRegular />}
-                  onClick={() => onAccess(model)}
-                >
-                  {t("models.access" as TK)}
-                </Button>
-                <Button
-                  appearance="subtle"
-                  style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-                  icon={<DeleteRegular />}
-                  onClick={() => onDelete(model)}
-                >
-                  {t("common.delete" as TK)}
-                </Button>
-              </div>
-            )}
-            <Button
-              appearance="primary"
-              style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-              onClick={onClose}
-            >
-              {t("common.close" as TK)}
-            </Button>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </PreferenceDialog>
-  );
-}
-
-function DetailRow({ label, value }: { label: string; value: string }) {
-  return (
-    <>
-      <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground3 }}>
-        {label}
-      </Text>
-      <Text size={200} style={{ wordBreak: "break-all" }}>
-        {value}
-      </Text>
-    </>
-  );
-}
-
-// Normalise a model id for comparison: lowercase, unify separators, and keep
-// version/flash/pro/thinking tokens intact so distinct models stay distinct.
-function normalizeModelKey(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[\s_]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^\/+|\/+$/g, "");
-}
-
-// Auto-search input: drop an org/aggregator prefix ("deepseek-v4-pro" from
-// "deepseek/deepseek-v4-pro") so the registry lookup still finds the model, but
-// keep the full token otherwise.
-function modelsDevSearchTerm(value: string): string {
-  const key = normalizeModelKey(value);
-  const slash = key.lastIndexOf("/");
-  const tail = slash >= 0 ? key.slice(slash + 1) : key;
-  return tail || key;
-}
-
-function ModelsDevSection({
-  modelsDevId,
-  autoSearchQuery,
-  onPick,
-}: {
-  modelsDevId: string;
-  autoSearchQuery?: string;
-  onPick: (entry: Record<string, unknown>) => void;
-}) {
-  const { t } = useTranslation();
-  type TK = keyof Translations;
-  const notify = useNotify();
-  const [q, setQ] = useState("");
-  const [results, setResults] = useState<Record<string, unknown>[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [syncingMd, setSyncingMd] = useState(false);
-  const [devSectionOpen, setDevSectionOpen] = useState(false);
-  const reqSeq = useRef(0);
-
-  function fullIdOf(entry: Record<string, unknown>): string {
-    const id = String(entry.id ?? "");
-    const provider = String(entry.provider ?? "");
-    return provider ? `${provider}/${id}` : id;
-  }
-
-  function label(entry: Record<string, unknown>): string {
-    return String(entry.name ?? entry.id ?? "");
-  }
-
-  // Stable order: registry relevance is kept, ties broken by full id so the
-  // list never reshuffles between renders or re-searches.
-  function ordered(list: Record<string, unknown>[]): Record<string, unknown>[] {
-    return [...list].sort((a, b) => fullIdOf(a).localeCompare(fullIdOf(b)));
-  }
-
-  async function runSearch(query: string): Promise<Record<string, unknown>[]> {
-    const trimmed = query.trim();
-    if (!trimmed) return [];
-    const seq = ++reqSeq.current;
-    setSearching(true);
-    try {
-      const r = await api.get<ModelsDevSearchResult>(
-        "/api/models/models-dev/search",
-        { q: trimmed },
-      );
-      // A newer search superseded this one: discard the stale response so it
-      // never overwrites the draft or a fresher result set.
-      if (seq !== reqSeq.current) return [];
-      const list = ordered(r.results ?? []);
-      setResults(list);
-      return list;
-    } catch (e) {
-      if (seq === reqSeq.current) {
-        notify(
-          t("models.modelsDevSearchFailed" as TK),
-          e instanceof Error ? e.message : String(e),
-          "error",
-        );
-      }
-      return [];
-    } finally {
-      if (seq === reqSeq.current) setSearching(false);
-    }
-  }
-
-  function search() {
-    void runSearch(q);
-  }
-
-  // Run the automatic search once, when the form first has a candidate id. Only
-  // an unambiguous exact hit fills blank fields; a fuzzy hit stays for manual
-  // selection so nothing is silently guessed.
-  useEffect(() => {
-    const term = (autoSearchQuery ?? "").trim();
-    if (!term) return;
-    const wanted = normalizeModelKey(term);
-    const primary = modelsDevSearchTerm(term);
-    const timer = window.setTimeout(() => {
-      setQ(primary);
-      void runSearch(primary).then((list) => {
-        const full = list.filter((entry) => normalizeModelKey(fullIdOf(entry)) === wanted);
-        const exact = full.length ? full : list.filter((entry) => normalizeModelKey(String(entry.id ?? "")) === primary);
-        if (exact.length === 1 && !modelsDevId) onPick(exact[0]);
-      });
-    }, 300);
-    return () => { window.clearTimeout(timer); reqSeq.current++; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSearchQuery]);
-
-  async function syncMd() {
-    setSyncingMd(true);
-    try {
-      const r = await api.post<{ synced: number }>("/api/models/models-dev/sync");
-      notify(
-        t("models.modelsDevSynced" as TK),
-        t("models.modelsDevSyncedDetail" as TK).replace(
-          "{count}",
-          String(r.synced),
-        ),
-        "success",
-      );
-    } catch (e) {
-      notify(
-        t("models.modelsDevSearchFailed" as TK),
-        e instanceof Error ? e.message : String(e),
-        "error",
-      );
-    } finally {
-      setSyncingMd(false);
-    }
-  }
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
-      <Button
-        appearance="subtle"
-        icon={devSectionOpen ? <ChevronDownRegular /> : <ChevronRightRegular />}
-        onClick={() => setDevSectionOpen((v) => !v)}
-        style={{
-          justifyContent: "flex-start",
-          padding: "8px 12px",
-          fontWeight: 600,
-          color: tokens.colorNeutralForeground1,
-          flexWrap: "wrap",
-          overflowWrap: "anywhere",
-        }}
-      >
-        {t("models.modelsDevTitle" as TK)}
-        {modelsDevId ? (
-          <Text
-            size={200}
-            style={{ color: tokens.colorNeutralForeground3, marginLeft: 8 }}
-          >
-            {modelsDevId}
-          </Text>
-        ) : null}
-      </Button>
-      <div
-        style={{
-          display: devSectionOpen ? "flex" : "none",
-          border: `1px solid ${tokens.colorNeutralStroke2}`,
-          borderRadius: tokens.borderRadiusLarge,
-          padding: 12,
-          flexDirection: "column",
-          gap: 8,
-          background: tokens.colorNeutralBackground2,
-        }}
-      >
-        {modelsDevId ? (
-          <Field label={t("models.modelsDevLinked" as TK)}>
-            <Input readOnly value={modelsDevId} />
-          </Field>
-        ) : null}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Input
-            placeholder={t("models.modelsDevSearch" as TK)}
-            value={q}
-            style={{ flex: "1 1 160px", minWidth: 0 }}
-            onChange={(_, d) => setQ(d.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") search();
-            }}
-          />
-          <Button disabled={searching || !q.trim()} onClick={search}>
-            {searching ? <Spinner size="tiny" /> : t("models.modelsDevSearchBtn" as TK)}
-          </Button>
-          <Button
-            disabled={syncingMd}
-            onClick={syncMd}
-            icon={syncingMd ? <Spinner size="tiny" /> : <ArrowSyncRegular />}
-          >
-            {syncingMd
-              ? t("models.modelsDevSyncing" as TK)
-              : t("models.modelsDevSync" as TK)}
-          </Button>
-        </div>
-        {results.length > 0 && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 4,
-              maxHeight: 200,
-              overflowY: "auto",
-            }}
-          >
-            {results.map((entry, i) => {
-              const fullId = fullIdOf(entry);
-              const selected = fullId === modelsDevId;
-              return (
-                <div
-                  key={fullId || i}
-                  style={{
-                    display: "flex",
-                    gap: 8,
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    border: `1px solid ${tokens.colorNeutralStroke2}`,
-                    borderRadius: tokens.borderRadiusMedium,
-                    padding: "6px 8px",
-                    background: tokens.colorNeutralBackground1,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {label(entry)}
-                    </div>
-                    <Text size={100} style={{ color: tokens.colorNeutralForeground3, overflowWrap: "anywhere" }}>
-                      {fullId}
-                      {entry.provider_name ? ` · ${String(entry.provider_name)}` : ""}
-                    </Text>
-                  </div>
-                  <Button
-                    size="small"
-                    appearance={selected ? "primary" : "subtle"}
-                    onClick={() => onPick(entry)}
-                    title={t("models.modelsDevAutoFill" as TK)}
-                  >
-                    {selected
-                      ? t("models.modelsDevSelected" as TK)
-                      : t("models.modelsDevUse" as TK)}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}

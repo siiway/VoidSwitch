@@ -68,6 +68,7 @@ DataTable,
   type ColumnLayout,
   type LayoutColumn,
   type ListSort,
+  actionColumnWidth,
 } from "../components/ui";
 
 function CodeBlock({ code }: { code: string }) {
@@ -732,7 +733,7 @@ export function PlatformAPIKeys() {
       { id: "created", label: t("platformApiKeys.created" as TK), width: 160 },
       { id: "expires", label: t("platformApiKeys.expires" as TK), width: 140 },
       { id: "last_used", label: t("platformApiKeys.lastUsed" as TK), width: 170 },
-      { id: "actions", label: t("platformApiKeys.actions" as TK), width: 160, required: true },
+      { id: "actions", label: t("platformApiKeys.actions" as TK), width: actionColumnWidth(4), required: true },
     );
     return all;
   }, [t, adminMode]);

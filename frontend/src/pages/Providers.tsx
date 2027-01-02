@@ -45,7 +45,7 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import type {
   AdapterMeta,
@@ -68,6 +68,7 @@ DataTable,
   useAsync,
   useConfirm,
   useNotify,
+  useNotifyToast,
   useRowClasses,
   useCellClasses,
 } from "../components/ui";
@@ -449,6 +450,7 @@ export function Providers() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const notify = useNotify();
+  const notifyToast = useNotifyToast();
   const confirm = useConfirm();
   const { user: me, isStaff, isOwner } = useAuth();
   const overlayMode = useOverlayMode();
@@ -659,7 +661,31 @@ export function Providers() {
       notify(t("providerCatalog.syncDone" as TK), r.message, "success");
       providers.reload();
     } catch (e) {
-      notify(t("providerCatalog.state.failed" as TK), e instanceof Error ? e.message : String(e), "error");
+      // A failed sync echoes the operator-side fetch row it wrote; offer to
+      // open the global request card in place instead of switching pages.
+      const logId =
+        e instanceof ApiError && e.body && typeof e.body.request_log_id === "number"
+          ? e.body.request_log_id
+          : null;
+      notifyToast({
+        title: t("providerCatalog.state.failed" as TK),
+        body: e instanceof Error ? e.message : String(e),
+        intent: "error",
+        action: logId ? (
+          <Button
+            size="small"
+            appearance="secondary"
+            onClick={() => {
+              const params = new URLSearchParams(window.location.search);
+              params.delete("debug_request");
+              params.set("request", String(logId));
+              navigate({ pathname: window.location.pathname, search: `?${params.toString()}` }, { replace: true });
+            }}
+          >
+            {t("providerCatalog.openFetchLog" as TK)}
+          </Button>
+        ) : undefined,
+      });
     } finally {
       setSyncingId(null);
     }

@@ -92,19 +92,36 @@ export function UpstreamPicker({ value, onChange, source }: {
     label: `${item.provider.name} / ${item.upstream_model}${item.provider.enabled ? "" : ` · ${t("upstream.disabled")}`}${item.stale ? ` · ${item.stale}` : ""}`,
     group: item.provider.enabled ? undefined : t("upstream.disabledGroup"),
   }));
+  const trimmedQuery = query.trim();
+  const exactMatch = trimmedQuery.length > 0 && (data?.candidates ?? []).some(
+    (item) => item.upstream_model.toLowerCase() === trimmedQuery.toLowerCase(),
+  );
+  const canAddQuery = trimmedQuery.length > 0 && !exactMatch && Boolean(data?.providers.length);
+  const ADD_QUERY = "__add_extra_query__";
+  if (canAddQuery) {
+    options.unshift({ value: ADD_QUERY, label: t("upstream.addQuery").replace("{query}", trimmedQuery) });
+  }
   if (!query && value && !byKey.has(key(value))) {
     const provider = data?.providers.find((p) => p.id === value.provider_id);
     options.unshift({value:key(value),label:`${provider?.name ?? value.provider_id} / ${value.upstream_model}`});
   }
   const messages = { empty:t("upstream.empty"), noMatch:t("upstream.noMatch") };
   return <div style={{minWidth:0}}>
-    <SearchSelect {...messages} label={t("models.routeUpstream")} remote onQuery={setQuery} loading={loading} error={error ?? undefined} options={options} value={value ? [key(value)] : []}
+    <SearchSelect {...messages} label={t("models.routeUpstream")} remote width="content" maxWidth={360} onQuery={setQuery} loading={loading} error={error ?? undefined} options={options} value={value ? [key(value)] : []}
       onChange={([selected]) => {
+        if (selected === ADD_QUERY) {
+          setDraft({ provider: value?.provider_id ?? null, id: trimmedQuery });
+          setQuery("");
+          return;
+        }
         const item = selected ? byKey.get(selected) : null;
         if (item === undefined) return;
         setDraft(null);
         onChange(item && {provider_id:item.provider_id,upstream_model:item.upstream_model,name:item.name,description:item.description});
       }} renderOption={(option) => {
+        if (option.value === ADD_QUERY) {
+          return <span style={{ color: tokens.colorBrandForeground1 }}>{option.label}</span>;
+        }
         const item = byKey.get(option.value);
         if (!item) return option.label;
         const icon = getBrandIcon(item.provider.slug,item.upstream_model);
@@ -146,9 +163,8 @@ export function UpstreamPicker({ value, onChange, source }: {
           </div>
         );
       }}/>
-    <Button type="button" appearance="subtle" disabled={!data?.providers.length} onMouseDown={e=>e.preventDefault()} onClick={()=>setDraft({provider:value?.provider_id??null,id:query.trim()})}>{t("upstream.add")}</Button>
     <div style={{display:draft?"grid":"none",gap:tokens.spacingVerticalS}}>
-      <SearchSelect {...messages} label={t("models.routeProvider")} options={(data?.providers??[]).map(p=>({label:p.name,value:String(p.id),keywords:[p.slug]}))} value={draft?.provider?[String(draft.provider)]:[]} onChange={([id])=>setDraft(d=>d&&{...d,provider:id?Number(id):null})}/>
+      <SearchSelect {...messages} label={t("models.routeProvider")} width="content" maxWidth={320} options={(data?.providers??[]).map(p=>({label:p.name,value:String(p.id),keywords:[p.slug]}))} value={draft?.provider?[String(draft.provider)]:[]} onChange={([id])=>setDraft(d=>d&&{...d,provider:id?Number(id):null})}/>
       <Field label={t("models.routeUpstream")} hint={t("upstream.deferred")}><Input value={draft?.id??""} onChange={(_,d)=>setDraft(current=>current&&{...current,id:d.value})}/></Field>
       <div><Button type="button" disabled={!draft?.provider||!draft.id.trim()} onClick={()=>{
         if (!draft?.provider || !draft.id.trim()) return;

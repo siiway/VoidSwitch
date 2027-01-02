@@ -85,6 +85,7 @@ export {
   visibleColumns,
   useColumnReorder,
   MIN_COLUMN_WIDTH,
+  actionColumnWidth,
 } from "./columns";
 export {
   Loading,

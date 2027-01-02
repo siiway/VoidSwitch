@@ -11,6 +11,14 @@ import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, ty
 
 export const MIN_COLUMN_WIDTH = 44;
 
+/** Width of an actions column: the icon buttons (24px each) plus their gaps,
+ *  the cell's end gutter and a small breathing margin. Pages pass the number
+ *  of buttons their row can render so the column never reserves dead space. */
+export function actionColumnWidth(buttons: number): number {
+  const count = Math.max(1, Math.floor(buttons));
+  return Math.max(64, 16 + count * 24 + (count - 1) * 2 + 8);
+}
+
 function ordered(columns: LayoutColumn[], layout: ColumnLayout) {
   const byId = new Map(columns.map((column) => [column.id, column]));
   const ids = new Set([...(Array.isArray(layout.order) ? layout.order : []), ...byId.keys()]);

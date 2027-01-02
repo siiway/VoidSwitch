@@ -33,12 +33,11 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import i18n from "../i18n";
 import { formatGrouped } from "../lib/formatNumber";
-import { api, getToken, API_BASE } from "../api/client";
+import { api, getToken, API_BASE, ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { isRequestLog, type RequestLog, type RequestLogAttempt, type RequestLogDetail } from "../api/types";
 import type { Translations } from "../i18n/locales/en";
-import { CopyButton, CopyableCode, CopyField, CopyIdTrigger, ErrorText, Loading, formatDate, formatDateMs, useNotify } from "./ui";
-import { PreferenceDialog, PreferenceSurface } from "./ui/PreferenceOverlay";
+import { CopyButton, CopyableCode, CopyField, CopyIdTrigger, ErrorText, Loading, PreferenceDialog, PreferenceSurface, formatDate, formatDateMs, useNotify } from "./ui";
 
 type TK = keyof Translations;
 
@@ -52,7 +51,7 @@ const useStyles = makeStyles({
   },
 });
 
-function parseLogTs(value?: string | null): number {
+export function parseLogTs(value?: string | null): number {
   if (!value) return NaN;
   const trimmed = value.trim();
   const hasTz = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed);
@@ -60,15 +59,37 @@ function parseLogTs(value?: string | null): number {
   return d.getTime();
 }
 
-function requestDurationMs(r: RequestLog, now: number): number | null {
+// Request duration: fixed once finished. While a request is still in progress
+// it only counts up live when the live SSE stream is connected (`liveEnabled`)
+// — without it the number would just be a client-side estimate of a stale row,
+// so we show "—" instead.
+export function requestDurationMs(
+  r: RequestLog,
+  now: number,
+  liveEnabled = false,
+): number | null {
   const start = parseLogTs(r.started_at ?? r.ts);
   if (Number.isNaN(start)) return null;
-  if (r.req_status === "pending") return null;
+  if (r.req_status === "pending" && !liveEnabled) return null;
   const end = r.finished_at ? parseLogTs(r.finished_at) : now;
   return Number.isNaN(end) ? null : Math.max(0, end - start);
 }
 
-function formatDuration(ms: number | null): string {
+// tokensPerSecondOf is generated (output) tokens over the whole request duration.
+// Prompt tokens are excluded, and only a streamed response has a meaningful
+// duration — a non-stream request is a single round trip — so those rows show "—".
+export function tokensPerSecondOf(
+  r: RequestLog,
+  now: number,
+  liveEnabled = false,
+): string {
+  if (!r.stream) return "—";
+  const ms = requestDurationMs(r, now, liveEnabled);
+  if (ms == null || ms <= 0 || !r.completion_tokens) return "—";
+  return (r.completion_tokens / (ms / 1000)).toFixed(2);
+}
+
+export function formatDuration(ms: number | null): string {
   if (ms == null) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = ms / 1000;
@@ -286,7 +307,7 @@ function AttemptTrail({
   );
 }
 
-const REQ_STATUS_LABEL: Record<string, string> = {
+export const REQ_STATUS_LABEL: Record<string, string> = {
   pending: "logs.reqStatusPending",
   completed: "logs.reqStatusCompleted",
   cancelled: "logs.reqStatusCancelled",
@@ -311,7 +332,7 @@ export function RequestDetailDialog({
 
   const [detailLog, setDetailLog] = useState<RequestLogDetail | null>(null);
   const [loading, setLoading] = useState(false);
-  const [notFound, setNotFound] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [detailExport, setDetailExport] = useState<{ id: number; text: string } | null>(null);
   const [detailExportFailed, setDetailExportFailed] = useState(false);
   const [detailExportRetry, setDetailExportRetry] = useState(0);
@@ -321,23 +342,28 @@ export function RequestDetailDialog({
     async (id: number) => {
       reqRef.current = id;
       setLoading(true);
-      setNotFound(false);
+      setErrorMessage(null);
       setDetailLog(null);
+      if (debug && !isStaffView) {
+        const denied = t("login.accessDeniedTitle" as TK);
+        setErrorMessage(denied);
+        notify(denied, `#${id}`, "warning");
+        setLoading(false);
+        return;
+      }
       try {
         const d = await api.get<unknown>(`/api/admin/logs/requests/${id}`);
         if (reqRef.current !== id) return;
         if (!isRequestLog(d)) throw new Error("unexpected log-detail shape");
-        if (debug && !isStaffView) {
-          notify(t("logs.debugNotAvailable" as TK), `#${id}`, "warning");
-          return;
-        }
         setDetailLog(d as RequestLogDetail);
       } catch (e) {
         if (reqRef.current !== id) return;
-        setNotFound(true);
+        const message = e instanceof Error ? e.message : String(e);
+        const missing = e instanceof ApiError && e.status === 404;
+        setErrorMessage(missing ? t("logs.requestNotFound" as TK) : message);
         notify(
           t("logs.requestNotFound" as TK),
-          e instanceof Error ? e.message : String(e),
+          message,
           "warning",
         );
       } finally {
@@ -350,6 +376,7 @@ export function RequestDetailDialog({
   useEffect(() => {
     setDetailExport(null);
     setDetailExportFailed(false);
+    setErrorMessage(null);
     if (requestId != null) void loadDetail(requestId);
     return () => {
       reqRef.current = null;
@@ -415,8 +442,8 @@ export function RequestDetailDialog({
       <DialogContent style={{ overflowY: "auto", flex: "1 1 auto", minHeight: 0 }}>
         {loading ? (
           <Loading />
-        ) : notFound ? (
-          <ErrorText error={t("logs.requestNotFound" as TK)} />
+        ) : errorMessage ? (
+          <ErrorText error={errorMessage} />
         ) : detailLog ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 12, fontFamily: tokens.fontFamilyBase }}>
             <div className={styles.detailGrid}>
@@ -512,7 +539,7 @@ export function RequestDetailDialog({
               style={{ display: detailExportFailed ? "inline-flex" : "none" }}
               onClick={() => setDetailExportRetry((value) => value + 1)}
             >
-              {t("common.retry" as TK)}
+              {t("login.tryAgain" as TK)}
             </Button>
             <Button appearance="subtle" icon={<ArrowDownloadRegular />} onClick={() => void downloadDetail()}>
               {t("logs.downloadJson" as TK)}

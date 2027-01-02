@@ -56,6 +56,7 @@ import {
   type ColumnLayout,
   type LayoutColumn,
   type ListSort,
+  actionColumnWidth,
 } from "../components/ui";
 import { queryEnum, queryStrings, useQuerySearch, useQueryState } from "../lib/queryState";
 import { ChatPolicyOverlay } from "../components/ChatPolicyOverlay";
@@ -265,7 +266,7 @@ export function Users() {
       { id: "prism_role", label: t("users.prismRole" as TK), width: 180 },
       { id: "status", label: t("users.status" as TK), width: 110 },
       { id: "last_login", label: t("users.lastLogin" as TK), width: 170 },
-      { id: "actions", label: t("users.actions" as TK), width: 190, required: true },
+      { id: "actions", label: t("users.actions" as TK), width: actionColumnWidth(6), required: true },
     ];
     return all;
   }, [t, showRoleColumn]);
@@ -569,7 +570,7 @@ export function Users() {
                 last_login: <span style={{ color: tokens.colorNeutralForeground3 }}>
                   {formatDate(u.last_login_at)}
                 </span>,
-                actions: <>
+                actions: <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
                   <Tooltip content={t("users.requestLogs" as TK)} relationship="label">
                     <Button
                       size="small"
@@ -664,7 +665,7 @@ export function Users() {
                       />
                     </Tooltip>
                   )}
-                </>,
+                </div>,
               };
               return (
                 <TableRow

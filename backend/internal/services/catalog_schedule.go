@@ -31,9 +31,42 @@ func RunCatalogWorker(ctx context.Context, db *gorm.DB, secretKey string, queue 
 			if err := db.WithContext(ctx).First(&p, id).Error; err != nil || !p.Enabled {
 				continue
 			}
-			_, _ = SyncProviderCatalog(ctx, db, secretKey, id, false)
+			_, _ = syncProviderCatalogAuto(ctx, db, secretKey, id, false)
 		}
 	}
+}
+
+// syncProviderCatalogAuto runs one automatic sync attempt and retries a failed
+// attempt up to the global provider_catalog_sync_retries setting (default 2).
+// Auth failures are not retried: they need a configuration change first.
+func syncProviderCatalogAuto(ctx context.Context, db *gorm.DB, secretKey string, providerID int, acceptEmpty bool) (*CatalogSyncOutcome, error) {
+	retries := GetInt("provider_catalog_sync_retries", 2)
+	if retries < 0 {
+		retries = 0
+	}
+	if retries > 10 {
+		retries = 10
+	}
+	var out *CatalogSyncOutcome
+	var err error
+	for attempt := 0; attempt <= retries; attempt++ {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		out, err = SyncProviderCatalog(ctx, db, secretKey, providerID, acceptEmpty)
+		if err == nil || (out != nil && (out.State != "failed" || out.AuthFailed)) {
+			return out, err
+		}
+		if attempt == retries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return out, ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 500 * time.Millisecond):
+		}
+	}
+	return out, err
 }
 
 func RunCatalogSyncPass(ctx context.Context, db *gorm.DB, secretKey string) {
@@ -88,7 +121,7 @@ func RunCatalogSyncPass(ctx context.Context, db *gorm.DB, secretKey string) {
 			// Each sync is bounded so one slow upstream cannot stall the pass.
 			cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
-			_, _ = SyncProviderCatalog(cctx, db, secretKey, providerID, false)
+			_, _ = syncProviderCatalogAuto(cctx, db, secretKey, providerID, false)
 		}(row.ProviderID)
 	}
 	wg.Wait()

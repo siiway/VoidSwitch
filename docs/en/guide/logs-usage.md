@@ -107,7 +107,7 @@ Requests from the built-in **Chat** page (the browser-only `/api/me/chat/*` endp
 
 Chat requests are also linked server-side to their conversation, message and run; the log list and detail show that link and the **Open in chat** button only to the conversation owner and owner / co-owner — admins and role-group admins never see the link target or chat bodies. When the linked conversation or message has been deleted, the link shows as unavailable while the log keeps usage and metadata. An owner / co-owner opening another user's chat from a log is a read-only review and is audited.
 
-Every request row has an **info** button (ℹ) that opens its regular details —
+Every request row has an **info** button (ℹ) that opens its regular details (any page can also open the global request detail card with the URL parameters `?request=<id>` / `?debug_request=<id>`) —
 time, start / finish time, **request duration** (the whole wall clock from start to finish), **connect time**
 (how long it took to establish the upstream connection: DNS + TCP + TLS; near 0 when a pooled connection was
 reused), TTFT, request status (full text), the **full client IP**, caller, token, model, inbound style, stream
